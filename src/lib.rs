@@ -18,6 +18,7 @@ mod outline;
 mod page_setup;
 mod sheet_view;
 mod sparklines;
+mod table;
 mod utils;
 mod workbook_extras;
 mod worksheet;

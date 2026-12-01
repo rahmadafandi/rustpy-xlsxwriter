@@ -36,6 +36,7 @@ __all__ = [
     "Protection",
     "SheetView",
     "Sparkline",
+    "TableOptions",
 ]
 
 
@@ -78,6 +79,18 @@ class Protection(TypedDict, total=False):
     edit_scenarios: bool
     edit_objects: bool
     contents: bool
+
+
+class TableOptions(TypedDict, total=False):
+    """An Excel table over the header and data. ``True`` means all defaults."""
+
+    name: str
+    style: str
+    banded_rows: bool
+    banded_columns: bool
+    first_column: bool
+    last_column: bool
+    autofilter: bool
 
 
 class Margins(TypedDict, total=False):

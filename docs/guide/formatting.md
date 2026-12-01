@@ -114,6 +114,47 @@ follows `header_row` and needs no manual bounds:
 FastExcel("report.xlsx").sheet("Data", rows, autofilter=True, freeze_row=1).save()
 ```
 
+## Excel tables
+
+`table=True` turns the header and data into an Excel table: filter buttons,
+striped rows, and a name formulas can refer to.
+
+```python
+write_worksheet(
+    rows,
+    "sales.xlsx",
+    table={"name": "Sales", "style": "medium2"},
+    totals_row={"amount": "sum", "units": "average"},
+    totals_label="Total",
+)
+```
+
+The dict takes `name`, `style`, `banded_rows`, `banded_columns`,
+`first_column`, `last_column` and `autofilter`; `table=True` is all of Excel's
+defaults. `style` is forgiving about spelling: `"medium2"`, `"Medium 2"` and
+`"Table Style Medium 2"` are the same style, and `"none"` drops the styling.
+
+A `totals_row` becomes the table's own totals row. An aggregate there is
+written as `SUBTOTAL`, the way Excel writes it, so filtering the table changes
+the totals to match the rows left showing. Outside a table the same option
+writes a plain `SUM` over every row. `product` and raw formulas carry over as
+custom totals.
+
+The totals cells hold the short form Excel itself writes there,
+`SUBTOTAL(109,[amount])`. LibreOffice (checked on 26.2) does not resolve that
+form and shows `#NAME?`. If the file has to calculate there too, name the table
+and give the total as a raw formula with the table name in it, which both
+read: `table={"name": "Sales"}, totals_row={"amount": "=SUBTOTAL(109,Sales[amount])"}`.
+
+A table has its own filter buttons, so `autofilter=True` beside it raises
+rather than writing two filters over the same cells, which Excel repairs on
+open. Pass `table={"autofilter": False}` for a table without buttons.
+
+> **A table turns off constant-memory mode for that sheet**, the same trade-off
+> as `dedupe_strings` and row groups. Excel stores a table's header and totals
+> cells as part of it, and in constant-memory mode those rows have already been
+> written by the time the table's size is known.
+
 ## Conditional Formatting
 
 Rules are given per column and cover that column's data rows — never the

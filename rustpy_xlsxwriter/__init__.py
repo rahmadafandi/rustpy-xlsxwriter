@@ -93,6 +93,7 @@ from ._types import (
     SheetView,
     Sparkline,
     Sparklines,
+    TableOptions,
 )
 from .rustpy_xlsxwriter import (
     Format,
@@ -406,6 +407,7 @@ class FastExcel:
         images: Optional[Images] = None,
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
+        table: Union[bool, TableOptions, None] = None,
         columns: Optional[List[str]] = None,
     ) -> "FastExcel":
         """Add a worksheet with data.
@@ -630,6 +632,15 @@ class FastExcel:
                 a chart missing a series draws a misleading picture. A scatter
                 chart is refused without ``categories`` — they are its x values
                 rather than labels, so there is nothing to default them to.
+            table: Turn the header and data into an Excel table: ``True`` for
+                Excel's defaults, or a dict of ``name``, ``style`` (``"medium9"``,
+                ``"Light 1"``, ``"none"``...), ``banded_rows``, ``banded_columns``,
+                ``first_column``, ``last_column`` and ``autofilter``. A
+                ``totals_row`` becomes the table's own totals row, where an aggregate
+                is a ``SUBTOTAL`` that skips filtered-out rows. The table brings its
+                own filter buttons, so ``autofilter=True`` alongside it raises. A
+                sheet with a table is written buffered rather than in constant
+                memory.
             columns: Select and order this sheet's data columns by name. A name
                 that is not in the data, or one listed twice, raises
                 ``ValueError``; a key a record carries outside the list is
@@ -671,6 +682,7 @@ class FastExcel:
             "images": images,
             "sparklines": sparklines,
             "charts": charts,
+            "table": True if table == {} else table,
             "columns": columns,
         }.items():
             if value:
@@ -820,6 +832,7 @@ __all__ = [
     "SheetView",
     "Sparkline",
     "Sparklines",
+    "TableOptions",
     # Metadata
     "get_version",
     "get_name",

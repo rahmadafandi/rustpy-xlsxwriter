@@ -71,6 +71,9 @@ pub struct SheetLayout {
     pub sparklines: crate::sparklines::Sparklines,
     /// Charts anchored to a cell; see [`crate::charts`].
     pub charts: crate::charts::Charts,
+    /// An Excel table over the header and data; see [`crate::table`]. Applied
+    /// after the data, since its range depends on the final row count.
+    pub table: Option<rust_xlsxwriter::Table>,
 }
 
 impl SheetLayout {
@@ -141,8 +144,97 @@ impl SheetLayout {
         Ok(())
     }
 
-    /// Write the totals row below the data. Skipped when there is no data —
-    /// a formula over an empty range (`=SUM(B2:B1)`) is not valid.
+    /// Data rows the sheet's ranges cover. A table needs at least one, so an
+    /// empty one gets a blank row, as Excel gives it.
+    fn body_rows(&self, data_rows: u32) -> u32 {
+        if self.table.is_some() {
+            data_rows.max(1)
+        } else {
+            data_rows
+        }
+    }
+
+    fn has_totals(&self) -> bool {
+        !self.totals.is_empty() || self.totals_label.is_some()
+    }
+
+    /// The formula one totals cell holds. In a table an aggregate becomes the
+    /// `SUBTOTAL` Excel's own table totals row uses, which skips filtered rows.
+    fn total_formula(&self, cell: &TotalsCell, col: u16, name: &str, data_rows: u32) -> String {
+        // A1 notation is 1-based, and the data starts one row below the header.
+        let first = self.first_data_row() + 1;
+        let last = self.first_data_row() + self.body_rows(data_rows);
+        let letter = rust_xlsxwriter::utility::column_number_to_name(col);
+        match cell {
+            TotalsCell::Aggregate(f) if self.table.is_some() => format!(
+                "=SUBTOTAL({},[{}])",
+                crate::table::subtotal_code(f),
+                crate::table::structured_name(name)
+            ),
+            TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
+            TotalsCell::Formula(t) => t
+                .replace("{col}", &letter)
+                .replace("{first}", &first.to_string())
+                .replace("{last}", &last.to_string()),
+        }
+    }
+
+    /// Add the table over the header, the data and the totals row, if any.
+    pub fn apply_table(
+        &self,
+        worksheet: &mut Worksheet,
+        headers: &[String],
+        data_rows: u32,
+    ) -> PyResult<()> {
+        let Some(table) = &self.table else {
+            return Ok(());
+        };
+        if headers.iter().any(|h| h.is_empty()) {
+            return Err(value_err(
+                "table: every column needs a header, and one is empty; Excel would \
+name it Column1 and the header cell would no longer match"
+                    .into(),
+            ));
+        }
+        let columns: Vec<_> = headers
+            .iter()
+            .enumerate()
+            .map(|(col, header)| {
+                let total = self
+                    .totals
+                    .iter()
+                    .find(|(name, _)| name == header)
+                    .map(|(_, cell)| {
+                        let formula = self.total_formula(cell, col as u16, header, data_rows);
+                        (cell, formula)
+                    });
+                let label = (col == 0 && total.is_none())
+                    .then_some(self.totals_label.as_deref())
+                    .flatten();
+                crate::table::column(header, total.as_ref().map(|(c, f)| (*c, f.as_str())), label)
+            })
+            .collect();
+        let table = table
+            .clone()
+            .set_columns(&columns)
+            .set_total_row(self.has_totals());
+        let last_row =
+            self.first_data_row() + self.body_rows(data_rows) - 1 + u32::from(self.has_totals());
+        worksheet
+            .add_table(
+                self.header_row,
+                0,
+                last_row,
+                (headers.len() - 1) as u16,
+                &table,
+            )
+            .map_err(|e| value_err(format!("table: {e}")))?;
+        Ok(())
+    }
+
+    /// Write the totals row below the data. Skipped when there is no data,
+    /// since a formula over an empty range (`=SUM(B2:B1)`) is not valid; a
+    /// table always has a row to total.
     pub fn apply_totals(
         &self,
         worksheet: &mut Worksheet,
@@ -150,13 +242,10 @@ impl SheetLayout {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if (self.totals.is_empty() && self.totals_label.is_none()) || data_rows == 0 {
+        if !self.has_totals() || self.body_rows(data_rows) == 0 {
             return Ok(());
         }
-        let row = self.first_data_row() + data_rows;
-        // A1 notation is 1-based, and the data starts one row below the header.
-        let first = self.first_data_row() + 1;
-        let last = self.first_data_row() + data_rows;
+        let row = self.first_data_row() + self.body_rows(data_rows);
 
         let warnings = py.import("warnings")?;
         let mut used_first_column = false;
@@ -172,14 +261,7 @@ impl SheetLayout {
             if col == 0 {
                 used_first_column = true;
             }
-            let letter = rust_xlsxwriter::utility::column_number_to_name(col as u16);
-            let formula = match function {
-                TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
-                TotalsCell::Formula(t) => t
-                    .replace("{col}", &letter)
-                    .replace("{first}", &first.to_string())
-                    .replace("{last}", &last.to_string()),
-            };
+            let formula = self.total_formula(function, col as u16, name, data_rows);
             match &self.totals_format {
                 Some(fmt) => worksheet
                     .write_formula_with_format(row, col as u16, formula.as_str(), fmt)
@@ -257,7 +339,16 @@ pub fn resolve_layout(
     images: Option<&Bound<'_, PyAny>>,
     sparklines: Option<&Bound<'_, PyAny>>,
     charts: Option<&Bound<'_, PyAny>>,
+    table: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<SheetLayout> {
+    let table = crate::table::parse(table)?;
+    if table.is_some() && autofilter {
+        return Err(value_err(
+            "a table puts its own filter buttons on the header row, so autofilter would \
+overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table without them"
+                .into(),
+        ));
+    }
     let mut totals = Vec::new();
     if let Some(spec) = totals_row {
         let dict = spec.cast::<PyDict>().map_err(|_| {
@@ -377,5 +468,6 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         sparklines: crate::sparklines::Sparklines::from_py(sparklines)?,
         charts: crate::charts::Charts::from_py(charts)?,
         conditional: crate::conditional_format::ConditionalFormats::from_py(conditional_formats)?,
+        table,
     })
 }

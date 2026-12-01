@@ -83,6 +83,7 @@ from ._types import (
     SheetView as SheetView,
     Sparkline as Sparkline,
     Sparklines as Sparklines,
+    TableOptions as TableOptions,
 )
 
 IgnoreErrors = Union[List[str], Dict[str, str]]
@@ -213,6 +214,7 @@ def write_worksheet(
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
     defined_names: Optional[Dict[str, str]] = None,
+    table: Union[bool, TableOptions, None] = None,
 ) -> None:
     """Write data to a **single** worksheet in an Excel file.
 
@@ -431,6 +433,15 @@ def write_worksheet(
         defined_names: Named ranges and formulas,
             ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
             scoped to that sheet. An invalid name raises ``ValueError``.
+        table: Turn the header and data into an Excel table: ``True`` for
+            Excel's defaults, or a dict of ``name``, ``style`` (``"medium9"``,
+            ``"Light 1"``, ``"none"``...), ``banded_rows``, ``banded_columns``,
+            ``first_column``, ``last_column`` and ``autofilter``. A
+            ``totals_row`` becomes the table's own totals row, where an aggregate
+            is a ``SUBTOTAL`` that skips filtered-out rows. The table brings its
+            own filter buttons, so ``autofilter=True`` alongside it raises. A
+            sheet with a table is written buffered rather than in constant
+            memory.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.
@@ -484,6 +495,7 @@ def write_worksheets(
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
     defined_names: Optional[Dict[str, str]] = None,
+    table: Optional[Dict[str, Union[bool, TableOptions]]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.
 
@@ -683,6 +695,16 @@ def write_worksheets(
         defined_names: Named ranges and formulas,
             ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
             scoped to that sheet. An invalid name raises ``ValueError``.
+        table: Per-sheet, keyed by sheet name (``"general"`` for every
+            sheet). Each value turns that sheet's header and data into an
+            Excel table: ``True`` for Excel's defaults, or a dict of
+            ``name``, ``style`` (``"medium9"``, ``"Light 1"``, ``"none"``...),
+            ``banded_rows``, ``banded_columns``, ``first_column``,
+            ``last_column`` and ``autofilter``. A ``totals_row`` becomes the table's own totals row, where an aggregate
+            is a ``SUBTOTAL`` that skips filtered-out rows. The table brings its
+            own filter buttons, so ``autofilter=True`` alongside it raises. A
+            sheet with a table is written buffered rather than in constant
+            memory.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.
