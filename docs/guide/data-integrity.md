@@ -176,11 +176,19 @@ naming the column, instead of writing it empty:
 | decimal | the nearest float in xlsx, the exact digits in CSV |
 | an all-null column | empty cells |
 | duration (`timedelta`) | `ValueError`: cast it to a string, or to a number of seconds |
+| pandas `Period` | `ValueError`: `.dt.to_timestamp()` for a date, `.astype(str)` for text |
 | binary, list, struct, and anything else | `ValueError` |
 
 Earlier versions wrote all of these, categories and times included, as empty
 cells and reported success. A duration is refused rather than guessed, because
 a guess at the unit would be silently wrong.
+
+A pandas `Period` was worse: it was written as a number, the count of periods
+since 1970, so January 2026 came out as `672`. It travels as an Arrow extension
+type whose stored values are that count, and the same goes for any extension
+type: the stored values are an encoding, so an extension the writer does not
+know is refused. `arrow.json` is written as its text. A list of records holding
+`Period` objects was never affected and writes them as text.
 
 ## Missing values, NaN and infinity
 

@@ -1,7 +1,7 @@
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
 use arrow_array::{Array, ArrayRef, BooleanArray, RecordBatch};
-use arrow_schema::{DataType, Schema, TimeUnit};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
@@ -115,6 +115,33 @@ fn classify(name: &str, dt: &DataType) -> PyResult<ColKind> {
     })
 }
 
+/// Refuse an Arrow extension type the writer does not know.
+///
+/// An extension reaches the writer as its storage type, and the storage is an
+/// encoding: a pandas `Period` is int64 periods since 1970, so January 2026
+/// was written as 672. `arrow.json` is the exception, since its storage is the
+/// JSON text itself.
+fn check_extension(field: &Field) -> PyResult<()> {
+    let Some(name) = field.metadata().get("ARROW:extension:name") else {
+        return Ok(());
+    };
+    if name == "arrow.json" {
+        return Ok(());
+    }
+    let advice = if name == "pandas.period" {
+        "Convert it with `.dt.to_timestamp()` for a date, or `.astype(str)` for text \
+         such as 2026-01."
+    } else {
+        "Its stored values are an encoding, not the values themselves. Convert the \
+         column to a string or a number first."
+    };
+    Err(value_err(format!(
+        "column '{}' has the Arrow extension type '{name}', which cannot be written. \
+         {advice} (Earlier versions wrote the encoded values without an error.)",
+        field.name()
+    )))
+}
+
 /// Refuse a schema with a column the writer cannot represent, before anything
 /// is written.
 ///
@@ -123,7 +150,10 @@ fn classify(name: &str, dt: &DataType) -> PyResult<ColKind> {
 /// `indices` limits the check to the selected columns.
 pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> {
     let fields = schema.fields();
-    let check = |i: usize| classify(fields[i].name(), fields[i].data_type()).map(|_| ());
+    let check = |i: usize| {
+        check_extension(&fields[i])?;
+        classify(fields[i].name(), fields[i].data_type()).map(|_| ())
+    };
     match indices {
         Some(ix) => ix.iter().try_for_each(|&i| check(i)),
         None => (0..fields.len()).try_for_each(check),
