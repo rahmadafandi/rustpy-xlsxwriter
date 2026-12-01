@@ -57,6 +57,27 @@ with that explanation. Use `totals_row` for whole-column formulas.
 raises `ValueError`: with two columns under one header, `column_formats`,
 `column_widths` and every other option keyed by name would match both.
 
+## Defined names
+
+```python
+write_worksheet(
+    rows,
+    "out.xlsx",
+    sheet_name="Data",
+    defined_names={
+        "Rates": "=Data!$B$2:$B$101",
+        "Data!Cutoff": "=Data!$E$1",
+    },
+    formula_columns={"total": "=SUM(Rates)"},
+)
+```
+
+A name stands in for a range or a formula anywhere a formula can use one, so
+`=SUM(Rates)` reads as what it means. A plain key is visible from every sheet;
+`"Sheet!name"` scopes it to that sheet. A name Excel would refuse, such as one
+starting with a digit or holding a space, raises `ValueError` before the file
+is written.
+
 ## Totals Row
 
 Aggregate formulas in a row below the data. The ranges are derived from the

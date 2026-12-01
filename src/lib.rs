@@ -19,6 +19,7 @@ mod page_setup;
 mod sheet_view;
 mod sparklines;
 mod utils;
+mod workbook_extras;
 mod worksheet;
 
 use pyo3::prelude::*;

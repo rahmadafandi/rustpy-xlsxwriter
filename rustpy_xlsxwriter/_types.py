@@ -13,6 +13,7 @@ message naming the rule kind.
 
 from __future__ import annotations
 
+import datetime
 import os
 from typing import TYPE_CHECKING, Dict, List, Tuple, TypedDict, Union
 
@@ -24,6 +25,7 @@ __all__ = [
     "ChartSeries",
     "ConditionalRule",
     "DataValidation",
+    "DocProperties",
     "Image",
     "Margins",
     "Note",
@@ -31,9 +33,51 @@ __all__ = [
     "OutlineColumnGroup",
     "OutlineRowGroup",
     "PageSetup",
+    "Protection",
     "SheetView",
     "Sparkline",
 ]
+
+
+class DocProperties(TypedDict, total=False):
+    """Document properties, shown under File > Info in Excel."""
+
+    title: str
+    subject: str
+    author: str
+    manager: str
+    company: str
+    category: str
+    keywords: str
+    comment: str
+    status: str
+    hyperlink_base: str
+    custom: Dict[str, Union[str, int, float, bool, datetime.date, datetime.datetime]]
+
+
+class Protection(TypedDict, total=False):
+    """What a user may still do on a protected sheet.
+
+    ``True`` allows the action. Anything left out keeps Excel's default:
+    selecting cells and editing contents allowed, everything else locked.
+    """
+
+    select_locked_cells: bool
+    select_unlocked_cells: bool
+    format_cells: bool
+    format_columns: bool
+    format_rows: bool
+    insert_columns: bool
+    insert_rows: bool
+    insert_links: bool
+    delete_columns: bool
+    delete_rows: bool
+    sort: bool
+    use_autofilter: bool
+    use_pivot_tables: bool
+    edit_scenarios: bool
+    edit_objects: bool
+    contents: bool
 
 
 class Margins(TypedDict, total=False):

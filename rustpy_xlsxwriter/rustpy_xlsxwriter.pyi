@@ -69,6 +69,7 @@ from ._types import (
     ConditionalRule as ConditionalRule,
     DataValidation as DataValidation,
     DataValidations as DataValidations,
+    DocProperties as DocProperties,
     Image as Image,
     Images as Images,
     Margins as Margins,
@@ -78,6 +79,7 @@ from ._types import (
     OutlineColumnGroup as OutlineColumnGroup,
     OutlineRowGroup as OutlineRowGroup,
     PageSetup as PageSetup,
+    Protection as Protection,
     SheetView as SheetView,
     Sparkline as Sparkline,
     Sparklines as Sparklines,
@@ -208,6 +210,9 @@ def write_worksheet(
     charts: Optional[Charts] = None,
     columns: Optional[List[str]] = None,
     compression_level: Optional[int] = None,
+    properties: Optional[DocProperties] = None,
+    protection: Optional[Protection] = None,
+    defined_names: Optional[Dict[str, str]] = None,
 ) -> None:
     """Write data to a **single** worksheet in an Excel file.
 
@@ -414,6 +419,18 @@ def write_worksheet(
             ``1`` cut it to 1.25s for one 70% larger. ``9`` costs several
             times the time for a file no smaller. Outside 1..9 raises
             ``ValueError``.
+        properties: Document properties shown under File > Info:
+            ``title``, ``subject``, ``author``, ``manager``, ``company``,
+            ``category``, ``keywords``, ``comment``, ``status``,
+            ``hyperlink_base``, and ``custom``, a dict of name to ``str``,
+            ``int`` (32-bit), ``float``, ``bool``, ``date`` or ``datetime``.
+        protection: Protect every sheet, naming what a user may still do:
+            ``{"sort": True, "use_autofilter": True}``. Keys left out keep
+            Excel's defaults, so ``{}`` protects with those. Combines with
+            ``password``. Not encryption.
+        defined_names: Named ranges and formulas,
+            ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
+            scoped to that sheet. An invalid name raises ``ValueError``.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.
@@ -464,6 +481,9 @@ def write_worksheets(
     charts: Optional[Dict[str, Charts]] = None,
     columns: Optional[Dict[str, List[str]]] = None,
     compression_level: Optional[int] = None,
+    properties: Optional[DocProperties] = None,
+    protection: Optional[Protection] = None,
+    defined_names: Optional[Dict[str, str]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.
 
@@ -651,6 +671,18 @@ def write_worksheets(
             ``1`` cut it to 1.25s for one 70% larger. ``9`` costs several
             times the time for a file no smaller. Outside 1..9 raises
             ``ValueError``.
+        properties: Document properties shown under File > Info:
+            ``title``, ``subject``, ``author``, ``manager``, ``company``,
+            ``category``, ``keywords``, ``comment``, ``status``,
+            ``hyperlink_base``, and ``custom``, a dict of name to ``str``,
+            ``int`` (32-bit), ``float``, ``bool``, ``date`` or ``datetime``.
+        protection: Protect every sheet, naming what a user may still do:
+            ``{"sort": True, "use_autofilter": True}``. Keys left out keep
+            Excel's defaults, so ``{}`` protects with those. Combines with
+            ``password``. Not encryption.
+        defined_names: Named ranges and formulas,
+            ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
+            scoped to that sheet. An invalid name raises ``ValueError``.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.

@@ -35,6 +35,8 @@ MIRRORED = {
     "Sparkline": ("sparklines.rs", "KEYS"),
     "DataValidation": ("data_validation.rs", "KEYS"),
     "ConditionalRule": ("conditional_format.rs", "KEYS"),
+    "DocProperties": ("workbook_extras.rs", "PROPERTY_KEYS"),
+    "Protection": ("workbook_extras.rs", "PROTECTION_KEYS"),
 }
 
 

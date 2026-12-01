@@ -79,6 +79,7 @@ from ._types import (
     ConditionalRule,
     DataValidation,
     DataValidations,
+    DocProperties,
     Image,
     Images,
     Margins,
@@ -88,6 +89,7 @@ from ._types import (
     OutlineColumnGroup,
     OutlineRowGroup,
     PageSetup,
+    Protection,
     SheetView,
     Sparkline,
     Sparklines,
@@ -208,6 +210,9 @@ class FastExcel:
         columns: Optional[List[str]] = None,
         header: bool = True,
         compression_level: Optional[int] = None,
+        properties: Optional[DocProperties] = None,
+        protection: Optional[Protection] = None,
+        defined_names: Optional[Dict[str, str]] = None,
     ) -> None:
         """Create a new writer.
 
@@ -252,6 +257,20 @@ class FastExcel:
                 from 2.28s to 1.58s for a file 9% larger, and ``1`` cut it to
                 1.25s for one 70% larger. ``9`` costs several times the time
                 for a file no smaller.
+            properties: ``.xlsx`` only. Document properties shown under
+                File > Info: ``title``, ``subject``, ``author``, ``manager``,
+                ``company``, ``category``, ``keywords``, ``comment``,
+                ``status``, ``hyperlink_base``, and ``custom``, a dict of
+                name to ``str``, ``int`` (32-bit), ``float``, ``bool``,
+                ``date`` or ``datetime``.
+            protection: ``.xlsx`` only. Protect every sheet, naming what a
+                user may still do: ``{"sort": True, "use_autofilter": True}``.
+                Keys left out keep Excel's defaults, so ``{}`` protects with
+                those. Combines with ``password``. Like ``password``, this is
+                not encryption.
+            defined_names: ``.xlsx`` only. Named ranges and formulas,
+                ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
+                scoped to that sheet.
         """
         if output_format is not None and output_format not in _FORMATS:
             raise ValueError(
@@ -266,6 +285,9 @@ class FastExcel:
         self._columns = columns
         self._header = header
         self._compression_level = compression_level
+        self._properties = properties
+        self._protection = protection
+        self._defined_names = defined_names
         self._sheets: List[Tuple[str, Any]] = []
         self._float_format: Optional[str] = None
         self._datetime_format: Optional[str] = None
@@ -673,6 +695,16 @@ class FastExcel:
             "compression_level": self._compression_level,
         }
         names = [name for name, value in workbook_wide.items() if value]
+        # An empty dict still means something here: ``protection={}`` protects.
+        names += [
+            name
+            for name, value in {
+                "properties": self._properties,
+                "protection": self._protection,
+                "defined_names": self._defined_names,
+            }.items()
+            if value is not None
+        ]
         # ``columns`` applies to CSV too, so it is never reported as dropped.
         names += [
             option for option, values in self._per_sheet.items() if values and option != "columns"
@@ -744,6 +776,9 @@ class FastExcel:
             na_rep=self._na_rep,
             inf_value=self._inf_value,
             compression_level=self._compression_level,
+            properties=self._properties,
+            protection=self._protection,
+            defined_names=self._defined_names,
             **per_sheet,
         )
 
@@ -771,6 +806,7 @@ __all__ = [
     "ConditionalRule",
     "DataValidation",
     "DataValidations",
+    "DocProperties",
     "Image",
     "Images",
     "Margins",
@@ -780,6 +816,7 @@ __all__ = [
     "OutlineColumnGroup",
     "OutlineRowGroup",
     "PageSetup",
+    "Protection",
     "SheetView",
     "Sparkline",
     "Sparklines",

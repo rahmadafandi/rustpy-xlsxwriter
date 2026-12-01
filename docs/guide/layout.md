@@ -73,3 +73,53 @@ which covers paper.
 column is digits stored as text on purpose and Excel flags every cell. Pass a
 dict to name another error — one per column, since Excel allows a single
 ignore rule per cell.
+
+## Protection
+
+`password` locks every sheet with Excel's defaults: cells can be selected and
+nothing else. `protection` names what a user may still do:
+
+```python
+write_worksheet(
+    rows,
+    "out.xlsx",
+    autofilter=True,
+    protection={"sort": True, "use_autofilter": True, "format_columns": True},
+)
+```
+
+The keys are `select_locked_cells`, `select_unlocked_cells`, `format_cells`,
+`format_columns`, `format_rows`, `insert_columns`, `insert_rows`,
+`insert_links`, `delete_columns`, `delete_rows`, `sort`, `use_autofilter`,
+`use_pivot_tables`, `edit_scenarios`, `edit_objects` and `contents`. A key left
+out keeps Excel's default, so `protection={}` protects with the defaults and no
+password. Pass both to get options and a password.
+
+Neither is encryption. The cells are stored as plain text, and sheet protection
+stops casual edits, not someone who wants the data.
+
+## Document properties
+
+```python
+write_worksheet(
+    rows,
+    "out.xlsx",
+    properties={
+        "title": "Q4 sales",
+        "author": "Finance",
+        "company": "Acme",
+        "custom": {"Department": "Ops", "Approved": True, "Run": 2026},
+    },
+)
+```
+
+These are what Excel shows under File > Info: `title`, `subject`, `author`,
+`manager`, `company`, `category`, `keywords`, `comment`, `status` and
+`hyperlink_base`. `custom` adds named properties, each a `str`, `float`,
+`bool`, `date`, `datetime`, or an `int` that fits in 32 bits, which is all a
+custom property holds; a larger one raises `ValueError` rather than being
+rounded.
+
+`password`, `protection`, `properties` and `defined_names` are workbook-wide:
+on `write_worksheets` and `FastExcel` they apply to every sheet. CSV output
+drops them with a warning.

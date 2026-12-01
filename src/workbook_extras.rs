@@ -1,0 +1,185 @@
+//! Workbook-wide options that are plain pass-through to the crate: document
+//! properties, granular sheet protection and defined names.
+
+use pyo3::prelude::*;
+use pyo3::types::{
+    PyAnyMethods, PyBool, PyDate, PyDateTime, PyDict, PyDictMethods, PyFloat, PyInt, PyString,
+};
+use rust_xlsxwriter::{DocProperties, ProtectionOptions, Workbook, Worksheet};
+
+use crate::options::{opt, reject_unknown_keys, value_err};
+
+const PROPERTY_KEYS: [&str; 11] = [
+    "title",
+    "subject",
+    "author",
+    "manager",
+    "company",
+    "category",
+    "keywords",
+    "comment",
+    "status",
+    "hyperlink_base",
+    "custom",
+];
+
+const PROTECTION_KEYS: [&str; 16] = [
+    "select_locked_cells",
+    "select_unlocked_cells",
+    "format_cells",
+    "format_columns",
+    "format_rows",
+    "insert_columns",
+    "insert_rows",
+    "insert_links",
+    "delete_columns",
+    "delete_rows",
+    "sort",
+    "use_autofilter",
+    "use_pivot_tables",
+    "edit_scenarios",
+    "edit_objects",
+    "contents",
+];
+
+type PropertySetter = fn(DocProperties, String) -> DocProperties;
+
+/// Set the document properties shown under File > Info in Excel.
+pub fn apply_properties(workbook: &mut Workbook, map: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    let Some(map) = map else { return Ok(()) };
+    reject_unknown_keys(map, "properties", &PROPERTY_KEYS)?;
+
+    let mut props = DocProperties::new();
+    let setters: [(&str, PropertySetter); 10] = [
+        ("title", |p, v| p.set_title(v)),
+        ("subject", |p, v| p.set_subject(v)),
+        ("author", |p, v| p.set_author(v)),
+        ("manager", |p, v| p.set_manager(v)),
+        ("company", |p, v| p.set_company(v)),
+        ("category", |p, v| p.set_category(v)),
+        ("keywords", |p, v| p.set_keywords(v)),
+        ("comment", |p, v| p.set_comment(v)),
+        ("status", |p, v| p.set_status(v)),
+        ("hyperlink_base", |p, v| p.set_hyperlink_base(v)),
+    ];
+    for (key, set) in setters {
+        if let Some(value) = opt::<String>(map, key)? {
+            props = set(props, value);
+        }
+    }
+
+    if let Some(custom) = opt::<Bound<'_, PyDict>>(map, "custom")? {
+        for (name, value) in custom.iter() {
+            let name: String = name.extract()?;
+            props = custom_property(props, name, &value)?;
+        }
+    }
+
+    workbook.set_properties(&props);
+    Ok(())
+}
+
+/// One custom property, typed by its Python value.
+fn custom_property(
+    props: DocProperties,
+    name: String,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<DocProperties> {
+    // bool before int: a Python bool is an int.
+    if value.is_instance_of::<PyBool>() {
+        return Ok(props.set_custom_property(name, value.extract::<bool>()?));
+    }
+    if value.is_instance_of::<PyInt>() {
+        return match value.extract::<i32>() {
+            Ok(n) => Ok(props.set_custom_property(name, n)),
+            Err(_) => Err(value_err(format!(
+                "properties: custom property '{name}' is {value}, past the 32-bit integer a \
+                 custom property can hold. Pass it as a string or a float."
+            ))),
+        };
+    }
+    if value.is_instance_of::<PyFloat>() {
+        return Ok(props.set_custom_property(name, value.extract::<f64>()?));
+    }
+    if value.is_instance_of::<PyString>() {
+        return Ok(props.set_custom_property(name, value.extract::<String>()?));
+    }
+    // datetime before date: a datetime is a date.
+    let excel = if let Ok(d) = value.cast::<PyDateTime>() {
+        Some(crate::helpers::py_datetime_to_excel(d)?)
+    } else if let Ok(d) = value.cast::<PyDate>() {
+        Some(crate::helpers::py_date_to_excel(d)?)
+    } else {
+        None
+    };
+    match excel {
+        Some(Some(when)) => Ok(props.set_custom_property(name, &when)),
+        Some(None) => Err(value_err(format!(
+            "properties: custom property '{name}' is {value}, outside the dates Excel can hold."
+        ))),
+        None => Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+            "properties: custom property '{name}' must be a str, int, float, bool, date or \
+             datetime, not {}",
+            value.get_type().name()?
+        ))),
+    }
+}
+
+/// Parse the `protection` mapping into the crate's options.
+///
+/// Each key names something a user may still do on the protected sheet; keys
+/// left out keep Excel's defaults.
+pub fn parse_protection(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<ProtectionOptions>> {
+    let Some(map) = map else { return Ok(None) };
+    reject_unknown_keys(map, "protection", &PROTECTION_KEYS)?;
+
+    let mut o = ProtectionOptions::new();
+    let fields: [(&str, &mut bool); 16] = [
+        ("select_locked_cells", &mut o.select_locked_cells),
+        ("select_unlocked_cells", &mut o.select_unlocked_cells),
+        ("format_cells", &mut o.format_cells),
+        ("format_columns", &mut o.format_columns),
+        ("format_rows", &mut o.format_rows),
+        ("insert_columns", &mut o.insert_columns),
+        ("insert_rows", &mut o.insert_rows),
+        ("insert_links", &mut o.insert_links),
+        ("delete_columns", &mut o.delete_columns),
+        ("delete_rows", &mut o.delete_rows),
+        ("sort", &mut o.sort),
+        ("use_autofilter", &mut o.use_autofilter),
+        ("use_pivot_tables", &mut o.use_pivot_tables),
+        ("edit_scenarios", &mut o.edit_scenarios),
+        ("edit_objects", &mut o.edit_objects),
+        ("contents", &mut o.contents),
+    ];
+    for (key, field) in fields {
+        if let Some(allowed) = opt::<bool>(map, key)? {
+            *field = allowed;
+        }
+    }
+    Ok(Some(o))
+}
+
+/// Protect a sheet with the parsed options. A password, if any, is applied
+/// separately and the two combine.
+pub fn apply_protection(worksheet: &mut Worksheet, options: Option<&ProtectionOptions>) {
+    if let Some(options) = options {
+        worksheet.protect_with_options(options);
+    }
+}
+
+/// Add each `name -> formula` pair. A `Sheet!name` key is scoped to that sheet.
+pub fn apply_defined_names(
+    workbook: &mut Workbook,
+    map: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    let Some(map) = map else { return Ok(()) };
+    for (name, formula) in map.iter() {
+        let name: String = name.extract()?;
+        let formula: String = formula.extract()?;
+        workbook
+            .define_name(name, &formula)
+            .map_err(|e| value_err(format!("defined_names: {e}")))?;
+    }
+    Ok(())
+}

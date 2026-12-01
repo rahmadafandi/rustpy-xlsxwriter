@@ -1240,7 +1240,7 @@ fn keyed_get<'py>(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None))]
+#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None))]
 pub fn write_worksheets(
     py: Python,
     records_with_sheet_name: Vec<(String, WorksheetData)>,
@@ -1282,9 +1282,14 @@ pub fn write_worksheets(
     charts: Option<Bound<'_, pyo3::types::PyDict>>,
     columns: Option<Bound<'_, pyo3::types::PyDict>>,
     compression_level: Option<i64>,
+    properties: Option<Bound<'_, pyo3::types::PyDict>>,
+    protection: Option<Bound<'_, pyo3::types::PyDict>>,
+    defined_names: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<()> {
     let mut workbook = crate::helpers::new_workbook();
     crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
+    crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
+    let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     for (sheet_name, records) in records_with_sheet_name {
         ensure_valid_sheet_name(&sheet_name)?;
 
@@ -1363,15 +1368,17 @@ pub fn write_worksheets(
             keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name)?.as_ref(),
             py,
         )?;
+        crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
     }
 
+    crate::workbook_extras::apply_defined_names(&mut workbook, defined_names.as_ref())?;
     save_workbook(py, &mut workbook, file_name)?;
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = false, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None))]
+#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = false, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None))]
 pub fn write_worksheet(
     py: Python,
     records: WorksheetData,
@@ -1415,6 +1422,9 @@ pub fn write_worksheet(
     charts: Option<Bound<'_, PyAny>>,
     columns: Option<Vec<String>>,
     compression_level: Option<i64>,
+    properties: Option<Bound<'_, pyo3::types::PyDict>>,
+    protection: Option<Bound<'_, pyo3::types::PyDict>>,
+    defined_names: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<()> {
     let layout = crate::layout::resolve_layout(
         header_row,
@@ -1441,6 +1451,8 @@ pub fn write_worksheet(
     )?;
     let mut workbook = crate::helpers::new_workbook();
     crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
+    crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
+    let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     // Row groups need the buffered writer; see `needs_buffered_rows`.
     let worksheet = if dedupe_strings || layout.outline.needs_buffered_rows() {
         workbook.add_worksheet()
@@ -1479,7 +1491,9 @@ pub fn write_worksheet(
         columns.as_ref(),
         py,
     )?;
+    crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
 
+    crate::workbook_extras::apply_defined_names(&mut workbook, defined_names.as_ref())?;
     save_workbook(py, &mut workbook, file_name)?;
     Ok(())
 }
