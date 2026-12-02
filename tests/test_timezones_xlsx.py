@@ -230,3 +230,20 @@ def test_dataframe_subclass_writes_the_local_wall_clock(tmp_path):
 def test_polars_subclass_null_column_is_made_arrow_ready():
     frame = _PolarsSubclass({"a": [1], "n": [None]})
     assert arrow_ready(frame).schema["n"] == pl.String
+
+
+def test_dictionary_encoded_arrow_dtype_writes_the_local_wall_clock(tmp_path):
+    """From ``to_pandas(types_mapper=pd.ArrowDtype)`` on a dictionary column."""
+    encoded = pa.array([UTC_NOON], type=pa.timestamp("us", tz="Asia/Jakarta")).dictionary_encode()
+    df = pd.DataFrame({"t": pd.arrays.ArrowExtensionArray(pa.chunked_array([encoded]))})
+    assert _values(tmp_path, df) == [[LOCAL]]
+
+
+def test_labels_that_compare_equal_but_print_differently(tmp_path):
+    """pandas treats ``True == 1`` as one label; the headers are still distinct."""
+    df = pd.DataFrame({"x": [1], "y": _frames()["pandas-tz-dtype"]["t"]})
+    df.columns = [True, 1]
+    assert _values(tmp_path, df) == [[1, LOCAL]]
+    df.columns = [1, "1"]
+    with pytest.raises(ValueError, match="two columns named '1'"):
+        _values(tmp_path, df)

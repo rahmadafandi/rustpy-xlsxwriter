@@ -247,6 +247,31 @@ def test_a_second_save_after_one_that_consumed_an_iterator_refuses(tmp_path):
     assert openpyxl.load_workbook(path).active["A3"].value == 2
 
 
+def test_a_second_save_after_one_that_consumed_an_arrow_stream_refuses(tmp_path):
+    """Not an ``Iterator``, yet the reader behind it is used up by the first save."""
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"a": [1, 2]})
+
+    class OneShot:
+        def __init__(self):
+            self.reader = pa.RecordBatchReader.from_batches(table.schema, table.to_batches())
+
+        def __arrow_c_stream__(self, requested_schema=None):
+            return self.reader.__arrow_c_stream__(requested_schema)
+
+    path = tmp_path / "f.xlsx"
+    fx = FastExcel(str(path)).sheet("S", OneShot())
+    fx.save()
+    with pytest.raises(RuntimeError, match="Arrow stream"):
+        fx.save()
+    assert openpyxl.load_workbook(path).active["A3"].value == 2
+    # A table or record batch exports afresh, so it may be saved twice.
+    for data in (table, table.to_batches()[0]):
+        fx = FastExcel(str(path)).sheet("S", data)
+        fx.save()
+        fx.save()
+
+
 @pytest.mark.parametrize("suffix", ["xlsx", "csv"])
 def test_a_save_that_failed_part_way_through_a_generator_is_not_retried(tmp_path, suffix):
     path = tmp_path / f"f.{suffix}"

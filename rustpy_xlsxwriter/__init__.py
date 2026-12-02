@@ -68,6 +68,9 @@ from collections.abc import Iterator as _Iterator
 import warnings as _warnings
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
+import sys as _sys
+
+from ._timezones import frame_kind as _frame_kind
 
 # Re-exported unchanged: the extension resolves str and os.PathLike targets
 # itself, so wrapping these in Python would only hide their signatures from
@@ -190,6 +193,21 @@ def _detect_format(target: Any) -> str:
         if name.endswith(".tsv"):
             return "tsv"
     return "xlsx"
+
+
+def _consumable(data: Any) -> bool:
+    """Whether writing ``data`` once uses it up.
+
+    An iterator does, and so may any other Arrow stream producer; a DataFrame,
+    ``pyarrow.Table`` or ``pyarrow.RecordBatch`` exports afresh each time.
+    """
+    if isinstance(data, _Iterator):
+        return True
+    if not hasattr(data, "__arrow_c_stream__") or _frame_kind(data) is not None:
+        return False
+    # pyarrow not loaded: ``data`` cannot be one of its types.
+    pa = _sys.modules.get("pyarrow")
+    return pa is None or not isinstance(data, (pa.Table, pa.RecordBatch))
 
 
 class FastExcel:
@@ -430,7 +448,7 @@ class FastExcel:
         *,
         column_width: Optional[float] = None,
         column_widths: Optional[Union[Dict[str, float], List[float]]] = None,
-        column_formats: Optional[Union[Dict[str, "Format"], List["Format"]]] = None,
+        column_formats: Optional[Union[Dict[str, "Format"], List[Optional["Format"]]]] = None,
         header_format: Optional["Format"] = None,
         dedupe_strings: bool = False,
         header_row: int = 0,
@@ -466,7 +484,10 @@ class FastExcel:
         Args:
             name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\``, no ``'`` at
                 either end); see :func:`validate_sheet_name`.
-            data: List of dicts, generator of dicts, or pandas DataFrame.
+            data: A list of dicts, a generator of dicts, a *pandas* or
+                *polars* ``DataFrame``, or an Arrow table or stream
+                (``pyarrow.Table``, ``RecordBatchReader``, or any object with
+                ``__arrow_c_stream__``).
             column_width: Uniform width applied to every column of this sheet.
             column_widths: Per-column width — a dict keyed by header name
                 (``{"name": 22}``) or a positional list (``[7, 22, 40]``).
@@ -885,8 +906,8 @@ class FastExcel:
         return names
 
     def _one_shot(self) -> bool:
-        """Whether a sheet's data is an iterator that a save consumes."""
-        return any(isinstance(data, _Iterator) for _, data in self._sheets)
+        """Whether a sheet's data is an iterator or stream that a save consumes."""
+        return any(_consumable(data) for _, data in self._sheets)
 
     def save(self) -> None:
         """Write all sheets to the target file or buffer.
@@ -902,14 +923,14 @@ class FastExcel:
         Raises:
             ValueError: If no sheets have been added.
             RuntimeError: If an earlier save read a sheet's data from an
-                iterator, which would now write that sheet empty.
+                iterator or Arrow stream, which would now write that sheet empty.
             OSError: If there are filesystem errors while writing.
         """
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
             raise RuntimeError(
-                "an earlier save() read a sheet's data from an iterator, so saving again "
+                "an earlier save() read a sheet's data from an iterator or Arrow stream, so saving again "
                 "would write that sheet empty; build a new FastExcel with fresh data."
             )
         self._save_called = True

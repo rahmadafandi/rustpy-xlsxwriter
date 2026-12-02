@@ -49,8 +49,8 @@ Example::
 ColumnWidths = Union[Dict[str, float], List[float]]
 """Per-column width — a dict keyed by header name or a positional list of widths."""
 
-ColumnFormats = Union[Dict[str, "Format"], List["Format"]]
-"""Per-column formats — a dict keyed by header name or a positional list of :class:`Format`."""
+ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
+"""Per-column formats — a dict keyed by header name or a positional list of :class:`Format` (``None`` skips a column)."""
 
 MergeRange = Union[
     Tuple[int, int, int, int, Any],
@@ -249,7 +249,9 @@ def write_worksheet(
 
     Args:
         records: Data to write – a list of dicts, a generator of dicts,
-            or a *pandas* ``DataFrame``.
+            a *pandas* or *polars* ``DataFrame``, or an Arrow table or
+            stream (``pyarrow.Table``, ``RecordBatchReader``, or any object
+            with ``__arrow_c_stream__``).
         file_name: Destination file path (``*.xlsx``) **or** a writable
             binary buffer such as ``io.BytesIO``. A path is replaced by a
             rename once the workbook is complete, so a write that fails
@@ -280,7 +282,8 @@ def write_worksheet(
         autofilter: Add filter dropdowns over the header row and its data.
             ``True`` adds the buttons alone. A dict also filters, by column:
             a list keeps the rows holding one of its values (``None`` or NaN
-            for blanks, and for the ``na_rep`` text when set), ``{"region": ["North", "South"]}``; a condition dict
+            for blanks, and for the ``na_rep`` text when set; an infinity
+            for the ``inf_value`` text, which it then needs), ``{"region": ["North", "South"]}``; a condition dict
             keeps the rows it matches, ``{"amount": {"criteria": ">",
             "value": 100}}``, with an optional second condition under
             ``"and"`` or ``"or"``. Criteria: ``==``, ``!=``, ``>``, ``>=``,
@@ -293,7 +296,10 @@ def write_worksheet(
             raises: its value is unknown until Excel calculates it. So does
             one on a column holding dates, times or booleans, whose cells
             cannot be matched, unless it picks only blanks (``[None]``) or
-            non-blanks (``{"criteria": "!=", "value": " "}``).
+            non-blanks (``{"criteria": "!=", "value": " "}``). On a column
+            holding numbers, which only match a number, a text condition
+            raises, non-blanks included, except equal to a text that does not
+            read as a number; ``[None]`` still picks blanks.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -455,7 +461,8 @@ def write_worksheet(
             once. A scale must be finite and above 0, and is refused with
             ``fit_to_cell``, which sizes the image to its cell's final height
             and width (after ``row_heights``, ``column_widths`` and
-            ``autofit``). A drawing (image, textbox, button, chart or note)
+            ``autofit``), so a hidden or 0-sized cell raises ``ValueError``.
+            A drawing (image, textbox, button, chart or note)
             placed or sized past Excel's last row or column raises
             ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
@@ -817,7 +824,8 @@ def write_worksheets(
             once. A scale must be finite and above 0, and is refused with
             ``fit_to_cell``, which sizes the image to its cell's final height
             and width (after ``row_heights``, ``column_widths`` and
-            ``autofit``). A drawing (image, textbox, button, chart or note)
+            ``autofit``), so a hidden or 0-sized cell raises ``ValueError``.
+            A drawing (image, textbox, button, chart or note)
             placed or sized past Excel's last row or column raises
             ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
@@ -977,7 +985,9 @@ def write_csv(
 
     Args:
         records: Data to write – a list of dicts, a generator of dicts,
-            a *pandas* ``DataFrame``, or a *polars* ``DataFrame``.
+            a *pandas* or *polars* ``DataFrame``, or an Arrow table or
+            stream (``pyarrow.Table``, ``RecordBatchReader``, or any object
+            with ``__arrow_c_stream__``).
         file_name: Destination file path or writable binary buffer. A path is
             written as the rows are produced, so memory stays flat however
             large the file, and replaced by a rename at the end — so a failed

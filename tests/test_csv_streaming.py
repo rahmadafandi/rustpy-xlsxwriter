@@ -74,6 +74,7 @@ class _FailingArrowFrame:
         self._df = df
         self._good = good_batches
         self.columns = df.columns
+        self.dtypes = df.dtypes
         self.iloc = df.iloc
 
     def __len__(self):
@@ -250,3 +251,66 @@ def test_peak_memory_does_not_grow_with_the_file(tmp_path):
     growth, size = map(int, out.stdout.split())
     assert size > 15_000_000
     assert growth < size / 4, f"peak RSS grew {growth} bytes for a {size}-byte file"
+
+
+def test_a_failing_arrow_reader_is_not_retried(tmp_path):
+    """A reader cannot be read again. The retry used to find it used up and
+    replace the file with an empty one, reporting success."""
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"a": list(range(1000))})
+
+    def gen():
+        yield from table.to_batches()
+        raise ValueError("db connection lost")
+
+    path = tmp_path / "out.csv"
+    path.write_text("OLD")
+    reader = pa.RecordBatchReader.from_batches(table.schema, gen())
+    with pytest.raises(Exception, match="db connection lost"):
+        write_csv(reader, path)
+    assert path.read_text() == "OLD"
+
+
+@pytest.mark.parametrize("lib", ["pandas", "polars"])
+def test_the_fallback_streams_in_blocks_of_rows(tmp_path, lib):
+    """It used to read each column as one Python list, so the whole frame was
+    held as Python objects. A mixed column forces it here."""
+    mod = pytest.importorskip(lib)
+    n = 150_000
+    if lib == "pandas":
+        frame = mod.DataFrame({"f": [i * 0.5 for i in range(n)], "m": [1, "x"] * (n // 2)})
+    else:
+        frame = _NoArrow(mod.DataFrame({"f": [i * 0.5 for i in range(n)], "m": ["1", "x"] * (n // 2)}))
+    path = tmp_path / "out.csv"
+    write_csv(frame, path)
+    lines = path.read_text().splitlines()
+    assert lines[:3] == ["f,m", "0.0,1", "0.5,x"]
+    assert len(lines) == n + 1
+    assert lines[65_536 + 1] == "32768.0,1" and lines[-1] == f"{(n - 1) * 0.5},x"
+
+    import tracemalloc
+
+    tracemalloc.start()
+    write_csv(frame, path)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    # One column of 150k floats as a list is about 4.8 MB.
+    assert peak < 4_000_000, peak
+
+
+class _NoArrow:
+    """A polars frame whose Arrow export fails, as on the fallback."""
+
+    def __init__(self, df):
+        self._df = df
+        self.columns = df.columns
+        self.dtypes = df.dtypes
+
+    def __len__(self):
+        return len(self._df)
+
+    def __getattr__(self, name):
+        return getattr(self._df, name)
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        raise RuntimeError("no Arrow")

@@ -78,12 +78,9 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
         return Ok(Some(Value::DateTime(d, true)));
     }
-    // As the data writes it: microseconds is all a `datetime` holds, and
-    // `item()` gives `None` for NaT and an int for a year it cannot hold.
+    // As the data writes it: microseconds is all a `datetime` holds.
     if v.get_type().name()?.to_cow()? == "datetime64" {
-        let item = v
-            .call_method1("astype", ("datetime64[us]",))?
-            .call_method0("item")?;
+        let item = crate::cell::datetime64_item(v)?.ok_or_else(out_of_range)?;
         if item.is_none() {
             return Ok(Some(Value::Blank));
         }

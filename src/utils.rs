@@ -7,8 +7,10 @@ fn sheet_name_error(name: &str) -> Option<&'static str> {
         Some("cannot be empty")
     } else if name.encode_utf16().count() > 31 {
         Some("must be at most 31 characters (an emoji counts as two)")
-    } else if name.contains(['[', ']', ':', '*', '?', '/', '\\', '\0']) {
+    } else if name.contains(['[', ']', ':', '*', '?', '/', '\\']) {
         Some("cannot contain [ ] : * ? / \\")
+    } else if name.contains('\0') {
+        Some("cannot contain a NUL character")
     } else if name.starts_with('\'') || name.ends_with('\'') {
         Some("cannot start or end with an apostrophe")
     } else {
@@ -29,7 +31,8 @@ pub fn ensure_valid_sheet_name(name: &str) -> PyResult<()> {
     match sheet_name_error(name) {
         None => Ok(()),
         Some(reason) => Err(crate::options::value_err(format!(
-            "Invalid sheet name '{name}': a sheet name {reason}"
+            "Invalid sheet name '{}': a sheet name {reason}",
+            name.replace('\0', "\\0")
         ))),
     }
 }

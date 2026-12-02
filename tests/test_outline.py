@@ -162,6 +162,9 @@ def test_rows_that_are_not_a_list_raise_naming_the_key(tmp_path):
         _write(tmp_path, {"rows": 5})
     with pytest.raises(ValueError, match="outline: 'columns' must be a list of groups"):
         _write(tmp_path, {"columns": 5})
+    # A dict iterates its keys, which once read as groups named "from" and "to".
+    with pytest.raises(ValueError, match="outline: 'rows' must be a list of groups"):
+        _write(tmp_path, {"rows": {"from": 1, "to": 2}})
 
 
 def test_reversed_row_bounds_raise(tmp_path):
@@ -189,6 +192,36 @@ def test_column_group_keeps_constant_memory(tmp_path):
     """Only row groups pay the buffering cost."""
     path = _write(tmp_path, {"columns": [{"from": "q1", "to": "q2"}]})
     assert _cols(path)
+
+
+@pytest.mark.parametrize("buffered", [False, True])
+def test_autofit_still_fits_grouped_columns(tmp_path, buffered):
+    """The default width that gives a group its level once stopped autofit
+    from narrowing the column, since autofit only widens a set width."""
+    from rustpy_xlsxwriter import Format
+
+    rows = [{"a": 1, "b": 2, "c": "x", "d": 4}]
+    path = _write(
+        tmp_path,
+        {"columns": [{"from": "a", "to": "d"}]},
+        rows=rows,
+        autofit=True,
+        dedupe_strings=buffered,
+        column_widths={"c": 20},
+        column_formats={"d": Format().set_bold()},
+    )
+    pattern = r'<col min="(\d+)" max="(\d+)" width="([\d.]+)"[^>]*outlineLevel="1"'
+    cols = {
+        col: float(width)
+        for lo, hi, width in re.findall(pattern, _xml(path))
+        for col in range(int(lo), int(hi) + 1)
+    }
+    # The default is 9.140625; a one-digit column autofits far below it.
+    assert set(cols) == {1, 2, 3, 4}
+    assert cols[1] < 3 and cols[2] < 3
+    assert cols[3] == 20.7109375
+    # A column format sets the width autofit can only widen, group or not.
+    assert cols[4] == 9.140625
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):

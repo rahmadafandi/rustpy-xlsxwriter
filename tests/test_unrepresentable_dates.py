@@ -24,7 +24,7 @@ import pytest
 
 from rustpy_xlsxwriter import write_csv, write_worksheet
 
-from conftest import Positional
+from conftest import Positional, StubSeries
 
 pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
@@ -160,13 +160,7 @@ CALENDAR = (
 )
 
 
-class _Series:
-    def __init__(self, values):
-        self._values = values
-
-    def tolist(self):
-        return list(self._values)
-
+_Series = StubSeries
 
 class _Dtype:
     def __init__(self, kind):
@@ -269,3 +263,12 @@ def test_the_day_before_1900_is_refused(tmp_path, value, source):
     }[source]()
     with pytest.raises(ValueError, match=CALENDAR):
         write_worksheet(data, str(tmp_path / "out.xlsx"))
+
+
+def test_csv_fallback_names_the_column_of_a_value_past_9999_in_utc():
+    """The value is in range in its own offset and only crosses into 10000 in
+    UTC, so the check on the original found nothing and said "a value"."""
+    tz = dt.timezone(dt.timedelta(hours=-5))
+    df = pd.DataFrame({"x": [dt.datetime(9999, 12, 31, 23, tzinfo=tz)] * 2, "m": [1, "a"]})
+    with pytest.raises(ValueError, match="column 'x': 10000-01-01T04:00:00"):
+        write_csv(df, io.BytesIO())

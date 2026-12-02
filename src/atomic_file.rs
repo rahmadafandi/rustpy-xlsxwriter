@@ -98,8 +98,21 @@ pub fn create_beside(target: &Path) -> Option<(File, PathBuf)> {
     if matches!(existing, Existing::Special) {
         return None;
     }
-    let temp = temp_path_for(target)?;
-    let file = File::create(&temp).ok()?;
+    // `create_new` neither follows nor reuses what already sits at the name,
+    // which is predictable: a symlink planted there would redirect the write.
+    // The counter moves on with each call, so the next try gets a new name.
+    let (file, temp) = (0..100).find_map(|_| {
+        let temp = temp_path_for(target)?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => Some(Some((file, temp))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(_) => Some(None),
+        }
+    })??;
     if let Existing::RegularFile(meta) = existing {
         // The rename brings a new inode, owned by whoever writes. A file
         // someone else owns, or that sits in another group, would change

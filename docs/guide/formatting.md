@@ -22,6 +22,8 @@ accept `"#RRGGBB"` or names (`"red"`); enum-valued setters take lowercase string
 (`set_align("center")`, `set_border("thin")`). A column's format wins over
 `float_format` / `datetime_format`. For `write_worksheets`, pass `column_formats` /
 `header_format` as dicts keyed by sheet name (with a `"general"` fallback key).
+A key that names no sheet warns and is ignored; keys match the sheet name
+exactly, case included.
 
 > **Note:** a column format wins *entirely* over the automatic number format. On
 > a date/datetime column, a `Format` without `set_num_format(...)` makes cells
@@ -187,8 +189,10 @@ them: ignoring case and surrounding spaces, and `None` (or NaN, `pd.NA`,
 `contains`, `does_not_contain`) and `value`, and Excel allows one more
 condition per column, under `and` or `or`. Filters on several columns all
 apply. Only strings and numbers can be filter values, and a condition's
-number must be finite. An integer past 2^53, written as text, is matched
-as that text.
+number must be finite. An infinity in a list keeps the cells holding the
+`inf_value` text (`-inf` its `-` form), as NaN keeps the `na_rep` text; with no
+`inf_value` an infinity is written blank, so the list raises and `None` picks
+it. An integer past 2^53, written as text, is matched as that text.
 
 Excel does not run a saved filter when it opens the file; it shows whatever
 rows the file left visible. So the rows that do not match are written hidden,
@@ -204,8 +208,15 @@ Excel calculates it, so every row would be written hidden. So does a condition
 on a column holding dates, times or booleans: the rows are hidden by comparing
 each cell with the filter value, and a date or bool cell cannot be compared.
 Picking only blanks (`[None]`) or non-blanks (`{"criteria": "!=", "value": " "}`,
-Excel's own form) works on any column, and `autofilter=True` over such a sheet
+Excel's own form) works on them, and `autofilter=True` over such a sheet
 is fine.
+
+A number cell is only ever matched against a number, so on a column holding
+numbers a text condition raises too: non-blanks, `!=`, `<`, `contains` and the
+rest with a text value would hide every number row. Equal to a text value, or
+a list of text values, is allowed, since a number never equals it; one that
+reads as a number, such as `"1"`, raises, as Excel would match it against the
+number 1. Pass the number itself. Blanks (`[None]`) work on any column.
 
 ## Excel tables
 

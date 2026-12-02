@@ -72,9 +72,13 @@ fn groups<'py>(
     value: &Bound<'py, PyAny>,
     what: &str,
 ) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
-    value
-        .try_iter()
-        .map_err(|_| value_err(format!("outline: '{what}' must be a list of groups")))
+    let err = || value_err(format!("outline: '{what}' must be a list of groups"));
+    // A dict iterates its keys, so a single group would read as a list of
+    // its key names.
+    if value.is_instance_of::<PyDict>() {
+        return Err(err());
+    }
+    value.try_iter().map_err(|_| err())
 }
 
 /// The crate's refusal of a group, as a `ValueError` naming the option.
@@ -148,6 +152,21 @@ impl Outline {
         Ok(outline)
     }
 
+    /// True when a collapsed group hides this sheet row.
+    pub fn hides_row(&self, row: u32) -> bool {
+        self.rows
+            .iter()
+            .any(|&(first, last, collapsed)| collapsed && (first..=last).contains(&row))
+    }
+
+    /// True when a collapsed group hides this column.
+    pub fn hides_column(&self, col: usize, headers: &[String]) -> bool {
+        let at = |name: &String| headers.iter().position(|h| h == name);
+        self.columns.iter().any(|(from, to, collapsed)| {
+            *collapsed && matches!((at(from), at(to)), (Some(f), Some(l)) if (f..=l).contains(&col))
+        })
+    }
+
     /// Row groups and the symbol positions, before the first data row.
     pub fn apply_rows(&self, worksheet: &mut Worksheet) -> PyResult<()> {
         if let Some(on) = self.symbols_above {
@@ -157,9 +176,10 @@ impl Outline {
             worksheet.group_symbols_to_left(on);
         }
         // The crate raises the sheet's outline level, which Excel sizes the
-        // +/- gutter from, only for a row that already has options; a plain
-        // default entry, hidden then unhidden, gets it there with nothing
-        // else changed. Heights and formats come after, so they still win.
+        // +/- gutter from, only for a row that already has options; hiding
+        // then unhiding the row creates that entry, or leaves a row format's
+        // as it was. Nothing hides a row before this: heights, a height of 0
+        // included, come after; see `SheetLayout::apply`.
         for row in self.rows.iter().flat_map(|(first, last, _)| *first..=*last) {
             worksheet
                 .set_row_hidden(row)
@@ -185,6 +205,7 @@ impl Outline {
         &self,
         worksheet: &mut Worksheet,
         headers: &[String],
+        autofit: bool,
         py: Python,
     ) -> PyResult<()> {
         if self.columns.is_empty() {
@@ -211,10 +232,17 @@ impl Outline {
             }
             // As for rows: a column needs options for the sheet's level to
             // be raised. The default width the crate's own entry would have
-            // keeps the column as it was; widths are set after this.
-            worksheet
-                .set_column_range_width_pixels(first as u16, last as u16, DEFAULT_COL_WIDTH)
+            // keeps the column as it was; widths are set after this. Under
+            // autofit it goes in as an autofit width, which `autofit()` then
+            // replaces; a user width it would only ever widen.
+            for col in first as u16..=last as u16 {
+                if autofit {
+                    worksheet.set_column_autofit_width(col, DEFAULT_COL_WIDTH)
+                } else {
+                    worksheet.set_column_width_pixels(col, DEFAULT_COL_WIDTH)
+                }
                 .map_err(group_err)?;
+            }
             if *collapsed {
                 worksheet.group_columns_collapsed(first as u16, last as u16)
             } else {

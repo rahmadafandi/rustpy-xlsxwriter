@@ -76,8 +76,8 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
         &format!("notes['{column}']"),
         0,
         0,
-        ("width", f64::from(width.unwrap_or(128))),
-        ("height", f64::from(height.unwrap_or(74))),
+        crate::charts::sized("width", width, 128),
+        crate::charts::sized("height", height, 74),
     )?;
     if let Some(v) = map.get_item("visible")? {
         note = note.set_visible(v.extract()?);

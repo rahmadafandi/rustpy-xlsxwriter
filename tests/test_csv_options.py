@@ -13,6 +13,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_csv
 
+from conftest import StubSeries
+
 ROWS = [
     {"name": "a", "score": 1.5, "count": 1},
     {"name": "b", "score": 2.5, "count": 2},
@@ -26,14 +28,7 @@ def _csv(data, **kwargs):
     return buf.getvalue()
 
 
-class _Series:
-    def __init__(self, values):
-        self._values = list(values)
-
-    def to_list(self):
-        return self._values
-
-    tolist = to_list
+_Series = StubSeries
 
 
 class _ILoc:
@@ -52,6 +47,7 @@ class _PandasLike:
     def __init__(self, data):
         self._data = data
         self.columns = list(data)
+        self.dtypes = ["object"] * len(data)
 
     def __arrow_c_stream__(self, requested_schema=None):
         raise ImportError("`Import pyarrow` failed.")
@@ -67,12 +63,15 @@ class _PandasLike:
 class _PolarsLike(_PandasLike):
     """Same, but with the Polars accessor so the other branch is exercised."""
 
-    def get_column(self, name):
-        return _Series(self._data[name])
+    def get_column(self, name):  # pragma: no cover - only marks it as polars
+        raise AssertionError("columns are read by position")
+
+    def to_series(self, i):
+        return _Series(self._data[self.columns[i]])
 
     @property
     def iloc(self):  # pragma: no cover - must not be reached
-        raise AssertionError("polars frames must go through get_column")
+        raise AssertionError("polars frames must go through to_series")
 
 
 DATA = {"name": ["a", "b"], "score": [1.5, 2.5], "count": [1, 2]}

@@ -15,6 +15,7 @@ import datetime as dt
 import decimal
 import io
 
+import numpy as np
 import openpyxl
 import pytest
 
@@ -377,16 +378,48 @@ MIXED = ["x", 1]
         (pd.Series([pd.NaT, pd.NaT], dtype="timedelta64[ns]"), "no duration type"),
         (pd.Series(pd.period_range("2026-01", periods=2, freq="M")), "to_timestamp"),
         (pd.Series(pd.interval_range(0, 2)), "Convert the column"),
-        (pd.Series([[1], [2]]), "is a list or dict"),
-        (pd.Series([{1}, frozenset([2])]), "is a list or dict"),
+        (pd.Series([[1], [2]]), "is a list,"),
+        (pd.Series([(1,), (2,)]), "is a tuple,"),
+        (pd.Series([{"k": 1}, {"k": 2}]), "is a dict,"),
+        (pd.Series([{1}, frozenset([2])]), "is a set,"),
+        (pd.Series([np.array([1, 2]), np.array([3])], dtype=object), "is an array,"),
         (pd.Series([1 + 2j, 3j]), "complex"),
     ],
-    ids=["all-nat-timedelta", "period", "interval", "list", "set", "complex"],
+    ids=[
+        "all-nat-timedelta",
+        "period",
+        "interval",
+        "list",
+        "tuple",
+        "dict",
+        "set",
+        "ndarray",
+        "complex",
+    ],
 )
-def test_fallback_refuses_what_arrow_refuses(column, wording):
-    """These used to be written as their str(), or empty."""
-    with pytest.raises(ValueError, match=wording):
-        write_worksheet(pd.DataFrame({"a": column, "m": MIXED}), io.BytesIO())
+@pytest.mark.parametrize("write", [write_worksheet, write_csv])
+def test_fallback_refuses_what_arrow_refuses(column, wording, write):
+    """These used to be written as their str(), or empty; on CSV, up to 0.9.2."""
+    with pytest.raises(ValueError, match=f"column 'a'.*{wording}"):
+        write(pd.DataFrame({"a": column, "m": MIXED}), io.BytesIO())
+
+
+def test_fallback_writes_a_numpy_scalar_in_an_object_column():
+    """A 0-d value is a scalar, not an array to refuse."""
+    df = pd.DataFrame({"a": pd.Series([np.int64(1), np.float64(2.5)], dtype=object), "m": MIXED})
+    assert _csv(df) == ["a,m", "1,x", "2.5,1"]
+
+
+@pytest.mark.parametrize("unit", ["Y", "D", "s"])
+def test_a_datetime64_far_past_9999_is_refused_not_wrapped(tmp_path, unit):
+    """Year 586578 overflows the cast to microseconds and used to wrap round
+    to a date in 2023."""
+    far = np.datetime64(586578 - 1970, "Y").astype(f"datetime64[{unit}]")
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match="outside the years 1 to 9999"):
+            write([{"a": far}], io.BytesIO())
+    with pytest.raises(ValueError, match="outside Excel's date range"):
+        write_worksheet([{"a": 1}], str(tmp_path / "c.xlsx"), cells={"C1": far})
 
 
 @pytest.mark.parametrize("value", [1 + 2j, "complex128", "complex64"])

@@ -105,7 +105,8 @@ def test_no_data_rows_still_checks_the_columns(tmp_path):
         ({"height": 100_000_000}, "'height' makes it 100000000 px, which reaches past Excel's last row"),
         ({"row": 2_000_000}, "'row' must be 0 to 1048575, not 2000000"),
         ({"col": 16_384}, "'col' must be 0 to 16383, not 16384"),
-        ({"row": 1_048_570}, "'height' makes it 288 px"),
+        ({"row": 1_048_570}, "its default height makes it 288 px"),
+        ({"col": 16_380}, "its default width makes it 480 px"),
     ],
 )
 def test_a_chart_past_excels_limits_is_refused(tmp_path, extra, match):

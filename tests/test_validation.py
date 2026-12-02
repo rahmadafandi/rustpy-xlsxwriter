@@ -51,3 +51,9 @@ def test_writers_refuse_what_validate_sheet_name_refuses(name):
             io.BytesIO(),
             chartsheets={name: {"source": "S", "type": "line", "series": ["a"]}},
         )
+
+
+def test_a_nul_in_a_sheet_name_is_named_not_echoed():
+    with pytest.raises(ValueError, match="NUL character") as info:
+        write_worksheet([{"a": 1}], io.BytesIO(), sheet_name="a\0b")
+    assert "\0" not in str(info.value) and "a\\0b" in str(info.value)

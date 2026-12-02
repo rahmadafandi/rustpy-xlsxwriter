@@ -72,6 +72,8 @@ def test_a_font_size_outside_excels_range_is_refused(size):
         ({"height": 4_000_000_000}, "'height' makes it 4000000000 px, which reaches past Excel's last row"),
         ({"width": 2_000_000}, "'width' makes it 2000000 px, which reaches past Excel's last column"),
         ({"row": 1_048_576}, "'row' must be 0 to 1048575"),
+        ({"row": 1_048_575}, "its default height makes it 120 px"),
+        ({"col": 16_383}, "its default width makes it 192 px"),
     ],
 )
 def test_a_textbox_past_excels_limits_is_refused(box, match):

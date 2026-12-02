@@ -642,6 +642,16 @@ pub fn check_extent(
     Ok(())
 }
 
+/// A drawing's size on one axis for `check_extent`: the key when it was
+/// given, otherwise the default the crate falls back to.
+pub fn sized(key: &'static str, given: Option<u32>, default: u32) -> (&'static str, f64) {
+    match given {
+        Some(px) => (key, f64::from(px)),
+        None if key == "width" => ("its default width", f64::from(default)),
+        None => ("its default height", f64::from(default)),
+    }
+}
+
 /// The sheet a chart reads: its name, headers, and where the data sits.
 pub struct Source<'a> {
     pub sheet: &'a str,
@@ -656,8 +666,8 @@ impl Spec {
             at,
             row,
             col,
-            ("width", f64::from(self.width.unwrap_or(480))),
-            ("height", f64::from(self.height.unwrap_or(288))),
+            sized("width", self.width, 480),
+            sized("height", self.height, 288),
         )
     }
 

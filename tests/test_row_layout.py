@@ -7,7 +7,7 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
 
-from conftest import Positional
+from conftest import Positional, StubSeries
 
 BAND = "#F2F2F2"
 BAND_ARGB = "FFF2F2F2"
@@ -149,7 +149,7 @@ def test_row_heights_and_row_formats(tmp_path):
 
 
 def test_row_height_survives_row_format_on_same_row(tmp_path):
-    """`set_row_format` resets a row's height unless the height lands first."""
+    """A height and a format on the same row both stick."""
     path = tmp_path / "both.xlsx"
     write_worksheet(
         _records(2),
@@ -408,12 +408,7 @@ class _FakeFrame(Positional):
         def __init__(self, kind):
             self.kind = kind
 
-    class _Series:
-        def __init__(self, values):
-            self._values = values
-
-        def tolist(self):
-            return list(self._values)
+    _Series = StubSeries
 
     def __init__(self, data, kinds):
         self._data = data
@@ -531,3 +526,40 @@ def test_a_merge_value_of_another_type_is_written_as_its_text(tmp_path):
     path = tmp_path / "m.xlsx"
     write_worksheet(_records(1), str(path), header_row=2, merge_ranges=[(0, 0, 0, 2, value)])
     assert openpyxl.load_workbook(path).active["A1"].value == str(value)
+
+
+def _dated(kind, n=5):
+    cols = {
+        "d": [datetime.datetime(2024, 1, i + 1) for i in range(n)],
+        "x": list(range(n)),
+    }
+    if kind == "records":
+        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+    return pytest.importorskip(kind).DataFrame(cols)
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars"])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_a_formatted_row_with_a_height_or_group_keeps_its_dates(tmp_path, kind, buffered):
+    """A date takes its number format from the column format merged with the
+    row's, which the crate only stores when the row format comes first."""
+    path = tmp_path / "dates.xlsx"
+    bold = Format().set_bold()
+    write_worksheet(
+        _dated(kind),
+        str(path),
+        dedupe_strings=buffered,
+        row_formats={r: bold for r in (1, 2, 3, 4, 5)},
+        row_heights={2: 30, 3: 0, 5: 25},
+        outline={"rows": [{"from": 1, "to": 3}, {"from": 5, "to": 5, "collapsed": True}]},
+    )
+    ws = openpyxl.load_workbook(path).active
+    for r in range(2, 7):
+        cell = ws.cell(row=r, column=1)
+        assert cell.is_date and cell.font.b, (r, cell.number_format)
+    dims = ws.row_dimensions
+    assert dims[3].height == pytest.approx(30, abs=0.5) and not dims[3].hidden
+    # A height of 0 hides the row inside an open group too.
+    assert dims[4].hidden and not dims[2].hidden
+    assert dims[6].hidden and dims[6].height == pytest.approx(25, abs=0.5)
+    assert [dims[r].outlineLevel for r in range(2, 7)] == [1, 1, 1, 0, 1]

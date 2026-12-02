@@ -13,6 +13,9 @@ these tests mostly guard, because it is the part that is easy to break.
 import errno
 import os
 import stat
+import subprocess
+import sys
+import textwrap
 import threading
 
 import pytest
@@ -195,3 +198,27 @@ def test_a_full_device_raises_enospc_on_the_arrow_path(lib):
     with pytest.raises(OSError) as info:
         write_csv(frame, "/dev/full")
     assert info.value.errno == errno.ENOSPC
+
+
+def test_a_symlink_at_the_temporary_name_is_not_followed(tmp_path):
+    """The temporary name is predictable, and a symlink planted there used to
+    redirect the write to its destination. The xlsx save shares the code."""
+    script = textwrap.dedent(
+        """
+        import os, sys
+        from rustpy_xlsxwriter import write_csv, write_worksheet
+        d = sys.argv[1]
+        victim = os.path.join(d, "victim.txt")
+        for name in ("out.csv", "out.xlsx"):
+            for n in range(4):
+                os.symlink(victim, os.path.join(d, f".{name}.{os.getpid()}.{n}.tmp"))
+        write_csv([{"a": 1}], os.path.join(d, "out.csv"))
+        write_worksheet([{"a": 1}], os.path.join(d, "out.xlsx"))
+        """
+    )
+    (tmp_path / "victim.txt").write_text("KEEP")
+    subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=True)
+    assert (tmp_path / "victim.txt").read_text() == "KEEP"
+    assert (tmp_path / "out.csv").read_text() == "a\n1\n"
+    assert not (tmp_path / "out.csv").is_symlink()
+    assert not (tmp_path / "out.xlsx").is_symlink()

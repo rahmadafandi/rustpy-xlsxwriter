@@ -81,24 +81,65 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
             Ok(Some(ColType::Unknown))
         }
         "timedelta64" => Err(refuse(w, "a duration", DURATION_ADVICE)),
-        // Microseconds is all a `datetime` holds; `item()` gives `None` for
-        // NaT and an int for a year it cannot hold.
-        "datetime64" => {
-            let item = value
-                .call_method1("astype", ("datetime64[us]",))?
-                .call_method0("item")?;
-            if item.is_none() || item.cast::<PyDateTime>().is_ok() {
-                classify_and_write(&item, w).map(Some)
-            } else {
-                Err(crate::options::value_err(format!(
-                    "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
-                     Convert the column to text to keep it.",
-                    w.loc()
-                )))
-            }
-        }
+        "datetime64" => match datetime64_item(value)? {
+            Some(item) => classify_and_write(&item, w).map(Some),
+            None => Err(crate::options::value_err(format!(
+                "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
+                 Convert the column to text to keep it.",
+                w.loc()
+            ))),
+        },
         _ => Ok(None),
     }
+}
+
+/// A numpy `datetime64` scalar as a `datetime`, or `None` (the Python value)
+/// for NaT. `Ok(None)` when its year is outside 1 to 9999.
+///
+/// The year is read first in the value's own unit: the cast to microseconds
+/// that a `datetime` needs overflows silently past about 292,000 years and
+/// wraps back into range. Coarsening to years never overflows.
+pub fn datetime64_item<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let year = value
+        .call_method1("astype", ("datetime64[Y]",))?
+        .call_method0("item")?;
+    // `item()` gives a `date` for a year it can hold and an int otherwise.
+    if !year.is_none() && year.cast::<PyDate>().is_err() {
+        return Ok(None);
+    }
+    let item = value
+        .call_method1("astype", ("datetime64[us]",))?
+        .call_method0("item")?;
+    Ok((item.is_none() || item.cast::<PyDateTime>().is_ok()).then_some(item))
+}
+
+/// Refuse a list, tuple, dict, set or array value, as the Arrow writer
+/// refuses a list, struct or map column. A DataFrame takes the column-by-column
+/// fallback when its Arrow export fails, and there such a value would become
+/// its `str()`.
+pub fn refuse_nested(item: &Bound<'_, PyAny>, loc: Loc<'_>) -> PyResult<()> {
+    use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyTuple};
+    let what = if item.cast::<PyList>().is_ok() {
+        "a list"
+    } else if item.cast::<PyTuple>().is_ok() {
+        "a tuple"
+    } else if item.cast::<PyDict>().is_ok() {
+        "a dict"
+    } else if item.cast::<PySet>().is_ok() || item.cast::<PyFrozenSet>().is_ok() {
+        "a set"
+    // A numpy array has the buffer slot, which keeps the `ndim` lookup off
+    // text and numbers; a numpy scalar has it too, with `ndim` 0.
+    } else if unsafe { pyo3::ffi::PyObject_CheckBuffer(item.as_ptr()) } != 0
+        && item
+            .getattr(pyo3::intern!(item.py(), "ndim"))
+            .and_then(|n| n.extract::<usize>())
+            .is_ok_and(|n| n >= 1)
+    {
+        "an array"
+    } else {
+        return Ok(());
+    };
+    Err(unwritable(loc, item, what, CONVERT_ADVICE))
 }
 
 /// `true` for a `decimal.Decimal`. The type is looked up once per process.

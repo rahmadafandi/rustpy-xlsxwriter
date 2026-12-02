@@ -16,10 +16,13 @@ const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
 
 /// One column's condition. `blanks` is set when it only picks blanks or
 /// non-blanks, which the crate also matches against date and bool cells.
+/// `text` is set when it compares with text in a way the crate gets wrong
+/// for a number cell; see [`hides_numbers`].
 pub struct Filter {
     pub column: String,
     pub condition: FilterCondition,
     pub blanks: bool,
+    pub text: bool,
 }
 
 /// What `autofilter` asked for: whether to add the buttons at all, and the
@@ -92,11 +95,21 @@ fn is_missing(item: &Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(item.is_none() || item.extract::<f64>().is_ok_and(f64::is_nan) || is_pandas_missing(item)?)
 }
 
+/// Whether a text filter value would hide number cells Excel shows. The crate
+/// never matches a number cell against text, so only "equal to" a text no
+/// number displays as is safe; non-blanks (`!= " "`) is not.
+fn hides_numbers(item: &Bound<'_, PyAny>, text: &str, equal: bool) -> bool {
+    let numeric =
+        item.is_instance_of::<PyString>() && text.trim().parse::<f64>().is_ok_and(f64::is_finite);
+    !equal || numeric
+}
+
+/// The condition, and whether it compares with text; see [`hides_numbers`].
 fn add_custom(
     cond: FilterCondition,
     map: &Bound<'_, PyDict>,
     column: &str,
-) -> PyResult<FilterCondition> {
+) -> PyResult<(FilterCondition, bool)> {
     reject_unknown_keys(map, "autofilter", &KEYS)?;
     let (Some(name), Some(raw)) = (map.get_item("criteria")?, map.get_item("value")?) else {
         return Err(value_err(format!(
@@ -105,14 +118,17 @@ fn add_custom(
     };
     let criteria = criteria(&name.extract::<String>()?, column)?;
     Ok(match value(&raw, column)? {
-        Value::Text(s) => cond.add_custom_filter(criteria, s.as_str()),
+        Value::Text(s) => {
+            let text = hides_numbers(&raw, &s, criteria == FilterCriteria::EqualTo);
+            (cond.add_custom_filter(criteria, s.as_str()), text)
+        }
         Value::Number(n) if !n.is_finite() => {
             return Err(value_err(format!(
                 "autofilter: the condition for '{column}' compares with {n}, which no cell \
                  holds; use a finite number, or a list with None to pick blanks"
             )))
         }
-        Value::Number(n) => cond.add_custom_filter(criteria, n),
+        Value::Number(n) => (cond.add_custom_filter(criteria, n), false),
     })
 }
 
@@ -129,12 +145,14 @@ fn is_non_blanks(map: &Bound<'_, PyDict>) -> PyResult<bool> {
     )
 }
 
-/// The condition, and whether it only picks blanks or non-blanks.
+/// The condition, whether it only picks blanks or non-blanks, and whether
+/// it compares with text; see [`hides_numbers`].
 fn condition(
     spec: &Bound<'_, PyAny>,
     column: &str,
     na_text: Option<&str>,
-) -> PyResult<(FilterCondition, bool)> {
+    inf_text: Option<&str>,
+) -> PyResult<(FilterCondition, bool, bool)> {
     if let Ok(list) = spec.cast::<PyList>() {
         if list.is_empty() {
             return Err(value_err(format!(
@@ -143,6 +161,7 @@ fn condition(
         }
         let mut cond = FilterCondition::new();
         let mut blanks = true;
+        let mut text = false;
         for item in list.iter() {
             cond = if is_missing(&item)? {
                 // A missing value is written as `na_rep`, so that text is
@@ -155,12 +174,31 @@ fn condition(
             } else {
                 blanks = false;
                 match value(&item, column)? {
-                    Value::Text(s) => cond.add_list_filter(s.as_str()),
+                    Value::Text(s) => {
+                        text |= hides_numbers(&item, &s, true);
+                        cond.add_list_filter(s.as_str())
+                    }
+                    // An infinity is written as `inf_value`, so, as for a
+                    // missing value, that text is what its cells hold.
+                    Value::Number(n) if n.is_infinite() => {
+                        let reps = crate::helpers::NumReps {
+                            na: None,
+                            inf: inf_text,
+                        };
+                        let Some(t) = reps.text_for(n) else {
+                            return Err(value_err(format!(
+                                "autofilter: '{column}' lists {n}, but without inf_value an \
+                                 infinity is written as a blank cell; set inf_value, or use \
+                                 None to pick blanks"
+                            )));
+                        };
+                        cond.add_list_filter(t.as_ref())
+                    }
                     Value::Number(n) => cond.add_list_filter(n),
                 }
             };
         }
-        return Ok((cond, blanks));
+        return Ok((cond, blanks, text));
     }
 
     let map = spec.cast::<PyDict>().map_err(|_| {
@@ -169,7 +207,7 @@ fn condition(
         ))
     })?;
     let blanks = is_non_blanks(map)?;
-    let mut cond = add_custom(FilterCondition::new(), map, column)?;
+    let (mut cond, text) = add_custom(FilterCondition::new(), map, column)?;
     let (and, or) = (map.get_item("and")?, map.get_item("or")?);
     let second = match (and, or) {
         (Some(_), Some(_)) => {
@@ -182,7 +220,7 @@ fn condition(
             cond = cond.add_custom_boolean_or();
             second
         }
-        (None, None) => return Ok((cond, blanks)),
+        (None, None) => return Ok((cond, blanks, text)),
     };
     let second = second.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -194,24 +232,28 @@ fn condition(
             "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
         )));
     }
-    Ok((add_custom(cond, second, column)?, false))
+    let (cond, second_text) = add_custom(cond, second, column)?;
+    Ok((cond, false, text || second_text))
 }
 
-/// Columns that got a date, time or bool cell. The crate's hidden-row pass
-/// compares only numbers, text and blanks, so a condition on such a column
-/// hides those rows, unless it only picks blanks or non-blanks; [`crate::layout::SheetLayout::check_filters`] refuses it.
-/// Tracked only when the sheet has conditions.
+/// Columns that got a date, time or bool cell, and columns that got a
+/// number cell. The crate's hidden-row pass compares only numbers, text and
+/// blanks, so a condition on the first kind hides those rows unless it only
+/// picks blanks or non-blanks; and it never matches a number against text.
+/// [`crate::layout::SheetLayout::apply_autofilter`] refuses both. Tracked
+/// only when the sheet has conditions.
 #[derive(Default)]
 pub struct Unfilterable {
     on: bool,
     cols: std::cell::RefCell<std::collections::HashSet<u16>>,
+    numbers: std::cell::RefCell<std::collections::HashSet<u16>>,
 }
 
 impl Unfilterable {
     pub fn new(on: bool) -> Self {
         Self {
             on,
-            cols: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -221,8 +263,14 @@ impl Unfilterable {
         }
     }
 
-    /// Mark the Arrow columns, in written order, whose type is a date, time
-    /// or bool, a dictionary of one included.
+    pub fn mark_number(&self, col: u16) {
+        if self.on {
+            self.numbers.borrow_mut().insert(col);
+        }
+    }
+
+    /// Mark the Arrow columns, in written order, whose type is a date, time,
+    /// bool or number, a dictionary of one included.
     pub fn mark_schema(&self, schema: &arrow_schema::Schema, indices: Option<&[usize]>) {
         use arrow_schema::DataType as T;
         let fields = schema.fields();
@@ -240,6 +288,8 @@ impl Unfilterable {
                 T::Boolean | T::Date32 | T::Date64 | T::Timestamp(..) | T::Time32(_) | T::Time64(_)
             ) {
                 self.mark(col as u16);
+            } else if dt.is_numeric() {
+                self.mark_number(col as u16);
             }
         }
     }
@@ -247,12 +297,20 @@ impl Unfilterable {
     pub fn has(&self, col: usize) -> bool {
         self.cols.borrow().contains(&(col as u16))
     }
+
+    pub fn has_numbers(&self, col: usize) -> bool {
+        self.numbers.borrow().contains(&(col as u16))
+    }
 }
 
 /// Parse `autofilter`: `True`/`False`, or a dict of column name to a list of
-/// values (`None` or NaN for blanks, and for `na_text` when set) or a
-/// condition.
-pub fn parse(spec: Option<&Bound<'_, PyAny>>, na_text: Option<&str>) -> PyResult<Autofilter> {
+/// values (`None` or NaN for blanks, and for `na_text` when set; an infinity
+/// for `inf_text`) or a condition.
+pub fn parse(
+    spec: Option<&Bound<'_, PyAny>>,
+    na_text: Option<&str>,
+    inf_text: Option<&str>,
+) -> PyResult<Autofilter> {
     let Some(spec) = spec else {
         return Ok(Autofilter::default());
     };
@@ -270,11 +328,12 @@ pub fn parse(spec: Option<&Bound<'_, PyAny>>, na_text: Option<&str>) -> PyResult
         let column: String = key
             .extract()
             .map_err(|_| value_err("autofilter keys must be column names".into()))?;
-        let (condition, blanks) = condition(&value, &column, na_text)?;
+        let (condition, blanks, text) = condition(&value, &column, na_text, inf_text)?;
         conditions.push(Filter {
             column,
             condition,
             blanks,
+            text,
         });
     }
     Ok(Autofilter {

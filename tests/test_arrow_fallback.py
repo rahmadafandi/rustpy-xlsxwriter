@@ -17,17 +17,9 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
 
-from conftest import Positional
+from conftest import Positional, StubSeries
 
-
-class _Series:
-    def __init__(self, values):
-        self._values = values
-
-    def tolist(self):
-        return list(self._values)
-
-    to_list = tolist
+_Series = StubSeries
 
 
 class _Dtype:

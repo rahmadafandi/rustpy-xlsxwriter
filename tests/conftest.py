@@ -26,6 +26,32 @@ class Positional:
         return self.get_column(self.columns[i])
 
 
+class StubSeries:
+    """A column of a stub frame: the reads the column-by-column writer uses,
+    one block of rows at a time (pandas' `iloc[a:b]`, polars' `slice`)."""
+
+    def __init__(self, values):
+        self._values = list(values)
+
+    def tolist(self):
+        return list(self._values)
+
+    to_list = tolist
+
+    def slice(self, offset, length):
+        return StubSeries(self._values[offset : offset + length])
+
+    @property
+    def iloc(self):
+        values = self._values
+
+        class _Rows:
+            def __getitem__(self, rows):
+                return StubSeries(values[rows])
+
+        return _Rows()
+
+
 def _make_record(fake: Faker) -> Dict[str, Any]:
     return {
         "name": fake.name(),

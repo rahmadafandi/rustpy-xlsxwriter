@@ -156,14 +156,18 @@ handler has, a logo already in memory. Identical images are stored once.
 Neither costs constant-memory mode. `scale`, `scale_x` and `scale_y` must be
 finite and above 0. `fit_to_cell` sizes the image to its cell as the sheet
 finally has it, after `row_heights`, `column_width(s)` and `autofit`, so a
-scale key alongside it raises `ValueError`. Two images at the same `row`/`col`
+scale key alongside it raises `ValueError`. So does `fit_to_cell` on a cell
+whose row or column is hidden or 0 in size (a 0 width or height, or a collapsed
+`outline` group), since there is nothing to fit the image to. Two images at the same `row`/`col`
 raise `ValueError`; so do two textboxes, or two buttons.
 
 A chart, image, textbox, button or note that starts or reaches past Excel's
-last row or column raises `ValueError` naming the key that put it there. The
-far corner is counted in default-sized cells (64 × 20 px), and a size that is
-an exact multiple of the cell counts as reaching into the next one, since that
-is where Excel's file ends it. A chart left unplaced, whose default place runs
+last row or column raises `ValueError` naming the key, or the default size,
+that put it there. The far corner is counted in default-sized cells
+(64 × 20 px), and a size that is an exact multiple of the cell counts as
+reaching into the next one, since that is where Excel's file ends it. For the
+same reason a `fit_to_cell` image that fills its cell's width on the last
+column, or its height on the last row, is refused. A chart left unplaced, whose default place runs
 off a very wide or long sheet, is skipped with a warning instead.
 
 ## Textboxes

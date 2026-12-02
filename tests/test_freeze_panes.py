@@ -1,3 +1,6 @@
+import io
+import warnings
+
 import openpyxl
 import pytest
 
@@ -94,6 +97,32 @@ class TestFreezePanesMerge:
         with pytest.warns(UserWarning, match="names no sheet: 'Typo'"):
             FastExcel(path).freeze(row=1, sheet="Typo").sheet("S", small_records).save()
         assert openpyxl.load_workbook(path)["S"].freeze_panes is None
+
+
+class TestUnknownSheetKeys:
+    def test_write_worksheets_warns_for_a_key_that_names_no_sheet(self, small_records):
+        with pytest.warns(UserWarning, match="column_width names no sheet: 'Typo'; it is ignored"):
+            write_worksheets([("S", small_records)], io.BytesIO(), column_width={"Typo": 10})
+
+    def test_a_case_only_mismatch_says_so(self, small_records):
+        with pytest.warns(UserWarning, match="freeze_panes names no sheet: 'data'.*did you mean 'Data'"):
+            write_worksheets(
+                [("Data", small_records)], io.BytesIO(), freeze_panes={"data": {"row": 1}}
+            )
+
+    def test_general_and_real_sheets_do_not_warn(self, small_records):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            write_worksheets(
+                [("S", small_records), ("T", small_records)],
+                io.BytesIO(),
+                column_width={"general": 5, "S": 8},
+                freeze_panes={"general": {"row": 1}, "T": {"col": 1}},
+            )
+            # FastExcel passes every per-sheet option with an entry per sheet.
+            FastExcel(io.BytesIO()).sheet("S", small_records, column_width=4).sheet(
+                "T", small_records
+            ).freeze(row=1).save()
 
 
 class TestFreezePanesValidation:

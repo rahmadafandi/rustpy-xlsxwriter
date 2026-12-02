@@ -119,14 +119,26 @@ def _polars(frame: Any, names: Optional[List[str]]) -> Any:
     )
 
 
+def _dictionary_values(dtype: Any) -> Any:
+    """The value type of a dictionary-encoded ``ArrowDtype``, else ``None``."""
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    # Only a ``DictionaryType`` has ``index_type``; a list type also has ``value_type``.
+    if getattr(arrow_type, "index_type", None) is None:
+        return None
+    return arrow_type.value_type
+
+
 def _is_aware_dtype(dtype: Any) -> bool:
     # ``DatetimeTZDtype`` carries ``tz``; an ``ArrowDtype`` timestamp keeps it
-    # on its pyarrow type. Neither check needs pyarrow imported.
+    # on its pyarrow type, a dictionary-encoded one on its value type. None
+    # of these checks needs pyarrow imported.
     # A ``category`` column of datetimes keeps the zone on its categories.
     if getattr(dtype, "tz", None) is not None:
         return True
     categories = getattr(dtype, "categories", None)
     if categories is not None and _is_aware_dtype(categories.dtype):
+        return True
+    if getattr(_dictionary_values(dtype), "tz", None) is not None:
         return True
     return getattr(getattr(dtype, "pyarrow_dtype", None), "tz", None) is not None
 
@@ -139,35 +151,43 @@ def _naive(value: Any) -> Any:
 
 def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
     if names is None:
-        names = [name for name, dtype in frame.dtypes.items() if _is_aware_dtype(dtype)]
-        if not names:
+        positions = [i for i, dtype in enumerate(frame.dtypes) if _is_aware_dtype(dtype)]
+        if not positions:
             return frame
-    else:
-        # The writer passes Arrow field names, which are strings; the labels
-        # may not be (``{0: ...}``).
-        labels = {str(label): label for label in frame.columns}
-        names = [labels[name] for name in names]
-    # ``frame[name]`` of a repeated name is a DataFrame, not a column. The
-    # writer refuses repeats anyway, so refuse them here with its message.
-    repeated = frame.columns[frame.columns.duplicated()]
-    if len(repeated):
-        raise ValueError(
-            f"the data has two columns named '{repeated[0]}'. Two columns with one header make "
-            "every option keyed by column name ambiguous; rename one before writing."
-        )
+    # The writer refuses two columns whose labels print the same (``True`` and
+    # ``1``, ``1`` and ``"1"``), so refuse them here with its message. Columns
+    # are then read and written by position: pandas also treats ``True == 1``
+    # as one label.
+    labels = [str(label) for label in frame.columns]
+    seen = set()
+    for label in labels:
+        if label in seen:
+            raise ValueError(
+                f"the data has two columns named '{label}'. Two columns with one header make "
+                "every option keyed by column name ambiguous; rename one before writing."
+            )
+        seen.add(label)
+    if names is not None:
+        # The writer passes Arrow field names, which are the labels as strings.
+        positions = [labels.index(name) for name in names]
     # A shallow copy: the caller's frame is left alone, and the columns not
     # rewritten are shared rather than copied.
     out = frame.copy(deep=False)
-    for name in names:
-        column = frame[name]
+    for i in positions:
+        column = frame.iloc[:, i]
+        values = _dictionary_values(column.dtype)
         if getattr(column.dtype, "categories", None) is not None:
             # Still a category: only the categories change.
-            out[name] = column.cat.rename_categories(column.cat.categories.tz_localize(None))
+            column = column.cat.rename_categories(column.cat.categories.tz_localize(None))
+        elif values is not None and getattr(values, "tz", None) is not None:
+            # pandas has no ``.dt`` for a dictionary column; decode it first.
+            column = column.astype(type(column.dtype)(values)).dt.tz_localize(None)
         elif _is_aware_dtype(column.dtype):
-            out[name] = column.dt.tz_localize(None)
+            column = column.dt.tz_localize(None)
         else:
             # An object column has no ``.dt``. Each value keeps its own wall
             # clock, exactly as a list of dicts would, which also covers a
             # column mixing several offsets.
-            out[name] = column.map(_naive)
+            column = column.map(_naive)
+        out.isetitem(i, column)
     return out

@@ -137,8 +137,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
         &at,
         row,
         col,
-        ("width", f64::from(width.unwrap_or(192))),
-        ("height", f64::from(height.unwrap_or(120))),
+        crate::charts::sized("width", width, 192),
+        crate::charts::sized("height", height, 120),
     )?;
     Ok((row, col, shape))
 }

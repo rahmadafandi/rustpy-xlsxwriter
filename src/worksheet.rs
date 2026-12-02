@@ -281,6 +281,10 @@ impl CellWriter for ExcelCell<'_> {
     }
 
     fn write_float(&mut self, f: f64) -> PyResult<()> {
+        // NaN and the infinities are written as text.
+        if f.is_finite() {
+            self.unfilterable.mark_number(self.col);
+        }
         let fmt = self.num_fmt(self.col_override.or(self.float_fmt));
         write_num(self.worksheet, self.row, self.col, f, fmt, self.reps)
     }
@@ -288,6 +292,7 @@ impl CellWriter for ExcelCell<'_> {
     fn write_int(&mut self, i: &Bound<'_, PyInt>) -> PyResult<()> {
         // On a band row `text_fmt` carries the fill, so an unformatted integer
         // column still gets shaded.
+        self.unfilterable.mark_number(self.col);
         let fmt = self.num_fmt(self.col_override.or(self.text_fmt));
         self.big_ints
             .write_py(self.worksheet, self.row, self.col, i.as_any(), fmt)
@@ -974,7 +979,7 @@ fn write_worksheet_content(
         .apply(worksheet, &final_headers, layout.header_row, data_rows, py)?;
     layout
         .outline
-        .apply_columns(worksheet, &final_headers, py)?;
+        .apply_columns(worksheet, &final_headers, autofit, py)?;
     layout
         .notes
         .apply(worksheet, &final_headers, layout.header_row, py)?;
@@ -1016,7 +1021,14 @@ fn write_worksheet_content(
         py,
     )?;
     // After the row heights and column widths, which `fit_to_cell` reads.
-    layout.images.apply(worksheet)?;
+    layout.images.apply(
+        worksheet,
+        layout,
+        &final_headers,
+        autofit,
+        column_width,
+        column_widths,
+    )?;
 
     if let Some(password) = password {
         worksheet.protect_with_password(password);
@@ -1065,9 +1077,11 @@ impl<'py> ColAccess<'py> {
 fn write_df_rows<F>(
     worksheet: &mut rust_xlsxwriter::Worksheet,
     py: Python,
+    first_row: usize,
     nrows: usize,
     col_lists: &[Py<PyAny>],
     kind_at: F,
+    date_cols: &mut [DateCol],
     plain: &crate::format::RowPalette,
     banded: Option<&crate::format::RowPalette>,
     layout: &crate::layout::SheetLayout,
@@ -1099,20 +1113,14 @@ where
     };
     let banding = layout.band_color.is_some();
     for col in 0..bound_cols.len() {
-        if matches!(kind_at(col), ScalarKind::Bool | ScalarKind::Temporal) {
-            layout.unfilterable.mark(col as u16);
+        match kind_at(col) {
+            ScalarKind::Bool | ScalarKind::Temporal => layout.unfilterable.mark(col as u16),
+            ScalarKind::Int | ScalarKind::Float => layout.unfilterable.mark_number(col as u16),
+            ScalarKind::Other => {}
         }
     }
-    // A temporal column has its datetime column format already.
-    let mut date_cols: Vec<DateCol> = (0..bound_cols.len())
-        .map(|c| match kind_at(c) {
-            ScalarKind::Temporal => DateCol::Dates,
-            _ => DateCol::Fresh,
-        })
-        .collect();
-
     for row in 0..nrows {
-        let row_u32 = layout.first_data_row() + row as u32;
+        let row_u32 = layout.first_data_row() + (first_row + row) as u32;
         let use_band = layout.is_banded(row_u32);
         let pal = if use_band {
             banded.unwrap_or(plain)
@@ -1219,22 +1227,10 @@ where
                 // A polars Duration reaches here as a `timedelta`, which the
                 // cascade refuses as the Arrow path does.
                 ScalarKind::Temporal | ScalarKind::Other => {
-                    // Arrow refuses a list or struct column. Its values would
-                    // otherwise become their `str()` here.
-                    if item.cast::<pyo3::types::PyList>().is_ok()
-                        || item.cast::<pyo3::types::PyTuple>().is_ok()
-                        || item.cast::<pyo3::types::PyDict>().is_ok()
-                        || item.cast::<pyo3::types::PySet>().is_ok()
-                        || item.cast::<pyo3::types::PyFrozenSet>().is_ok()
-                    {
-                        let loc = Loc::Column(headers.get(col_idx).map_or("?", String::as_str));
-                        return Err(crate::cell::unwritable(
-                            loc,
-                            &item,
-                            "a list or dict",
-                            crate::arrow_writer::CONVERT_ADVICE,
-                        ));
-                    }
+                    crate::cell::refuse_nested(
+                        &item,
+                        Loc::Column(headers.get(col_idx).map_or("?", String::as_str)),
+                    )?;
                     let mut sink = ExcelCell {
                         worksheet: &mut *worksheet,
                         row: row_u32,
@@ -1244,7 +1240,7 @@ where
                         datetime_fmt: &pal.datetime,
                         time_fmt: &pal.time,
                         col_override,
-                        date_cols: &mut date_cols,
+                        date_cols: &mut *date_cols,
                         per_cell_datetime: banding,
                         headers,
                         record: None,
@@ -1275,7 +1271,7 @@ where
 /// Refuse a column whose dtype the Arrow writer refuses too. This path is
 /// only taken when the Arrow export fails, and would otherwise write such a
 /// column as `str()` of each value, or empty when every value is missing.
-fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
+pub fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
     let text = dtype.str()?.to_string();
     // pandas `timedelta64[ns]` and `duration[ns][pyarrow]`, polars `Duration`.
     let advice = if ["timedelta", "duration", "Duration"]
@@ -1391,17 +1387,11 @@ where
     }
 
     let mut col_kinds: Vec<ScalarKind> = Vec::with_capacity(headers.len());
-    let mut col_lists: Vec<Py<PyAny>> = Vec::with_capacity(headers.len());
-
-    // NOTE: `to_list`/`tolist` materializes each column as a full Python list,
-    // so peak memory here is O(rows) per column — this path is NOT constant
-    // memory. It is only reached when the Arrow zero-copy path is unavailable
-    // (old pandas without `__arrow_c_stream__`, or exotic dtypes). Modern
-    // pandas ≥2 and Polars hit the Arrow path in `data_types.rs` instead.
+    let mut series: Vec<Bound<'_, PyAny>> = Vec::with_capacity(headers.len());
     for (frame_idx, header) in &picked {
         check_dtype(header, &dtypes_list[*frame_idx])?;
         col_kinds.push(classify_dtype(&dtypes_list[*frame_idx])?);
-        col_lists.push(column(*frame_idx)?.call_method0(to_list_method)?.unbind());
+        series.push(column(*frame_idx)?);
     }
 
     *data_rows = nrows as u32;
@@ -1427,20 +1417,49 @@ where
 
     let url_cols = crate::helpers::resolve_url_columns(url_columns, final_headers, py)?;
 
-    write_df_rows(
-        worksheet,
-        py,
-        nrows,
-        &col_lists,
-        |col_idx| col_kinds[col_idx],
-        &plain,
-        banded.as_ref(),
-        layout,
-        &url_cols,
-        formula_cols,
-        n_data_cols,
-        final_headers,
-    )?;
+    // A temporal column has its datetime column format already.
+    let mut date_cols: Vec<DateCol> = col_kinds
+        .iter()
+        .map(|k| match k {
+            ScalarKind::Temporal => DateCol::Dates,
+            _ => DateCol::Fresh,
+        })
+        .collect();
+    // Each column is read as Python lists one block of rows at a time, so
+    // memory stays at one block however long the frame is.
+    const BLOCK: usize = 65536;
+    for start in (0..nrows).step_by(BLOCK) {
+        let len = BLOCK.min(nrows - start);
+        let col_lists: Vec<Py<PyAny>> = series
+            .iter()
+            .map(|s| {
+                let block = if polars {
+                    s.call_method1("slice", (start, len))?
+                } else {
+                    let rows =
+                        pyo3::types::PySlice::new(py, start as isize, (start + len) as isize, 1);
+                    s.getattr("iloc")?.get_item(rows)?
+                };
+                Ok(block.call_method0(to_list_method)?.unbind())
+            })
+            .collect::<PyResult<_>>()?;
+        write_df_rows(
+            worksheet,
+            py,
+            start,
+            len,
+            &col_lists,
+            |col_idx| col_kinds[col_idx],
+            &mut date_cols,
+            &plain,
+            banded.as_ref(),
+            layout,
+            &url_cols,
+            formula_cols,
+            n_data_cols,
+            final_headers,
+        )?;
+    }
 
     for (col, source) in layout.note_columns.resolve(final_headers, py)? {
         let pos = all_headers.iter().position(|h| h == source);
@@ -1497,6 +1516,35 @@ fn keyed_get<'py>(
         },
     };
     Ok((!v.is_none()).then_some(v))
+}
+
+/// Warn about each key of a per-sheet option that is neither `"general"` nor
+/// a sheet name, since [`keyed_get`] would ignore it without a word. Matching
+/// stays exact; a key that differs from a sheet only in case says so.
+fn warn_unknown_sheet_keys<'a>(
+    py: Python,
+    sheets: &[&str],
+    options: impl IntoIterator<Item = (&'a str, Vec<String>)>,
+) -> PyResult<()> {
+    for (option, keys) in options {
+        for key in keys {
+            if key == "general" || sheets.contains(&key.as_str()) {
+                continue;
+            }
+            let hint = sheets
+                .iter()
+                .find(|s| s.to_lowercase() == key.to_lowercase())
+                .map(|s| format!(" (sheet keys match case exactly; did you mean '{s}'?)"))
+                .unwrap_or_default();
+            crate::helpers::warn_py(
+                py,
+                &format!(
+                    "write_worksheets: {option} names no sheet: '{key}'{hint}; it is ignored."
+                ),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1569,6 +1617,61 @@ pub fn write_worksheets(
     let mut written: HashMap<String, (Vec<String>, u32, u32)> = HashMap::new();
     let mut hidden = Vec::new();
     let mut selected = Vec::new();
+    {
+        let sheets: Vec<&str> = records_with_sheet_name
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let keys = |d: &Option<Bound<'_, pyo3::types::PyDict>>| -> Vec<String> {
+            d.iter()
+                .flat_map(|d| d.keys())
+                .map(|k| k.to_string())
+                .collect()
+        };
+        let freeze_keys = freeze_panes
+            .iter()
+            .flat_map(|c| c.per_sheet.keys().cloned())
+            .collect();
+        warn_unknown_sheet_keys(
+            py,
+            &sheets,
+            [
+                ("freeze_panes", freeze_keys),
+                ("column_width", keys(&column_width)),
+                ("column_widths", keys(&column_widths)),
+                ("column_formats", keys(&column_formats)),
+                ("header_format", keys(&header_format)),
+                ("dedupe_strings", keys(&dedupe_strings)),
+                ("header_row", keys(&header_row)),
+                ("merge_ranges", keys(&merge_ranges)),
+                ("row_heights", keys(&row_heights)),
+                ("row_formats", keys(&row_formats)),
+                ("banded_rows", keys(&banded_rows)),
+                ("autofilter", keys(&autofilter)),
+                ("url_columns", keys(&url_columns)),
+                ("totals_row", keys(&totals_row)),
+                ("totals_label", keys(&totals_label)),
+                ("totals_format", keys(&totals_format)),
+                ("formula_columns", keys(&formula_columns)),
+                ("page_setup", keys(&page_setup)),
+                ("conditional_formats", keys(&conditional_formats)),
+                ("sheet_view", keys(&sheet_view)),
+                ("ignore_errors", keys(&ignore_errors)),
+                ("data_validations", keys(&data_validations)),
+                ("outline", keys(&outline)),
+                ("notes", keys(&notes)),
+                ("note_columns", keys(&note_columns)),
+                ("cells", keys(&cells)),
+                ("images", keys(&images)),
+                ("textboxes", keys(&textboxes)),
+                ("buttons", keys(&buttons)),
+                ("sparklines", keys(&sparklines)),
+                ("charts", keys(&charts)),
+                ("columns", keys(&columns)),
+                ("table", keys(&table)),
+            ],
+        )?;
+    }
     for (sheet_name, records) in records_with_sheet_name {
         ensure_valid_sheet_name(&sheet_name)?;
 

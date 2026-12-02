@@ -395,6 +395,10 @@ fn write_csv_rows(
                 return Err(e)
             }
             Err(e) if !target.can_restart() => return Err(e),
+            // Only a DataFrame can be read again column by column. Any other
+            // stream may be used up by now, and the records path would find
+            // it empty and write an empty file.
+            Err(e) if !bound.hasattr("columns")? || !bound.hasattr("dtypes")? => return Err(e),
             Err(_) => {}
         }
         // Part of the file may already be on disk, so the restart has to
@@ -419,53 +423,73 @@ fn write_csv_rows(
             write_csv_row_strings(output, &columns, delim_byte, sanitize_formulas);
         }
 
-        // One Python list per column, so each keeps its own type: a row of
-        // pandas `.values` would upcast an all-numeric frame to float64.
-        let col_lists: Vec<Bound<pyo3::types::PyList>> = if bound.hasattr("get_column")? {
-            columns
-                .iter()
-                .map(|name| bound.call_method1("get_column", (name.as_str(),)))
-                .map(|series| {
-                    series?
-                        .call_method0("to_list")?
-                        .cast_into()
-                        .map_err(Into::into)
-                })
-                .collect::<PyResult<_>>()?
-        } else {
-            // Pandas, by position: labels need not be strings.
-            let iloc = bound.getattr("iloc")?;
-            let all = pyo3::types::PySlice::full(py);
-            let positions: Vec<usize> = match &indices {
-                Some(ix) => ix.clone(),
-                None => (0..columns.len()).collect(),
-            };
-            positions
-                .into_iter()
-                .map(|i| iloc.get_item((&all, i)))
-                .map(|series| {
-                    series?
-                        .call_method0("tolist")?
-                        .cast_into()
-                        .map_err(Into::into)
-                })
-                .collect::<PyResult<_>>()?
+        // The fallback refuses what the Arrow path refuses.
+        let positions: Vec<usize> = match &indices {
+            Some(ix) => ix.clone(),
+            None => (0..columns.len()).collect(),
         };
-        let nrows: usize = bound.len()?;
-        for row in 0..nrows {
-            let row_start = output.len();
-            for (i, col_list) in col_lists.iter().enumerate() {
-                if i > 0 {
-                    output.push(delim_byte);
+        let dtypes: Vec<Bound<'_, PyAny>> = bound
+            .getattr("dtypes")?
+            .try_iter()?
+            .collect::<PyResult<_>>()?;
+        for (name, &i) in columns.iter().zip(&positions) {
+            crate::worksheet::check_dtype(name, &dtypes[i])?;
+        }
+        // Each column is read as Python lists one block of rows at a time,
+        // so each keeps its own type (a row of pandas `.values` would upcast
+        // an all-numeric frame to float64) and memory stays at one block.
+        let polars = bound.hasattr("get_column")?;
+        let series: Vec<Bound<'_, PyAny>> = positions
+            .iter()
+            .map(|&i| {
+                if polars {
+                    bound.call_method1("to_series", (i,))
+                } else {
+                    // Pandas, by position: labels need not be strings.
+                    bound
+                        .getattr("iloc")?
+                        .get_item((pyo3::types::PySlice::full(py), i))
                 }
-                let item = col_list.get_item(row)?;
-                let loc = Loc::Column(&columns[i]);
-                let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
-                sink.utc = true;
-                classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
+            })
+            .collect::<PyResult<_>>()?;
+        const BLOCK: usize = 65536;
+        let nrows: usize = bound.len()?;
+        for start in (0..nrows).step_by(BLOCK) {
+            let len = BLOCK.min(nrows - start);
+            let blocks: Vec<Bound<pyo3::types::PyList>> = series
+                .iter()
+                .map(|s| {
+                    let block = if polars {
+                        s.call_method1("slice", (start, len))?
+                            .call_method0("to_list")?
+                    } else {
+                        let rows = pyo3::types::PySlice::new(
+                            py,
+                            start as isize,
+                            (start + len) as isize,
+                            1,
+                        );
+                        s.getattr("iloc")?.get_item(rows)?.call_method0("tolist")?
+                    };
+                    block.cast_into().map_err(Into::into)
+                })
+                .collect::<PyResult<_>>()?;
+            for row in 0..len {
+                let row_start = output.len();
+                for (i, block) in blocks.iter().enumerate() {
+                    if i > 0 {
+                        output.push(delim_byte);
+                    }
+                    let item = block.get_item(row)?;
+                    let loc = Loc::Column(&columns[i]);
+                    crate::cell::refuse_nested(&item, loc)?;
+                    let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                    sink.utc = true;
+                    classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
+                }
+                end_csv_row(output, row_start, columns.len());
+                target.row_done(output)?;
             }
-            end_csv_row(output, row_start, columns.len());
-            target.row_done(output)?;
         }
     } else {
         // Records path (list of dicts / generator). First-row type cache
@@ -838,7 +862,9 @@ impl CellWriter for CsvCell<'_> {
         if self.utc && dt.get_tzinfo().is_some() && !dt.call_method0("utcoffset")?.is_none() {
             let utc = pyo3::types::PyTzInfo::utc(dt.py())?;
             let dt = dt.call_method1("astimezone", (utc,))?;
-            return emit_datetime(self.output, dt.cast()?);
+            // Past 9999 only in UTC: the caller's check sees the original.
+            let loc = self.loc;
+            return emit_datetime(self.output, dt.cast()?).map_err(|e| located(e, &dt, || loc));
         }
         emit_datetime(self.output, dt)
     }

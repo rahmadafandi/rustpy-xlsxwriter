@@ -32,7 +32,8 @@ In a one-column file an empty field is written as `""`, as pandas and Python's
 Writing to a path streams: the rows go to disk in 64 KiB pieces as they are
 produced, so a multi-gigabyte export needs no more memory than a small one.
 A list of dicts is of course already in memory; pass a generator to keep
-the input flat as well.
+the input flat as well. A DataFrame that cannot go through Arrow is read
+65,536 rows at a time, so it stays flat too.
 
 ```python
 write_csv((row_to_dict(r) for r in cursor), "export.csv")

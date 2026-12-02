@@ -118,18 +118,20 @@ impl SheetLayout {
     pub fn apply(&self, worksheet: &mut Worksheet) -> PyResult<()> {
         self.page.apply(worksheet)?;
         self.view.apply(worksheet);
-        self.outline.apply_rows(worksheet)?;
         self.textboxes.apply(worksheet)?;
         self.buttons.apply(worksheet)?;
         // Row options before any row is written: constant-memory mode
         // reads them when it flushes a row, which writing a later one does.
-        // Height before format: `set_row_format` on a row with no stored
-        // options would otherwise reset the height back to the default.
-        for (row, height) in &self.row_heights {
-            worksheet.set_row_height(*row, *height).map_err(xlsx_err)?;
-        }
+        // Formats first: `set_row_format` stores the format a cell merges
+        // with its column's (a date's number format) only when it creates
+        // the row's entry. Heights last, so a height of 0 hides the row even
+        // inside a group, whose setup unhides it.
         for (row, fmt) in &self.row_formats {
             worksheet.set_row_format(*row, fmt).map_err(xlsx_err)?;
+        }
+        self.outline.apply_rows(worksheet)?;
+        for (row, height) in &self.row_heights {
+            worksheet.set_row_height(*row, *height).map_err(xlsx_err)?;
         }
         // Merges and the cells above the data both write rows, which
         // constant-memory mode takes only in order, so they go in by row.
@@ -205,17 +207,34 @@ impl SheetLayout {
             column,
             condition,
             blanks,
+            text,
         } in &self.filters
         {
             let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
                 continue;
             };
+            let numbers = self.unfilterable.has_numbers(col);
             if !blanks && self.unfilterable.has(col) {
+                // Non-blanks is a text condition, which the next check
+                // refuses on a column that also holds numbers.
+                let non_blanks = if numbers {
+                    ""
+                } else {
+                    " or non-blanks ({\"criteria\": \"!=\", \"value\": \" \"})"
+                };
                 return Err(value_err(format!(
                     "autofilter: '{column}' holds dates, times or booleans, and a condition \
                      cannot match date/bool cells, so it would hide those rows; filter on a \
-                     number or text column, pick only blanks (None) or non-blanks \
-                     ({{\"criteria\": \"!=\", \"value\": \" \"}}), or use autofilter=True"
+                     number or text column, pick only blanks (None){non_blanks}, or use \
+                     autofilter=True"
+                )));
+            }
+            if *text && numbers {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' holds numbers, and the condition compares with \
+                     text, which cannot match a number cell, so it would hide those rows; \
+                     compare with a number (not a numeric string), pick blanks with a list \
+                     holding None, or use autofilter=True"
                 )));
             }
             worksheet
@@ -455,7 +474,7 @@ pub fn resolve_layout(
     let crate::filter::Autofilter {
         on: autofilter,
         conditions: filters,
-    } = crate::filter::parse(autofilter, na_text.as_deref())?;
+    } = crate::filter::parse(autofilter, na_text.as_deref(), inf_text.as_deref())?;
     if table.is_some() && autofilter {
         return Err(value_err(
             "a table puts its own filter buttons on the header row, so autofilter would \

@@ -188,7 +188,8 @@ impl Sparklines {
                 warnings.call_method1(
                     "warn",
                     (format!(
-                        "sparklines: unknown column in '{}' ('{}'..'{}'), skipped",
+                        "sparklines on sheet '{sheet}': unknown column in '{}' ('{}'..'{}'), \
+                         skipped",
                         spark.column, spark.from, spark.to
                     ),),
                 )?;
@@ -196,7 +197,7 @@ impl Sparklines {
             };
             if from > to {
                 return Err(value_err(format!(
-                    "sparklines: '{}' comes after '{}' in the data",
+                    "sparklines on sheet '{sheet}': '{}' comes after '{}' in the data",
                     spark.from, spark.to
                 )));
             }

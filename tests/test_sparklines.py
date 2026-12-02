@@ -121,7 +121,7 @@ def test_color(tmp_path):
 
 
 def test_unknown_target_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match="sparklines: unknown column in 'nope'"):
+    with pytest.warns(UserWarning, match="sparklines on sheet 'Sheet1': unknown column in 'nope'"):
         path = _write(tmp_path, {"nope": {"from": "q1", "to": "q4"}})
     assert _lines(path) == []
 
@@ -133,7 +133,7 @@ def test_unknown_span_column_warns(tmp_path):
 
 
 def test_reversed_span_raises(tmp_path):
-    with pytest.raises(ValueError, match="'q4' comes after 'q1' in the data"):
+    with pytest.raises(ValueError, match="sparklines on sheet 'Sheet1': 'q4' comes after 'q1' in the data"):
         _write(tmp_path, {"trend": {"from": "q4", "to": "q1"}})
 
 

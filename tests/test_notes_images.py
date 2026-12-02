@@ -305,11 +305,65 @@ def test_an_exact_multiple_of_the_cell_past_the_edge_is_refused(tmp_path, image)
     "image",
     [
         {"data": _png(127, 39), "row": 1_048_573, "col": 16_382},
-        {**FIT, "row": 1_048_575, "col": 16_383},
+        # Fitted by height, so it fills the row but not the last column.
+        {**FIT, "data": _png(8, 40), "keep_aspect_ratio": True, "row": 0, "col": 16_383},
     ],
 )
 def test_a_drawing_that_ends_in_the_last_cell_is_allowed(tmp_path, image):
-    _write(tmp_path, images=[image])
+    path = _write(tmp_path, images=[image])
+    drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
+    to = re.search(r"<xdr:to><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>", drawing)
+    assert int(to.group(1)) <= 16_383 and int(to.group(2)) <= 1_048_575
+
+
+@pytest.mark.parametrize(
+    "image, axis",
+    [
+        ({**FIT, "row": 1_048_575, "col": 16_383}, "width, which reaches past Excel's last column"),
+        ({**FIT, "data": _png(8, 40), "keep_aspect_ratio": True, "row": 1_048_575}, "height"),
+    ],
+)
+def test_a_fitted_image_that_fills_the_last_cell_is_refused(tmp_path, image, axis):
+    # The crate ends an image that fills its cell at offset 0 of the next one.
+    with pytest.raises(ValueError, match=f"'fit_to_cell' fills its cell's {axis}"):
+        _write(tmp_path, images=[image])
+
+
+@pytest.mark.parametrize(
+    "kwargs, what",
+    [
+        ({"column_widths": {"revenue": 0}}, "column is hidden or 0 wide"),
+        ({"column_widths": [0]}, "column is hidden or 0 wide"),
+        ({"column_width": 0}, "column is hidden or 0 wide"),
+        ({"column_width": 0.01}, "column is hidden or 0 wide"),
+        ({"row_heights": {1: 0}}, "row is hidden or 0 high"),
+        (
+            {"outline": {"columns": [{"from": "revenue", "to": "revenue", "collapsed": True}]}},
+            "column is hidden or 0 wide",
+        ),
+        ({"outline": {"rows": [{"from": 1, "to": 2, "collapsed": True}]}}, "row is hidden or 0 high"),
+    ],
+)
+def test_fit_to_cell_on_a_hidden_or_empty_cell_is_refused(tmp_path, kwargs, what):
+    # The crate would keep the image's own size there.
+    with pytest.raises(ValueError, match=rf"images\[0\] at row 1, col 0: 'fit_to_cell' has no cell to fit to, its {what}"):
+        _write(tmp_path, images=[{**FIT, "data": _png(2000, 1000), "row": 1}], **kwargs)
+
+
+def test_fit_to_cell_on_the_last_cell_with_no_height_is_refused(tmp_path):
+    image = {**FIT, "data": _png(2000, 1000), "row": 1_048_575, "col": 16_383}
+    with pytest.raises(ValueError, match="row is hidden or 0 high"):
+        _write(tmp_path, images=[image], row_heights={1_048_575: 0})
+
+
+def test_fit_to_cell_beside_a_hidden_cell_still_fits(tmp_path):
+    path = _write(
+        tmp_path,
+        images=[{**FIT, "row": 1, "col": 1}],
+        column_widths={"revenue": 0},
+        row_heights={2: 0},
+    )
+    assert _extent(path) == (64, 20)
 
 
 def _extent(path):

@@ -85,8 +85,8 @@ impl Buttons {
                 &at,
                 row,
                 col,
-                ("width", f64::from(width.unwrap_or(64))),
-                ("height", f64::from(height.unwrap_or(20))),
+                crate::charts::sized("width", width, 64),
+                crate::charts::sized("height", height, 20),
             )?;
             out.push((row, col, button));
         }

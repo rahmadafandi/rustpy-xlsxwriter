@@ -14,18 +14,12 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
-from conftest import Positional
+from conftest import Positional, StubSeries
 
 NEAR_END = 1_048_573  # header on row 1,048,574; data rows 1,048,575-1,048,576
 
 
-class _Series:
-    def __init__(self, values):
-        self._values = values
-
-    def tolist(self):
-        return list(self._values)
-
+_Series = StubSeries
 
 class _Dtype:
     kind = "i"

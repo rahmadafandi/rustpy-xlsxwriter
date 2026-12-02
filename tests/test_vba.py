@@ -92,6 +92,7 @@ def test_two_buttons_at_one_cell_are_refused():
         ({"col": 20_000}, "'col' must be 0 to 16383, not 20000"),
         ({"row": 1_048_576}, "'row' must be 0 to 1048575"),
         ({"height": 4_000_000_000}, "'height' makes it 4000000000 px"),
+        ({"col": 16_383}, "its default width makes it 64 px"),
     ],
 )
 def test_a_button_past_excels_limits_is_refused(button, match):

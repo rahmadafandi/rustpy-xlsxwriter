@@ -99,3 +99,19 @@ def test_setter_keyword_call_is_rejected():
     assert ext.Format().set_font_size(12) is not None
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         ext.Format().set_font_size(size=12)
+
+
+def test_column_formats_list_may_skip_a_column_with_none():
+    """The documented ``[Format().set_bold(), None]`` must type-check."""
+    import typing
+
+    from rustpy_xlsxwriter import FastExcel
+
+    alias = next(
+        n
+        for n in STUB.body
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "ColumnFormats"
+    )
+    assert "List[Optional['Format']]" in ast.unparse(alias.value)
+    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"])
+    assert "List[Optional[" in hint.replace("typing.", "")

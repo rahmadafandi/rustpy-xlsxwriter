@@ -115,7 +115,10 @@ pipeline that compared the text will see the trailing zeros now.
 with the time as the fraction, which holds about a microsecond; its number
 formats show at most milliseconds, so ask for them with `hh:mm:ss.000`. CSV
 writes `.ffffff`, the way `isoformat()` does, and nanoseconds from an Arrow
-column as `.fffffffff`.
+column as `.fffffffff`. A frame written column by column instead (pyarrow is
+not installed, or an `object` column mixes types) passes through Python
+`datetime`s, which hold microseconds, so the last three digits are dropped
+there: `.123456789` becomes `.123456`.
 
 **A `datetime.time`** is written as an Excel time, formatted `hh:mm:ss`,
 so it can be formatted, summed and compared like any time. CSV writes
@@ -129,7 +132,7 @@ clock**, and the offset is dropped.
 |---|---|---|
 | naive `datetime` | as given | as given, no offset |
 | aware Python `datetime` | its wall-clock time | wall-clock time and offset, as `isoformat()` writes it |
-| aware DataFrame column, including a pandas `category` of datetimes | its wall-clock time in the column's zone | the UTC time with `+00:00` |
+| aware DataFrame column, including a pandas `category` or dictionary-encoded `ArrowDtype` of datetimes | its wall-clock time in the column's zone | the UTC time with `+00:00` |
 | aware `datetime` in a pandas `object` column | its own wall-clock time | the UTC time with `+00:00`, as for any DataFrame column |
 
 So a polars column converted with `dt.convert_time_zone("Asia/Jakarta")`,
@@ -197,14 +200,18 @@ a guess at the unit would be silently wrong.
 
 The same columns are refused when a frame cannot go through Arrow (pyarrow
 is not installed, or an `object` column mixes types) and is written column by
-column instead. There, earlier versions wrote a list, a set, an `Interval` or a
-`Period` as its `str()`, and an all-`NaT` duration column as empty cells.
+column instead, to xlsx and to CSV alike. That covers a value that is a list,
+tuple, dict, set or numpy array. There, earlier versions wrote such a value,
+an `Interval` or a `Period` as its `str()`, and an all-`NaT` duration column
+as empty cells; CSV did so up to 0.9.2.
 
 A list of records follows the same rules: a `timedelta` (pandas `Timedelta`
 and numpy `timedelta64` included), `bytes` or complex value raises the same
 `ValueError`, naming the record and key, where earlier versions wrote its
 `str()`, or for a numpy complex only its real part. A numpy `datetime64` is
-written as a datetime rather than as text. One in nanoseconds, the unit pandas
+written as a datetime rather than as text, and one outside the years 1 to
+9999 raises `ValueError`; a year past about 292,000 used to wrap round to a
+date in range. One in nanoseconds, the unit pandas
 uses, was written as its raw count, such as `1.7e18`, as was a nanosecond
 `timedelta64` instead of being refused.
 

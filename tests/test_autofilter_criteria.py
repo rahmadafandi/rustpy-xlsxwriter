@@ -273,3 +273,59 @@ def test_an_int_past_2_53_is_matched_as_the_text_it_is_written_as():
         assert _hidden(_write({"n": [big]}, rows=rows)) == [3, 4]
         assert _hidden(_write({"n": [np.uint64(big), 2**70]}, rows=rows)) == [3]
         assert _hidden(_write({"n": [2]}, rows=rows)) == [2, 4]
+
+
+def _numbers(kind):
+    cols = {"n": [1.0, float("nan"), 3.0], "t": ["a", None, "c"]}
+    if kind == "records":
+        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+    if kind == "fallback":
+        from tests.test_row_layout import _FakeFrame
+
+        return _FakeFrame(cols, kinds=["f", "O"])
+    return pytest.importorskip(kind).DataFrame(cols)
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
+@pytest.mark.parametrize(
+    "spec",
+    [{"criteria": "!=", "value": " "}, {"criteria": "!=", "value": "x"},
+     {"criteria": ">", "value": 0, "and": {"criteria": "does_not_contain", "value": "x"}},
+     {"criteria": "==", "value": "1"}, ["1", 3]],
+)
+def test_a_text_condition_on_a_number_column_is_refused(kind, spec):
+    """The crate never matches a number cell against text, so it would hide
+    every number row, non-blanks included."""
+    with pytest.raises(ValueError, match="'n' holds numbers"):
+        _write({"n": spec}, rows=_numbers(kind))
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
+@pytest.mark.parametrize(
+    ("spec", "hidden"),
+    [({"n": [1, 3]}, [3]), ({"n": [None]}, [2, 4]), ({"n": ["x"]}, [2, 3, 4]),
+     ({"n": {"criteria": "==", "value": "x"}}, [2, 3, 4]),
+     ({"t": {"criteria": "!=", "value": " "}}, [3])],
+)
+def test_numbers_and_text_that_cannot_equal_a_number_still_filter(kind, spec, hidden):
+    assert _hidden(_write(spec, rows=_numbers(kind))) == hidden
+
+
+def test_a_date_column_with_numbers_does_not_suggest_non_blanks():
+    from datetime import date
+
+    rows = [{"d": date(2024, 1, 2)}, {"d": 5}]
+    with pytest.raises(ValueError, match="dates, times or booleans") as err:
+        _write({"d": {"criteria": ">", "value": 1}}, rows=rows)
+    assert "non-blanks" not in str(err.value)
+    with pytest.raises(ValueError, match="'d' holds numbers"):
+        _write({"d": {"criteria": "!=", "value": " "}}, rows=rows)
+
+
+def test_an_infinity_in_a_list_matches_the_inf_value_text():
+    inf = float("inf")
+    rows = [{"n": 1.0}, {"n": inf}, {"n": -inf}, {"n": 2.0}]
+    assert _hidden(_write({"n": [inf]}, rows=rows, inf_value="INF")) == [2, 4, 5]
+    assert _hidden(_write({"n": [-inf, 1.0]}, rows=rows, inf_value="INF")) == [3, 5]
+    with pytest.raises(ValueError, match="without inf_value an infinity is written as a blank"):
+        _write({"n": [inf]}, rows=rows)
