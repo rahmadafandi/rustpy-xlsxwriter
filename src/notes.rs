@@ -117,3 +117,73 @@ impl Notes {
         Ok(())
     }
 }
+
+/// Per-row notes, `{column: note_column}`: each row's note on `column` is the
+/// text in `note_column` on the same row. The note column is read, not
+/// written, unless `columns` names it.
+#[derive(Default)]
+pub struct NoteColumns(Vec<(String, String)>);
+
+impl NoteColumns {
+    pub fn from_py(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let Some(spec) = spec else {
+            return Ok(NoteColumns::default());
+        };
+        let map = spec.cast::<PyDict>().map_err(|_| {
+            value_err("note_columns must be a dict of {column: note column}".to_string())
+        })?;
+        let mut out = Vec::with_capacity(map.len());
+        for (key, value) in map.iter() {
+            let pair: (String, String) = (
+                key.extract()?,
+                value.extract().map_err(|_| {
+                    value_err("note_columns values must be column names".to_string())
+                })?,
+            );
+            out.push(pair);
+        }
+        Ok(NoteColumns(out))
+    }
+
+    /// The columns notes are read from, to leave out of the sheet.
+    pub fn sources(&self) -> Vec<&str> {
+        self.0.iter().map(|(_, s)| s.as_str()).collect()
+    }
+
+    /// `(written column index, note column name)`. A target that is not
+    /// written warns and is skipped, like the other column-keyed options.
+    pub fn resolve(&self, headers: &[String], py: Python) -> PyResult<Vec<(u16, &str)>> {
+        let mut out = Vec::with_capacity(self.0.len());
+        for (target, source) in &self.0 {
+            if let Some(idx) = column_index(headers, target, "note_columns", py)? {
+                out.push((idx as u16, source.as_str()));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Put `text` as a note on a data cell; empty text means no note.
+pub fn insert_text(worksheet: &mut Worksheet, row: u32, col: u16, text: &str) -> PyResult<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    worksheet
+        .insert_note(row, col, &Note::new(text).add_author_prefix(false))
+        .map_err(xlsx_err)?;
+    Ok(())
+}
+
+/// A Python value as note text: `None` and NaN mean no note, anything else
+/// is its `str()`.
+pub fn insert_py(
+    worksheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    if value.is_none() || value.extract::<f64>().is_ok_and(f64::is_nan) {
+        return Ok(());
+    }
+    insert_text(worksheet, row, col, &value.str()?.to_cow()?)
+}

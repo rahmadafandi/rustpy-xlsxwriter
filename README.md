@@ -156,7 +156,7 @@ build is younger — treat it as the newer option it is.
 - Conditional formatting (`conditional_formats=`): data bars, colour scales, cell/text/top/average rules
 - Data validation (`data_validations=`): dropdowns, numeric and text-length rules
 - Outline grouping (`outline=`): collapsible row and column groups
-- Header notes (`notes=`) and cell-anchored images (`images=`, path or bytes)
+- Header notes (`notes=`), per-row notes (`note_columns=`) and cell-anchored images (`images=`, path or bytes)
 - Sparklines (`sparklines=`): a one-cell trend chart per row
 - Charts (`charts=`): column, bar, line, pie, scatter and more, series by column name
 - Sheet view (`sheet_view=`): tab colour, gridlines, zoom, hidden

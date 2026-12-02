@@ -406,6 +406,7 @@ class FastExcel:
         data_validations: Optional[DataValidations] = None,
         outline: Optional[Outline] = None,
         notes: Optional[Notes] = None,
+        note_columns: Optional[Dict[str, str]] = None,
         images: Optional[Images] = None,
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
@@ -594,6 +595,12 @@ class FastExcel:
                 sheet. The value may instead be a dict with ``text`` plus any
                 of ``author``, ``width``, ``height``, ``visible`` and
                 ``background_color``. An unknown column warns and is skipped.
+            note_columns: Notes on data cells, one per row, as
+                ``{column: note_column}``: each row's note on ``column`` is the text in
+                ``note_column`` on the same row. A missing, ``None`` or empty value
+                means no note. The note column is read, not written, unless
+                ``columns`` names it; in a DataFrame it must be a text column. An
+                unknown target column warns and is skipped.
             images: Images anchored to cells, as a list of dicts. Each needs
                 ``path`` or ``data`` (raw bytes, for a logo already in memory)
                 and takes ``row``/``col`` (0-based, default 0), ``scale`` or
@@ -690,6 +697,7 @@ class FastExcel:
             "data_validations": data_validations,
             "outline": outline,
             "notes": notes,
+            "note_columns": note_columns,
             "images": images,
             "sparklines": sparklines,
             "charts": charts,

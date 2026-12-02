@@ -68,6 +68,8 @@ pub struct SheetLayout {
     pub outline: crate::outline::Outline,
     /// Notes on header cells; see [`crate::notes`].
     pub notes: crate::notes::Notes,
+    /// Per-row notes read from other columns; see [`crate::notes::NoteColumns`].
+    pub note_columns: crate::notes::NoteColumns,
     /// Images anchored to cells; see [`crate::images`].
     pub images: crate::images::Images,
     /// Per-row trend charts; see [`crate::sparklines`].
@@ -357,6 +359,7 @@ pub fn resolve_layout(
     data_validations: Option<&Bound<'_, PyAny>>,
     outline: Option<&Bound<'_, PyAny>>,
     notes: Option<&Bound<'_, PyAny>>,
+    note_columns: Option<&Bound<'_, PyAny>>,
     images: Option<&Bound<'_, PyAny>>,
     sparklines: Option<&Bound<'_, PyAny>>,
     charts: Option<&Bound<'_, PyAny>>,
@@ -490,6 +493,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         validations: crate::data_validation::DataValidations::from_py(data_validations)?,
         outline: crate::outline::Outline::from_py(outline)?,
         notes: crate::notes::Notes::from_py(notes)?,
+        note_columns: crate::notes::NoteColumns::from_py(note_columns)?,
         images: crate::images::Images::from_py(images)?,
         sparklines: crate::sparklines::Sparklines::from_py(sparklines)?,
         charts: crate::charts::Charts::from_py(charts)?,

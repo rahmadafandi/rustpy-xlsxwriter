@@ -72,6 +72,20 @@ A note lands on the column's **header** cell — where you say what a column
 means without widening it or adding a legend sheet. Pass a dict instead of a
 string for `author`, `width`, `height`, `visible` or `background_color`.
 
+For a note on each data row, name the column that holds the text:
+
+```python
+rows = [
+    {"item": "a", "price": 10, "why": "list price"},
+    {"item": "b", "price": 15, "why": "rush order"},
+]
+write_worksheet(rows, "report.xlsx", note_columns={"price": "why"})
+```
+
+Every `price` cell gets the `why` text of its row as a note, and `why` itself
+is not written, unless `columns` names it. A missing, `None` or empty value
+means no note. In a DataFrame the note column must be a text column.
+
 An image is placed by `row`/`col` rather than by column name, since it floats
 above the grid. Give it a `path` or raw `data` — the second is what a web
 handler has, a logo already in memory. Identical images are stored once.

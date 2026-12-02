@@ -242,6 +242,32 @@ impl Col {
     }
 }
 
+/// Each non-null text in column `idx`, with its row in the batch.
+pub fn for_each_text(
+    batch: &RecordBatch,
+    idx: usize,
+    mut f: impl FnMut(usize, &str) -> PyResult<()>,
+) -> PyResult<()> {
+    let schema = batch.schema();
+    let name = schema.field(idx).name();
+    let col = Col::new(name, batch.column(idx))?;
+    if !matches!(
+        col.kind,
+        ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View
+    ) {
+        return Err(value_err(format!(
+            "note_columns: '{name}' must be a text column, not {}",
+            schema.field(idx).data_type()
+        )));
+    }
+    for row in 0..batch.num_rows() {
+        if let Some(i) = col.at(row) {
+            f(row, col.str_at(i).expect("text kind"))?;
+        }
+    }
+    Ok(())
+}
+
 fn batch_cols(batch: &RecordBatch) -> PyResult<Vec<Col>> {
     let schema = batch.schema();
     (0..batch.num_columns())

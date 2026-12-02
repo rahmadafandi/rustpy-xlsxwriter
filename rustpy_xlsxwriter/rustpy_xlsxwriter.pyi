@@ -208,6 +208,7 @@ def write_worksheet(
     data_validations: Optional[DataValidations] = None,
     outline: Optional[Outline] = None,
     notes: Optional[Notes] = None,
+    note_columns: Optional[Dict[str, str]] = None,
     images: Optional[Images] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
@@ -386,6 +387,12 @@ def write_worksheet(
             The value may instead be a dict with ``text`` plus any of
             ``author``, ``width``, ``height``, ``visible`` and
             ``background_color``. An unknown column warns and is skipped.
+        note_columns: Notes on data cells, one per row, as
+            ``{column: note_column}``: each row's note on ``column`` is the text in
+            ``note_column`` on the same row. A missing, ``None`` or empty value
+            means no note. The note column is read, not written, unless
+            ``columns`` names it; in a DataFrame it must be a text column. An
+            unknown target column warns and is skipped.
         images: Images anchored to cells, as a list of dicts. Each needs
             ``path`` or ``data`` (raw bytes, for a logo already in memory),
             and takes ``row`` and ``col`` (0-based, default 0), ``scale`` or
@@ -516,6 +523,7 @@ def write_worksheets(
     data_validations: Optional[Dict[str, DataValidations]] = None,
     outline: Optional[Dict[str, Outline]] = None,
     notes: Optional[Dict[str, Notes]] = None,
+    note_columns: Optional[Dict[str, Dict[str, str]]] = None,
     images: Optional[Dict[str, Images]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
@@ -671,6 +679,12 @@ def write_worksheets(
             The value may instead be a dict with ``text`` plus any of
             ``author``, ``width``, ``height``, ``visible`` and
             ``background_color``. An unknown column warns and is skipped.
+        note_columns: Notes on data cells, one per row, as
+            ``{column: note_column}``: each row's note on ``column`` is the text in
+            ``note_column`` on the same row. A missing, ``None`` or empty value
+            means no note. The note column is read, not written, unless
+            ``columns`` names it; in a DataFrame it must be a text column. An
+            unknown target column warns and is skipped.
         images: Images anchored to cells, as a list of dicts. Each needs
             ``path`` or ``data`` (raw bytes, for a logo already in memory),
             and takes ``row`` and ``col`` (0-based, default 0), ``scale`` or

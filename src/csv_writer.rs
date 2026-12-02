@@ -343,7 +343,7 @@ fn write_csv_rows(
 
     if bound.hasattr("columns")? {
         let all_columns: Vec<String> = bound.getattr("columns")?.extract()?;
-        let indices = select_indices(&all_columns, selection)?;
+        let indices = select_indices(&all_columns, selection, &[])?;
         let columns = apply_selection(all_columns, indices.as_ref());
         if header {
             write_csv_row_strings(output, &columns, delim_byte, sanitize_formulas);
@@ -448,7 +448,10 @@ fn write_csv_rows(
                 }
                 // Validated against the first row, which is the only row whose
                 // keys are known before the stream is consumed.
-                headers = apply_selection(keys.clone(), select_indices(&keys, selection)?.as_ref());
+                headers = apply_selection(
+                    keys.clone(),
+                    select_indices(&keys, selection, &[])?.as_ref(),
+                );
                 if header {
                     write_csv_row_strings(output, &headers, delim_byte, sanitize_formulas);
                 }
@@ -543,7 +546,7 @@ fn write_csv_via_arrow(
     let reader = crate::arrow_ffi::stream_to_reader(records, py)?;
     let schema = reader.schema();
     let headers: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
-    let indices = select_indices(&headers, columns)?;
+    let indices = select_indices(&headers, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
     if header {

@@ -815,13 +815,32 @@ pub fn reject_duplicate_headers(headers: &[String]) -> PyResult<()> {
     Ok(())
 }
 
+/// The data columns to write, by position, or `None` for all of them.
+/// `read_only` names columns other options read from, such as note text,
+/// which are left out unless `columns` names them.
 pub fn select_indices(
     headers: &[String],
     columns: Option<&Vec<String>>,
+    read_only: &[&str],
 ) -> PyResult<Option<Vec<usize>>> {
     reject_duplicate_headers(headers)?;
+    for name in read_only {
+        if !headers.iter().any(|h| h == name) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "note_columns: '{name}' is not in the data (available: {})",
+                headers.join(", ")
+            )));
+        }
+    }
     let Some(names) = columns else {
-        return Ok(None);
+        if read_only.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(
+            (0..headers.len())
+                .filter(|&i| !read_only.contains(&headers[i].as_str()))
+                .collect(),
+        ));
     };
     let mut indices: Vec<usize> = Vec::with_capacity(names.len());
     for name in names {

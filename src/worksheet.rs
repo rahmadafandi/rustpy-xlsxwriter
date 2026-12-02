@@ -386,7 +386,11 @@ fn write_worksheet_content(
                     let schema = reader.schema();
                     let names: Vec<String> =
                         schema.fields().iter().map(|f| f.name().clone()).collect();
-                    let selected = crate::helpers::select_indices(&names, columns)?;
+                    let selected = crate::helpers::select_indices(
+                        &names,
+                        columns,
+                        &layout.note_columns.sources(),
+                    )?;
                     crate::arrow_writer::check_schema(&schema, selected.as_deref())?;
                     selected
                 }
@@ -461,16 +465,24 @@ fn write_worksheet_content(
                     )?;
                     let url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
+                    // Note text comes from columns the projection drops, so
+                    // it is read from the batch as it arrives.
+                    let notes: Vec<(u16, usize)> = layout
+                        .note_columns
+                        .resolve(&final_headers, py)?
+                        .into_iter()
+                        .map(|(col, source)| (col, schema.index_of(source).expect("checked")))
+                        .collect();
 
                     for batch_result in reader {
-                        let batch = batch_result.map_err(crate::arrow_ffi::batch_read_err)?;
+                        let full = batch_result.map_err(crate::arrow_ffi::batch_read_err)?;
                         // Projection is an Arc clone per column, so the
                         // zero-copy path stays zero-copy.
                         let batch = match &selected {
-                            Some(ix) => batch
-                                .project(ix)
-                                .map_err(crate::arrow_ffi::batch_read_err)?,
-                            None => batch,
+                            Some(ix) => {
+                                full.project(ix).map_err(crate::arrow_ffi::batch_read_err)?
+                            }
+                            None => full.clone(),
                         };
                         let rows = batch.num_rows() as u64;
                         if rows > 0 && u64::from(current_row) + rows - 1 > u64::from(LAST_ROW) {
@@ -505,6 +517,16 @@ fn write_worksheet_content(
                             &formula_cols,
                             n_data_cols,
                         )?;
+                        for &(col, source) in &notes {
+                            crate::arrow_writer::for_each_text(&full, source, |row, text| {
+                                crate::notes::insert_text(
+                                    worksheet,
+                                    current_row + row as u32,
+                                    col,
+                                    text,
+                                )
+                            })?;
+                        }
 
                         current_row += batch.num_rows() as u32;
                     }
@@ -605,6 +627,10 @@ fn write_worksheet_content(
             // or `None` for a key `columns` leaves out. Without `columns` it
             // is the position itself.
             let mut pos_to_col: Vec<Option<usize>> = Vec::new();
+            // Whether the sheet writes only some of the keys, so a key outside
+            // the header is dropped rather than refused.
+            let mut subset = false;
+            let mut note_targets: Vec<(u16, &str)> = Vec::new();
 
             for (row_idx, row_res) in rows.enumerate() {
                 let row_obj = row_res?;
@@ -627,7 +653,12 @@ fn write_worksheet_content(
                     }
                     // Validated against the first record, the only one whose
                     // keys are known before the stream is consumed.
-                    let selected = crate::helpers::select_indices(&keys, columns)?;
+                    let selected = crate::helpers::select_indices(
+                        &keys,
+                        columns,
+                        &layout.note_columns.sources(),
+                    )?;
+                    subset = selected.is_some();
                     pos_to_col = (0..keys.len())
                         .map(|p| match &selected {
                             Some(ix) => ix.iter().position(|&i| i == p),
@@ -667,6 +698,7 @@ fn write_worksheet_content(
                     )?);
                     url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
+                    note_targets = layout.note_columns.resolve(&final_headers, py)?;
                     headers_written = true;
                 }
 
@@ -725,7 +757,7 @@ fn write_worksheet_content(
                             Some(&col) => Some(col),
                             // With `columns` the header is a chosen subset,
                             // so a key outside it is dropped on purpose.
-                            None if columns.is_some() => None,
+                            None if subset => None,
                             None => {
                                 return Err(crate::options::value_err(format!(
                                     "record {row_idx}: no column '{name}'. The header comes \
@@ -761,6 +793,11 @@ fn write_worksheet_content(
                         if col < col_types.len() && col_types[col] == ColType::Unknown {
                             col_types[col] = detected;
                         }
+                    }
+                }
+                for &(col, source) in &note_targets {
+                    if let Some(text) = row_dict.get_item(source)? {
+                        crate::notes::insert_py(worksheet, row_u32, col, &text)?;
                     }
                 }
                 if !formula_cols.is_empty() {
@@ -1131,7 +1168,8 @@ where
     C: Fn(&Bound<'_, PyAny>) -> PyResult<ScalarKind>,
 {
     let all_headers: Vec<String> = df.getattr(py, "columns")?.extract(py)?;
-    let selected = crate::helpers::select_indices(&all_headers, columns)?;
+    let selected =
+        crate::helpers::select_indices(&all_headers, columns, &layout.note_columns.sources())?;
     // Each output column with its position in the frame, which is where its
     // dtype sits.
     let picked: Vec<(usize, String)> = match &selected {
@@ -1220,7 +1258,18 @@ where
         formula_cols,
         n_data_cols,
         final_headers,
-    )
+    )?;
+
+    for (col, source) in layout.note_columns.resolve(final_headers, py)? {
+        let texts = df
+            .call_method1(py, get_column_method, (source,))?
+            .call_method0(py, to_list_method)?;
+        for (row, text) in texts.bind(py).try_iter()?.enumerate() {
+            let row = layout.first_data_row() + row as u32;
+            crate::notes::insert_py(worksheet, row, col, &text?)?;
+        }
+    }
+    Ok(())
 }
 
 /// Resolve a per-sheet value from a dict keyed by sheet name, falling back
@@ -1266,7 +1315,7 @@ fn keyed_get<'py>(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
 pub fn write_worksheets(
     py: Python,
     records_with_sheet_name: Vec<(String, WorksheetData)>,
@@ -1303,6 +1352,7 @@ pub fn write_worksheets(
     data_validations: Option<Bound<'_, pyo3::types::PyDict>>,
     outline: Option<Bound<'_, pyo3::types::PyDict>>,
     notes: Option<Bound<'_, pyo3::types::PyDict>>,
+    note_columns: Option<Bound<'_, pyo3::types::PyDict>>,
     images: Option<Bound<'_, pyo3::types::PyDict>>,
     sparklines: Option<Bound<'_, pyo3::types::PyDict>>,
     charts: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -1345,6 +1395,7 @@ pub fn write_worksheets(
             keyed_get(data_validations.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(outline.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(notes.as_ref(), &sheet_name)?.as_ref(),
+            keyed_get(note_columns.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(images.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(sparklines.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(charts.as_ref(), &sheet_name)?.as_ref(),
@@ -1407,7 +1458,7 @@ pub fn write_worksheets(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
 pub fn write_worksheet(
     py: Python,
     records: WorksheetData,
@@ -1446,6 +1497,7 @@ pub fn write_worksheet(
     data_validations: Option<Bound<'_, PyAny>>,
     outline: Option<Bound<'_, PyAny>>,
     notes: Option<Bound<'_, PyAny>>,
+    note_columns: Option<Bound<'_, PyAny>>,
     images: Option<Bound<'_, PyAny>>,
     sparklines: Option<Bound<'_, PyAny>>,
     charts: Option<Bound<'_, PyAny>>,
@@ -1475,6 +1527,7 @@ pub fn write_worksheet(
         data_validations.as_ref(),
         outline.as_ref(),
         notes.as_ref(),
+        note_columns.as_ref(),
         images.as_ref(),
         sparklines.as_ref(),
         charts.as_ref(),
