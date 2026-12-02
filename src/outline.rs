@@ -113,16 +113,6 @@ impl Outline {
         Ok(outline)
     }
 
-    /// `true` when any row group was asked for.
-    ///
-    /// Callers use this to keep the sheet out of constant-memory mode:
-    /// `write_constant_table_row` writes `hidden` but not `outlineLevel`, so a
-    /// collapsed group there produces hidden rows with no bracket to reopen
-    /// them — worse than not offering the feature.
-    pub fn needs_buffered_rows(&self) -> bool {
-        !self.rows.is_empty()
-    }
-
     /// Row groups and the symbol positions, before the first data row.
     pub fn apply_rows(&self, worksheet: &mut Worksheet) -> PyResult<()> {
         if let Some(on) = self.symbols_above {

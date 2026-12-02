@@ -649,10 +649,23 @@ pub fn save_workbook(
     // first and the rest runs detached.
     if let Ok(path) = file_or_buffer.extract::<PathBuf>(py) {
         return py.detach(|| {
+            // The zip goes to a sibling temporary that is renamed into place,
+            // so an I/O error part-way, such as a full disk, leaves the old
+            // file intact rather than truncated. The crate's own `save`
+            // already checks the workbook before creating the file; this
+            // covers the write itself. A symlink, a FIFO or a directory with
+            // no room for a temporary is written in place, as before.
             // The exception class comes from the error variant, not from the
             // fact that this is the save step.
-            workbook.save(&path).map_err(crate::worksheet::xlsx_err)?;
-            Ok(())
+            match crate::atomic_file::TempFile::beside(&path) {
+                Some(mut temp) => {
+                    workbook
+                        .save_to_writer(temp.writer())
+                        .map_err(crate::worksheet::xlsx_err)?;
+                    temp.place(&path).map_err(crate::atomic_file::io_err)
+                }
+                None => workbook.save(&path).map_err(crate::worksheet::xlsx_err),
+            }
         });
     }
 

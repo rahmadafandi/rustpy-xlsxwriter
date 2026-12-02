@@ -156,12 +156,11 @@ impl SheetLayout {
         Ok(())
     }
 
-    /// True when this sheet cannot be written in constant-memory mode: row
-    /// groups, a table, or filter criteria all need rows that have already
-    /// been written. See [`crate::outline`], [`crate::table`] and
-    /// [`crate::filter`].
+    /// True when this sheet cannot be written in constant-memory mode: a table
+    /// and filter criteria both need rows that have already been written. See
+    /// [`crate::table`] and [`crate::filter`].
     pub fn needs_buffered_rows(&self) -> bool {
-        self.outline.needs_buffered_rows() || self.table.is_some() || !self.filters.is_empty()
+        self.table.is_some() || !self.filters.is_empty()
     }
 
     /// Data rows the sheet's ranges cover. A table needs at least one, so an

@@ -48,10 +48,10 @@ Rows are given by 0-based sheet index, like `row_heights`; columns by header
 name, like everything else keyed by column. `symbols_above` and
 `symbols_to_left` choose which side the summary sits on.
 
-> **A row group turns off constant-memory mode for that sheet**, the same
-> trade-off as `dedupe_strings`. The constant-memory row writer emits `hidden`
-> but not `outlineLevel`, so a collapsed group there would leave hidden rows
-> with no bracket to reopen them. Column groups carry no such cost.
+Row and column groups both keep the sheet in constant-memory mode. Earlier
+versions took a sheet with row groups out of it, because the constant-memory
+writer in rust_xlsxwriter dropped the outline level and left collapsed rows
+hidden with no bracket to reopen them; rust_xlsxwriter 0.105 fixed that.
 
 ## Sheet View and Error Indicators
 

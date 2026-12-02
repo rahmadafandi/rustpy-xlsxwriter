@@ -1,5 +1,6 @@
 mod arrow_ffi;
 mod arrow_writer;
+mod atomic_file;
 mod cell;
 mod charts;
 mod conditional_format;

@@ -9,6 +9,7 @@ use pyo3::types::{
 };
 use pyo3::Py;
 
+use crate::atomic_file::io_err;
 use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::helpers::{
     apply_selection, located, select_indices, write_csv_escaped_guarded, ColType, Loc, NumReps,
@@ -44,50 +45,6 @@ struct OpenFile {
     temp: Option<std::path::PathBuf>,
 }
 
-fn io_err(e: std::io::Error) -> PyErr {
-    PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to write file: {e}"))
-}
-
-/// What is already at the target, in one `stat`.
-enum Existing {
-    /// Nothing there, or nothing readable: a temporary file has nothing to
-    /// preserve and nothing to follow.
-    Absent,
-    /// A regular file, whose mode the replacement should inherit.
-    RegularFile(std::fs::Permissions),
-    /// A FIFO, a device such as `/dev/stdout`, a socket, a directory, or a
-    /// symlink — which a rename would replace with a regular file instead of
-    /// following. These are written through directly.
-    Special,
-}
-
-fn look_at(path: &std::path::Path) -> Existing {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => Existing::RegularFile(meta.permissions()),
-        Ok(_) => Existing::Special,
-        Err(_) => Existing::Absent,
-    }
-}
-
-/// A sibling path for the temporary file. It must share the directory, since
-/// `rename` is only atomic within one filesystem. The pid and a counter keep
-/// two concurrent writes to one target apart.
-fn temp_path_for(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    let name = path.file_name()?.to_str()?;
-    let dir = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => std::path::Path::new("."),
-    };
-    Some(dir.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    )))
-}
-
 impl CsvSink {
     fn new(py: Python, target: Py<PyAny>) -> PyResult<Self> {
         if let Ok(path) = target.extract::<std::path::PathBuf>(py) {
@@ -108,21 +65,11 @@ impl CsvSink {
     /// target alone and no reader ever sees half a file. Falls back to
     /// writing in place when a temporary cannot stand in for the target.
     fn open_target(path: &std::path::Path) -> PyResult<OpenFile> {
-        let existing = look_at(path);
-        if !matches!(existing, Existing::Special) {
-            if let Some(temp) = temp_path_for(path) {
-                if let Ok(file) = std::fs::File::create(&temp) {
-                    // Keep the target's mode: the rename brings a new inode,
-                    // which would otherwise arrive with the default umask.
-                    if let Existing::RegularFile(mode) = existing {
-                        let _ = std::fs::set_permissions(&temp, mode);
-                    }
-                    return Ok(OpenFile {
-                        file,
-                        temp: Some(temp),
-                    });
-                }
-            }
+        if let Some((file, temp)) = crate::atomic_file::create_beside(path) {
+            return Ok(OpenFile {
+                file,
+                temp: Some(temp),
+            });
         }
         Ok(OpenFile {
             file: std::fs::File::create(path).map_err(io_err)?,

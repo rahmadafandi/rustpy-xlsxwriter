@@ -3,7 +3,7 @@
 //! `add_table` writes the header cells and the totals row itself, which
 //! constant-memory mode cannot do once those rows are flushed: it prints a line
 //! for every cell and drops it. A sheet with a table is therefore written
-//! buffered, like one with row groups.
+//! buffered, like one with filter criteria.
 // ponytail: buffered for every table; a list or DataFrame knows its length up
 // front, so add_table could run before the first data row and stay
 // constant-memory if a large table export ever needs it.

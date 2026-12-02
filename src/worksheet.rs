@@ -1341,8 +1341,8 @@ pub fn write_worksheets(
             keyed_get(table.as_ref(), &sheet_name)?.as_ref(),
         )?;
 
-        // Row groups, tables and filter criteria need the buffered writer;
-        // see `SheetLayout::needs_buffered_rows`.
+        // Tables and filter criteria need the buffered writer; see
+        // `SheetLayout::needs_buffered_rows`.
         let worksheet = if dedupe || layout.needs_buffered_rows() {
             workbook.add_worksheet()
         } else {
@@ -1474,8 +1474,8 @@ pub fn write_worksheet(
     crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
-    // Row groups, tables and filter criteria need the buffered writer;
-    // see `SheetLayout::needs_buffered_rows`.
+    // Tables and filter criteria need the buffered writer; see
+    // `SheetLayout::needs_buffered_rows`.
     let worksheet = if dedupe_strings || layout.needs_buffered_rows() {
         workbook.add_worksheet()
     } else {

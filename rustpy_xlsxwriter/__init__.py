@@ -588,13 +588,7 @@ class FastExcel:
                 optional ``collapsed``. ``symbols_above`` and
                 ``symbols_to_left`` choose which side the summary sits on.
 
-                NOTE: a row group takes this sheet out of constant-memory
-                mode, the same trade-off as ``dedupe_strings``. The
-                constant-memory row writer emits ``hidden`` but not
-                ``outlineLevel``, so a collapsed group there would leave hidden
-                rows with no bracket to reopen them — worse than not offering
-                it. Column groups carry no such cost. An unknown column name
-                warns and is skipped.
+                An unknown column name warns and is skipped.
             notes: Notes on header cells, as ``{column: text}`` — where to say
                 what a column means without widening it or adding a legend
                 sheet. The value may instead be a dict with ``text`` plus any

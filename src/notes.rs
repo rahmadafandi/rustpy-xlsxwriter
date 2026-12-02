@@ -5,7 +5,7 @@
 //! means without widening it or adding a legend sheet. Per-row notes would
 //! need row indices and a different shape, and nothing has asked for them.
 //!
-//! Unlike a row group, a note survives constant-memory mode. It is stored
+//! A note survives constant-memory mode. It is stored
 //! beside the cell data because it feeds the `<row>` span attributes, and
 //! that writer omits spans anyway — the note itself, its anchor and the
 //! legacy drawing all come out identical either way, so no sheet is taken out

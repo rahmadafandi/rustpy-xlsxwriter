@@ -81,6 +81,44 @@ def test_nested_row_groups_raise_the_level(tmp_path):
     assert levels.get(3) == 2
 
 
+def test_row_group_keeps_constant_memory(tmp_path):
+    """Inline strings are what the constant-memory writer produces."""
+    assert 't="inlineStr"' in _xml(_write(tmp_path, {"rows": [{"from": 1, "to": 2}]}))
+
+
+def _row_tags(path):
+    """Every row element's attributes, spans aside, in order."""
+    out = []
+    for tag in re.findall(r"<row [^>]*>", _xml(path)):
+        attrs = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+        attrs.pop("spans", None)
+        out.append(attrs)
+    return out
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"rows": [{"from": 2, "to": 3, "collapsed": True}]},
+        {"rows": [{"from": 1, "to": 9, "collapsed": True}]},
+        {"rows": [{"from": 0, "to": 1}]},
+        {"rows": [{"from": 1, "to": 3, "collapsed": True}, {"from": 2, "to": 2, "collapsed": True}]},
+        {"rows": [{"from": 1, "to": 2, "collapsed": True}], "symbols_above": True},
+    ],
+    ids=["to the last row", "past the data", "over the header", "nested", "symbols above"],
+)
+def test_row_groups_match_the_buffered_writer(tmp_path, spec, capfd):
+    """Constant memory used to drop the outline level. Now the row elements
+    must come out exactly as the buffered writer, which never had that bug,
+    writes them, and with nothing printed."""
+    (tmp_path / "c").mkdir()
+    (tmp_path / "b").mkdir()
+    constant = _write(tmp_path / "c", spec)
+    buffered = _write(tmp_path / "b", spec, dedupe_strings=True)
+    assert _row_tags(constant) == _row_tags(buffered)
+    assert capfd.readouterr().err == ""
+
+
 def test_reversed_row_bounds_raise(tmp_path):
     with pytest.raises(ValueError, match="row group 'from' \\(4\\) is after 'to' \\(2\\)"):
         _write(tmp_path, {"rows": [{"from": 4, "to": 2}]})

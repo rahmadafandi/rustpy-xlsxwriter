@@ -144,7 +144,7 @@ rows the file left visible. So the rows that do not match are written hidden,
 and clearing the filter in Excel brings them back.
 
 > **Filter conditions turn off constant-memory mode for that sheet**, like a
-> table or row groups. Deciding which rows to hide needs every row's values,
+> table. Deciding which rows to hide needs every row's values,
 > and in constant-memory mode they are gone by the time the filter is applied.
 > `autofilter=True` on its own has no such cost.
 
@@ -185,7 +185,7 @@ rather than writing two filters over the same cells, which Excel repairs on
 open. Pass `table={"autofilter": False}` for a table without buttons.
 
 > **A table turns off constant-memory mode for that sheet**, the same trade-off
-> as `dedupe_strings` and row groups. Excel stores a table's header and totals
+> as `dedupe_strings` and filter conditions. Excel stores a table's header and totals
 > cells as part of it, and in constant-memory mode those rows have already been
 > written by the time the table's size is known.
 

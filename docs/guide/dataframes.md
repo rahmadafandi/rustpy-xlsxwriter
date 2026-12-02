@@ -105,6 +105,18 @@ always on. The cost is a flat 432 bytes per file.
 Excel's own limits still apply, and those are reported: 1,048,576 rows and
 16,384 columns per sheet, and 32,767 characters per cell.
 
+## Replacing an existing file
+
+A workbook written to a path goes to a temporary file beside it, which is
+renamed onto the path once the zip is complete. If the write fails part-way,
+on a full disk say, the file that was there before is still there, and no
+temporary is left behind; before, it was left truncated. A mistake in the data,
+such as a table name used twice, is caught before anything is written at all.
+
+The replacement keeps the old file's permissions but not its inode, so a hard
+link to it still points at the old content. A symlink is followed rather than
+replaced, and a FIFO is written through directly, both as before.
+
 ## Compression level
 
 An `.xlsx` is a zip, and compressing the sheet XML is most of what saving

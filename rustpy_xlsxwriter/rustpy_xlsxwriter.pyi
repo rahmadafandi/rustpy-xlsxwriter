@@ -224,7 +224,9 @@ def write_worksheet(
         records: Data to write – a list of dicts, a generator of dicts,
             or a *pandas* ``DataFrame``.
         file_name: Destination file path (``*.xlsx``) **or** a writable
-            binary buffer such as ``io.BytesIO``.
+            binary buffer such as ``io.BytesIO``. A path is replaced by a
+            rename once the workbook is complete, so a write that fails
+            part-way leaves the old file untouched.
         sheet_name: Worksheet name (default ``"Sheet1"``).
             Must be ≤ 31 chars; cannot contain ``[ ] : * ? / \\``.
         password: Optional password to protect the workbook.
@@ -378,12 +380,7 @@ def write_worksheet(
             - ``symbols_above`` / ``symbols_to_left`` — which side the summary
               row or column sits on
 
-            NOTE: asking for a row group takes the sheet out of constant-memory
-            mode, the same trade-off as ``dedupe_strings``. The constant-memory
-            row writer emits ``hidden`` but not ``outlineLevel``, so a
-            collapsed group there would leave hidden rows with no bracket to
-            reopen them. Column groups carry no such cost. An unknown column
-            name warns and is skipped.
+            An unknown column name warns and is skipped.
         notes: Notes on header cells, as ``{column: text}`` — where you say
             what a column means without widening it or adding a legend sheet.
             The value may instead be a dict with ``text`` plus any of
@@ -533,7 +530,9 @@ def write_worksheets(
 
     Args:
         records_with_sheet_name: A list of ``(sheet_name, data)`` tuples.
-        file_name: Destination file path or writable binary buffer.
+        file_name: Destination file path or writable binary buffer. A path is
+            replaced by a rename once the workbook is complete, so a write
+            that fails part-way leaves the old file untouched.
         password: Optional password to protect the workbook.
         freeze_panes: Per-sheet and/or general freeze-pane config.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
@@ -666,12 +665,7 @@ def write_worksheets(
             - ``symbols_above`` / ``symbols_to_left`` — which side the summary
               row or column sits on
 
-            NOTE: asking for a row group takes the sheet out of constant-memory
-            mode, the same trade-off as ``dedupe_strings``. The constant-memory
-            row writer emits ``hidden`` but not ``outlineLevel``, so a
-            collapsed group there would leave hidden rows with no bracket to
-            reopen them. Column groups carry no such cost. An unknown column
-            name warns and is skipped.
+            An unknown column name warns and is skipped.
         notes: Notes on header cells, as ``{column: text}`` — where you say
             what a column means without widening it or adding a legend sheet.
             The value may instead be a dict with ``text`` plus any of
