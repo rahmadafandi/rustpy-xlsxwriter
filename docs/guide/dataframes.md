@@ -16,6 +16,17 @@ df_pl = pl.DataFrame({"Name": ["Alice", "Bob"], "Score": [88.5, 92.3]})
 FastExcel("polars.xlsx").sheet("Data", df_pl).save()
 ```
 
+A pandas index is not written, for xlsx as for CSV: only the columns are.
+To keep it, make it a column first:
+
+```python
+FastExcel("totals.xlsx").sheet("Data", df.groupby("region").sum().reset_index()).save()
+```
+
+Earlier versions wrote a named index (such as the one `groupby` leaves) as an extra
+last column, unless another column's type sent the frame down the slower
+column-by-column path, which left it out.
+
 ## Selecting columns
 
 `columns` picks and orders the columns to write, for xlsx as for CSV, without

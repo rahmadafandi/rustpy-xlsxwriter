@@ -57,12 +57,37 @@ where
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
     match map.get_item(key)? {
-        Some(v) => v.extract::<T>().map(Some).map_err(|e| {
-            let e = message(&e.into());
-            value_err(format!("{what}: '{key}' has the wrong type: {e}"))
-        }),
+        Some(v) => crate::options::extract_as(&v, key, what).map(Some),
         None => Ok(None),
     }
+}
+
+/// Refuse a bool where a number is meant: `True` would pass as the int 1.
+pub fn not_bool(map: &Bound<'_, PyDict>, key: &str, what: &str) -> PyResult<()> {
+    match map.get_item(key)? {
+        Some(v) if v.extract::<bool>().is_ok() => Err(value_err(format!(
+            "{what}: '{key}' must be a number, not {v}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuse the keys a rule's `criteria` does not read, which would otherwise
+/// be dropped without a word: `min` under `>`, `value` under `between`.
+pub fn unused(map: &Bound<'_, PyDict>, criteria: &str, what: &str) -> PyResult<()> {
+    let ignored: &[&str] = if matches!(criteria, "between" | "not_between") {
+        &["value"]
+    } else {
+        &["min", "max"]
+    };
+    for key in ignored {
+        if map.contains(*key)? {
+            return Err(value_err(format!(
+                "{what}: '{key}' is not used with criteria '{criteria}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// An error's message without its type name, to wrap in another.
@@ -133,7 +158,9 @@ fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64
             )))
         }
     };
+    unused(map, &criteria, "data_validations")?;
     let num = |key: &str| -> PyResult<f64> {
+        not_bool(map, key, "data_validations")?;
         let v: f64 = need(map, key, kind)?;
         // Written as text into the rule's formula, where NaN or inf is not a
         // number Excel can read.
@@ -239,6 +266,11 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
                         .to_string(),
                 )
             })?;
+            if values.is_empty() {
+                return Err(value_err(
+                    "data_validations: a 'list' rule needs at least one value".to_string(),
+                ));
+            }
             // The inline list is comma-separated with no escape, so "a,b"
             // would become two items.
             if let Some(v) = values.iter().find(|v| v.contains(',')) {

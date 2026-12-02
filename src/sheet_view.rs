@@ -9,7 +9,7 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Color, Workbook, Worksheet};
 
 use crate::format::parse_color;
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 
 const KEYS: [&str; 6] = [
     "tab_color",
@@ -43,12 +43,29 @@ impl SheetView {
         for (key, value) in map.iter() {
             let name: String = key.extract()?;
             match name.as_str() {
-                "tab_color" => view.tab_color = Some(parse_color(&value.extract::<String>()?)?),
-                "gridlines" => view.gridlines = Some(value.extract()?),
-                "zoom" => view.zoom = Some(value.extract()?),
-                "right_to_left" => view.right_to_left = Some(value.extract()?),
-                "hidden" => view.hidden = Some(value.extract()?),
-                "selected" => view.selected = Some(value.extract()?),
+                "tab_color" => {
+                    view.tab_color = Some(parse_color(&extract_as::<String>(
+                        &value,
+                        &name,
+                        "sheet_view",
+                    )?)?)
+                }
+                "gridlines" => view.gridlines = Some(extract_as(&value, &name, "sheet_view")?),
+                "zoom" => {
+                    let zoom: i64 = extract_as(&value, &name, "sheet_view")?;
+                    // The crate would drop it with only a line on stderr.
+                    if !(10..=400).contains(&zoom) {
+                        return Err(value_err(format!(
+                            "sheet_view: 'zoom' must be 10 to 400 (percent), not {zoom}"
+                        )));
+                    }
+                    view.zoom = Some(zoom as u16);
+                }
+                "right_to_left" => {
+                    view.right_to_left = Some(extract_as(&value, &name, "sheet_view")?)
+                }
+                "hidden" => view.hidden = Some(extract_as(&value, &name, "sheet_view")?),
+                "selected" => view.selected = Some(extract_as(&value, &name, "sheet_view")?),
                 _ => {
                     // A key comes from the programmer, so a misspelled one that
                     // quietly does nothing gives no other signal — same call as
@@ -61,12 +78,6 @@ impl SheetView {
             }
         }
 
-        // The crate would drop it with only a line on stderr.
-        if let Some(zoom) = view.zoom.filter(|z| !(10..=400).contains(z)) {
-            return Err(value_err(format!(
-                "sheet_view: 'zoom' must be 10 to 400 (percent), not {zoom}"
-            )));
-        }
         if view.hidden == Some(true) && view.selected == Some(true) {
             return Err(value_err(
                 "sheet_view: a sheet cannot be both 'hidden' and 'selected' — \

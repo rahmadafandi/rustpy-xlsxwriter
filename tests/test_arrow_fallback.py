@@ -10,6 +10,7 @@ regression stays covered wherever the suite runs.
 """
 
 import datetime
+import io
 
 import openpyxl
 import pytest
@@ -308,3 +309,23 @@ def test_fallback_refuses_a_polars_duration_like_arrow(tmp_path):
     frame = _BrokenArrowPolarsFrame({"d": [datetime.timedelta(days=1)]}, ["M"])
     with pytest.raises(ValueError, match="column 'd'.*no duration type"):
         write_worksheet(frame, str(tmp_path / "dur.xlsx"))
+
+
+@pytest.mark.parametrize("output_format", ["xlsx", "csv"])
+def test_polars_null_column_takes_the_arrow_path(monkeypatch, output_format):
+    """polars exports a Null column in a form the Arrow reader refused, which
+    sent the whole frame down the slow per-column path."""
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"a": [1, 2], "b": pl.Series([None, None], dtype=pl.Null)})
+
+    def no_fallback(*_args):
+        raise AssertionError("took the fallback path")
+
+    monkeypatch.setattr(pl.DataFrame, "get_column", no_fallback)
+    buf = io.BytesIO()
+    FastExcel(buf, output_format=output_format).format(na_rep="NA").sheet("S", frame).save()
+    if output_format == "csv":
+        assert buf.getvalue() == b"a,b\n1,NA\n2,NA\n"
+    else:
+        ws = openpyxl.load_workbook(buf).active
+        assert [[c.value for c in r] for r in ws.iter_rows()] == [["a", "b"], [1, "NA"], [2, "NA"]]

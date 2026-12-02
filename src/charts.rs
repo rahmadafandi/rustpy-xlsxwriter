@@ -148,17 +148,26 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
     // narrower than Excel, and only once the chart is inserted. Said here,
     // with the limits it actually holds.
     let number = |key: &str, max: u8| -> PyResult<u8> {
-        let n = match get(key)? {
-            Some(v) => v.extract()?,
-            None => 2,
-        };
-        if !(2..=max).contains(&n) {
+        let n: i64 = match map {
+            Some(m) => opt(m, key)?,
+            None => None,
+        }
+        .unwrap_or(2);
+        if !(2..=i64::from(max)).contains(&n) {
             return Err(value_err(format!(
                 "{at}: trendline '{key}' must be 2 to {max}, not {n}"
             )));
         }
-        Ok(n)
+        Ok(n as u8)
     };
+    // Each only sizes its own kind; on another it would do nothing.
+    for (key, owner) in [("order", "polynomial"), ("period", "moving_average")] {
+        if kind != owner && get(key)?.is_some() {
+            return Err(value_err(format!(
+                "{at}: trendline '{key}' only applies to '{owner}', not '{kind}'"
+            )));
+        }
+    }
     let trend = match kind.as_str() {
         "linear" => ChartTrendlineType::Linear,
         "exponential" => ChartTrendlineType::Exponential,
@@ -234,7 +243,14 @@ fn error_bars(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartErrorBars> {
         }
         "percent" => ChartErrorBarsType::Percentage(sized(5.0, false)?),
         "std_dev" => ChartErrorBarsType::StandardDeviation(sized(1.0, false)?),
-        "std_err" => ChartErrorBarsType::StandardError,
+        "std_err" => {
+            if size.is_some() {
+                return Err(value_err(format!(
+                    "{at}: 'std_err' error bars take no 'value'"
+                )));
+            }
+            ChartErrorBarsType::StandardError
+        }
         other => {
             return Err(value_err(format!(
                 "{at}: unknown error_bars '{other}' (expected fixed, percent, std_dev or std_err)"
@@ -402,7 +418,16 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         }
     }
 
-    Ok(Spec {
+    // The crate ignores a size of 0 and keeps its default, which would
+    // leave the stacking below counting the chart as no rows tall.
+    let size = |key: &str| -> PyResult<Option<u32>> {
+        let v: Option<u32> = opt(map, key)?;
+        if v == Some(0) {
+            return Err(value_err(format!("{chart}: '{key}' must be above 0")));
+        }
+        Ok(v)
+    };
+    let spec = Spec {
         kind,
         series,
         categories,
@@ -412,11 +437,15 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         x_axis: text("x_axis")?,
         y_axis: text("y_axis")?,
         y2_axis: text("y2_axis")?,
-        width: opt(map, "width")?,
-        height: opt(map, "height")?,
+        width: size("width")?,
+        height: size("height")?,
         style,
         legend: opt(map, "legend")?,
-    })
+    };
+    // Said before any row is written; a stacked chart is checked again once
+    // it has a place.
+    spec.check_extent(chart, spec.row.unwrap_or(0), spec.col.unwrap_or(0))?;
+    Ok(spec)
 }
 
 impl Charts {
@@ -460,7 +489,7 @@ impl Charts {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
+        if self.0.is_empty() {
             return Ok(());
         }
         let warnings = py.import("warnings")?;
@@ -504,6 +533,15 @@ impl Charts {
                     continue;
                 }
             };
+            if data_rows == 0 {
+                warnings.call_method1(
+                    "warn",
+                    (format!(
+                        "charts[{index}]: the sheet has no data rows, chart skipped"
+                    ),),
+                )?;
+                continue;
+            }
             let col = col_of(spec);
             let row = match spec.row {
                 Some(row) => row,
@@ -524,6 +562,7 @@ impl Charts {
             if let Some(first) = placed.insert((row, col), index) {
                 return Err(same_cell("charts", first, index, row, col));
             }
+            spec.check_extent(&format!("charts[{index}]"), row, col)?;
             worksheet.insert_chart(row, col, &chart).map_err(xlsx_err)?;
         }
         Ok(())
@@ -538,6 +577,44 @@ pub fn same_cell(what: &str, first: usize, second: usize, row: u32, col: u16) ->
     ))
 }
 
+/// Refuse a drawing anchored, or reaching, past Excel's last row or column:
+/// the crate refuses only the anchor cell, as a bare RuntimeError, and writes
+/// a far corner out there without complaint. `width` and `height` are in
+/// pixels, each with the key that set it.
+// ponytail: counted in default 64 x 20 px cells, so narrowed columns or short
+// rows can still overshoot; read the sheet's real sizes if that ever matters.
+pub fn check_extent(
+    at: &str,
+    row: u32,
+    col: u16,
+    width: (&str, f64),
+    height: (&str, f64),
+) -> PyResult<()> {
+    const LAST_ROW: u32 = 1_048_575;
+    const LAST_COL: u16 = 16_383;
+    if row > LAST_ROW {
+        return Err(value_err(format!(
+            "{at}: 'row' must be 0 to {LAST_ROW}, not {row}"
+        )));
+    }
+    if col > LAST_COL {
+        return Err(value_err(format!(
+            "{at}: 'col' must be 0 to {LAST_COL}, not {col}"
+        )));
+    }
+    for ((key, px), (start, cell, last, what)) in [
+        (width, (f64::from(col), 64.0, f64::from(LAST_COL), "column")),
+        (height, (f64::from(row), 20.0, f64::from(LAST_ROW), "row")),
+    ] {
+        if start + (px / cell).ceil() - 1.0 > last {
+            return Err(value_err(format!(
+                "{at}: '{key}' makes it {px} px, which reaches past Excel's last {what}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The sheet a chart reads: its name, headers, and where the data sits.
 pub struct Source<'a> {
     pub sheet: &'a str,
@@ -547,6 +624,16 @@ pub struct Source<'a> {
 }
 
 impl Spec {
+    fn check_extent(&self, at: &str, row: u32, col: u16) -> PyResult<()> {
+        check_extent(
+            at,
+            row,
+            col,
+            ("width", f64::from(self.width.unwrap_or(480))),
+            ("height", f64::from(self.height.unwrap_or(288))),
+        )
+    }
+
     /// The chart over `source`, or the first column it names that is not
     /// there.
     fn build(&self, source: &Source) -> Result<Chart, String> {
@@ -733,6 +820,12 @@ impl Chartsheet {
     /// The chart, over a source sheet that has been written. A missing
     /// column fails here rather than warning: the sheet would be empty.
     pub fn chart(&self, source: &Source) -> PyResult<Chart> {
+        if source.data_rows == 0 {
+            return Err(value_err(format!(
+                "chartsheets['{}']: sheet '{}' has no data rows to chart",
+                self.name, self.source
+            )));
+        }
         self.spec.build(source).map_err(|column| {
             value_err(format!(
                 "chartsheets['{}']: no column '{column}' in sheet '{}'",

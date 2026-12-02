@@ -26,8 +26,10 @@ imposes are raised rather than written into a file it would refuse to open: an
 inline `list` is capped at 255 characters including separators, and a fraction
 given to `whole_number` or `text_length` is rejected instead of truncated.
 So are values that would be written wrong: one outside a 32-bit integer for
-`whole_number` (or negative for `text_length`), NaN or infinity, and a `list`
-value with a comma, which Excel would split into two items.
+`whole_number` (or negative for `text_length`), NaN or infinity, a bool where a
+number goes, an empty `list`, and a `list` value with a comma, which Excel would
+split into two items. A `min` or `max` without `between` or `not_between`, or a
+`value` with them, raises rather than being ignored.
 
 ## Records must carry the same keys
 
@@ -126,7 +128,8 @@ clock**, and the offset is dropped.
 |---|---|---|
 | naive `datetime` | as given | as given, no offset |
 | aware Python `datetime` | its wall-clock time | wall-clock time and offset, as `isoformat()` writes it |
-| aware DataFrame column | its wall-clock time in the column's zone | the UTC time with `+00:00` |
+| aware DataFrame column, including a pandas `category` of datetimes | its wall-clock time in the column's zone | the UTC time with `+00:00` |
+| aware `datetime` in a pandas `object` column | its own wall-clock time | the UTC time with `+00:00`, as for any DataFrame column |
 
 So a polars column converted with `dt.convert_time_zone("Asia/Jakarta")`,
 which shows 19:00, is written to xlsx as 19:00, the same value polars'
@@ -191,10 +194,16 @@ Earlier versions wrote all of these, categories and times included, as empty
 cells and reported success. A duration is refused rather than guessed, because
 a guess at the unit would be silently wrong.
 
+The same columns are refused when a frame cannot go through Arrow (pyarrow
+is not installed, or an `object` column mixes types) and is written column by
+column instead. There, earlier versions wrote a list, an `Interval` or a
+`Period` as its `str()`, and an all-`NaT` duration column as empty cells.
+
 A list of records follows the same rules: a `timedelta` (pandas `Timedelta`
-and numpy `timedelta64` included) or `bytes` value raises the same
+and numpy `timedelta64` included), `bytes` or complex value raises the same
 `ValueError`, naming the record and key, where earlier versions wrote its
-`str()`. A numpy `datetime64` is written as a datetime rather than as text.
+`str()`, or for a numpy complex only its real part. A numpy `datetime64` is
+written as a datetime rather than as text.
 
 A pandas `Period` was worse: it was written as a number, the count of periods
 since 1970, so January 2026 came out as `672`. It travels as an Arrow extension

@@ -304,6 +304,21 @@ def test_wrong_value_type_names_the_key_and_column(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    "rule, match",
+    [
+        ({"type": "decimal", "criteria": ">", "value": 1, "max": 5}, "'max' is not used"),
+        ({"type": "whole_number", "criteria": "between", "min": 1, "max": 5, "value": 3},
+         "'value' is not used"),
+        ({"type": "whole_number", "criteria": ">", "value": True}, "must be a number"),
+        ({"type": "list", "values": []}, "at least one value"),
+    ],
+)
+def test_a_key_the_criteria_ignores_a_bool_number_or_no_values_raises(tmp_path, rule, match):
+    with pytest.raises(ValueError, match=match):
+        _validations(tmp_path, {"qty": rule})
+
+
 def test_list_value_with_a_comma_raises(tmp_path):
     """The inline list has no escape for a comma, so it would split in two."""
     with pytest.raises(ValueError, match="comma"):

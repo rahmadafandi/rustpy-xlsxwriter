@@ -25,11 +25,6 @@ PNG = _png()
             "already been used",
             id="sheet_name_reused",
         ),
-        pytest.param(
-            lambda f: f.sheet("S", [{"a": "x" * 40_000}]),
-            "32,767",
-            id="string_too_long",
-        ),
     ],
 )
 def test_excel_refusing_the_data_is_a_runtime_error(tmp_path, configure, match):
@@ -51,6 +46,48 @@ def test_a_bad_option_value_is_a_value_error(tmp_path, kwargs):
     """These used to raise RuntimeError, as if Excel had refused the data."""
     with pytest.raises(ValueError):
         write_worksheet(ROWS, str(tmp_path / "out.xlsx"), **kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"merge_ranges": [(-1, 0, 0, 1, "x")]}, "'first_row' is out of range"),
+        ({"merge_ranges": [(0, 0, 0, 70000, "x")]}, "past Excel's last column"),
+        ({"merge_ranges": [(0, 0, 0, 20000, "x")]}, "past Excel's last column"),
+        ({"merge_ranges": [(0, 0, 0, 0, "x")]}, "single cell"),
+        ({"merge_ranges": [(0, 0, 1, 1, "x"), (1, 1, 1, 2, "y")]}, "overlaps"),
+        ({"sheet_view": {"zoom": 70000}}, "'zoom' must be 10 to 400"),
+        ({"sheet_view": {"zoom": "x"}}, "'zoom' has the wrong type"),
+        ({"sheet_view": {"tab_color": 5}}, "'tab_color' has the wrong type"),
+        ({"page_setup": {"paper_size": 300}}, "'paper_size' is out of range"),
+        ({"page_setup": {"first_page_number": -1}}, "'first_page_number' is out of range"),
+        ({"page_setup": {"margins": {"left": "a"}}}, "'margins.left' has the wrong type"),
+        ({"outline": {"rows": [{"from": -1, "to": 2}]}}, "'from' is out of range"),
+        ({"outline": {"rows": [{"from": 3, "to": 4}] * 8}}, "more than 7 deep"),
+        ({"cells": {"C1": {"format": "bold"}}}, "'format' has the wrong type"),
+        ({"header_row": 1_048_574, "totals_row": {"a": "sum"}}, "totals row would go on row"),
+    ],
+)
+def test_a_bad_layout_option_is_a_value_error(tmp_path, kwargs, match):
+    """These raised OverflowError, TypeError or RuntimeError, naming no key."""
+    kwargs.setdefault("header_row", 3)
+    with pytest.raises(ValueError, match=match):
+        write_worksheet(ROWS, str(tmp_path / "out.xlsx"), **kwargs)
+
+
+@pytest.mark.parametrize(
+    "data, where",
+    [
+        pytest.param([{"a": "x" * 40_000}], "record 0, key 'a'", id="records"),
+        pytest.param("pandas", "column 'a'", id="arrow"),
+    ],
+)
+def test_a_string_past_excels_limit_is_a_value_error_naming_the_cell(data, where):
+    """It used to be a RuntimeError naming nothing."""
+    if data == "pandas":
+        data = pytest.importorskip("pandas").DataFrame({"a": ["x" * 40_000]})
+    with pytest.raises(ValueError, match=rf"^{where}: a string of 40000 characters .*32,767"):
+        write_worksheet(data, io.BytesIO())
 
 
 def test_excel_errors_are_not_os_errors(tmp_path):

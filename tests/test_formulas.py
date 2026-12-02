@@ -220,6 +220,12 @@ def test_totals_row_accepts_a_raw_formula(tmp_path):
     assert _sheet(path)["B5"].value == "=MAX(B2:B4)"
 
 
+def test_totals_formula_with_leading_spaces_is_stored_trimmed(tmp_path):
+    path = tmp_path / "totals.xlsx"
+    write_worksheet(_rows(3), str(path), totals_row={"price": "  =MAX({col}{first}:{col}{last})"})
+    assert _sheet(path)["B5"].value == "=MAX(B2:B4)"
+
+
 def test_totals_formula_and_aggregate_mix(tmp_path):
     path = tmp_path / "mixed.xlsx"
     write_worksheet(

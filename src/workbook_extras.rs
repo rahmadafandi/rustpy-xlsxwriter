@@ -91,6 +91,11 @@ fn custom_property(
     name: String,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<DocProperties> {
+    // NaT is a datetime subclass whose fields fail deep in the conversion;
+    // a missing value is refused like `None`, naming the property.
+    if crate::helpers::is_pandas_missing(value)? {
+        return Err(unsupported_property(&name, value));
+    }
     // bool before int: a Python bool is an int. `extract` takes numpy's
     // bool, and `__index__` numpy's integers.
     if let Ok(b) = value.extract::<bool>() {
@@ -136,12 +141,19 @@ fn custom_property(
         Some(None) => Err(value_err(format!(
             "properties: custom property '{name}' is {value}, outside the dates Excel can hold."
         ))),
-        None => Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-            "properties: custom property '{name}' must be a str, int, float, bool, date or \
-             datetime, not {}",
-            value.get_type().name()?
-        ))),
+        None => Err(unsupported_property(&name, value)),
     }
+}
+
+fn unsupported_property(name: &str, value: &Bound<'_, PyAny>) -> PyErr {
+    let ty = value
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".to_string(), |n| n.to_string());
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "properties: custom property '{name}' must be a str, int, float, bool, date or \
+         datetime, not {ty}"
+    ))
 }
 
 /// The datetime a custom property stores: whole seconds in UTC, which is what
@@ -249,10 +261,11 @@ pub fn apply_vba_project(
     }
     // Only a failed read can go wrong here.
     workbook.add_vba_project(&project).map_err(|e| {
-        PyErr::new::<pyo3::exceptions::PyIOError, _>(format!(
-            "vba_project '{}': {e}",
-            project.display()
-        ))
+        let msg = format!("vba_project '{}': {e}", project.display());
+        match e {
+            rust_xlsxwriter::XlsxError::IoError(io) => crate::atomic_file::os_err(&io, msg),
+            _ => PyErr::new::<pyo3::exceptions::PyIOError, _>(msg),
+        }
     })?;
     Ok(())
 }

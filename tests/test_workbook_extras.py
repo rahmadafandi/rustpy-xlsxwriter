@@ -97,6 +97,13 @@ def test_an_unsupported_custom_value_is_refused():
         _write(properties={"custom": {"Tags": ["a", "b"]}})
 
 
+@pytest.mark.parametrize("missing", ["NaT", "NA"])
+def test_a_missing_custom_value_is_refused_by_name(missing):
+    pd = pytest.importorskip("pandas")
+    with pytest.raises(TypeError, match="'Cutoff'"):
+        _write(properties={"custom": {"Cutoff": getattr(pd, missing)}})
+
+
 # --- protection -------------------------------------------------------------
 
 

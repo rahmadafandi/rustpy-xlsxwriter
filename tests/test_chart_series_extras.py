@@ -148,3 +148,29 @@ def test_error_bars_outside_excels_limits_are_refused(spec):
 def test_zero_percent_error_bars_are_allowed():
     spec = {"type": "percent", "value": 0}
     assert '<c:val val="0"/>' in _chart_xml({"type": "column", "series": [{"values": "sales", "error_bars": spec}]})
+
+
+@pytest.mark.parametrize(
+    "trendline, match",
+    [
+        ({"type": "polynomial", "order": 300}, "'order' must be 2 to 5, not 300"),
+        ({"type": "moving_average", "period": -1}, "'period' must be 2 to 3, not -1"),
+        ({"type": "polynomial", "order": 10**30}, "'order' is out of range"),
+    ],
+)
+def test_an_out_of_range_trendline_int_is_a_value_error(trendline, match):
+    with pytest.raises(ValueError, match=match):
+        _chart_xml({"type": "line", "series": [{"values": "sales", "trendline": trendline}]})
+
+
+@pytest.mark.parametrize(
+    "series, match",
+    [
+        ({"trendline": {"type": "linear", "order": 4}}, "'order' only applies to 'polynomial'"),
+        ({"trendline": {"type": "polynomial", "period": 2}}, "'period' only applies to 'moving_average'"),
+        ({"error_bars": {"type": "std_err", "value": 3}}, "'std_err' error bars take no 'value'"),
+    ],
+)
+def test_a_key_the_kind_ignores_is_refused(series, match):
+    with pytest.raises(ValueError, match=match):
+        _chart_xml({"type": "line", "series": [{"values": "sales", **series}]})

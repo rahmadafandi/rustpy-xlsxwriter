@@ -4,7 +4,7 @@ import openpyxl
 import pandas as pd
 import pytest
 
-from rustpy_xlsxwriter import FastExcel
+from rustpy_xlsxwriter import FastExcel, write_csv, write_worksheet
 
 from conftest import XLSX_MAGIC
 
@@ -105,3 +105,32 @@ class TestDataFrameNumpyTypes:
         assert ws.cell(2, 1).value is True
         assert ws.cell(3, 1).value is False
         wb.close()
+
+
+def _grouped(mixed):
+    df = pd.DataFrame({"k": ["a", "a", "b"], "v": [1, 2, 3]}).groupby("k").sum()
+    if mixed:
+        # A mixed object column fails the Arrow export.
+        df["m"] = ["x", 1]
+    return df
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["arrow", "fallback"])
+def test_a_named_index_is_not_written(mixed):
+    """The Arrow path used to add a groupby's index as a last column."""
+    buf = io.BytesIO()
+    write_worksheet(_grouped(mixed), buf)
+    buf.seek(0)
+    header = [c.value for c in openpyxl.load_workbook(buf).active[1]]
+    assert header == (["v", "m"] if mixed else ["v"])
+
+
+def test_a_named_index_is_not_written_to_csv():
+    buf = io.BytesIO()
+    write_csv(_grouped(False), buf)
+    assert buf.getvalue().decode().splitlines() == ["v", "3", "3"]
+
+
+def test_a_named_index_cannot_be_selected():
+    with pytest.raises(ValueError, match="'k' is not in the data"):
+        write_worksheet(_grouped(False), io.BytesIO(), columns=["k"])

@@ -331,4 +331,63 @@ def test_records_write_a_numpy_datetime64_as_a_datetime(tmp_path):
     np = pytest.importorskip("numpy")
     rows = [{"a": np.datetime64("2020-01-02T03:04:05")}, {"a": np.datetime64("NaT", "s")}]
     assert _values(tmp_path, rows, na_rep="NA") == [[dt.datetime(2020, 1, 2, 3, 4, 5)], ["NA"]]
-    assert _csv(rows) == ["a", "2020-01-02T03:04:05", ""]
+    assert _csv(rows) == ["a", "2020-01-02T03:04:05", '""']
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: pd.DataFrame({"v": pd.Categorical([pd.Timestamp("2024-01-01")])}),
+        lambda: pytest.importorskip("pyarrow").table(
+            {"v": pytest.importorskip("pyarrow").array([dt.date(2024, 1, 1)]).dictionary_encode()}
+        ),
+    ],
+    ids=["pandas-categorical", "arrow-dictionary"],
+)
+def test_dictionary_of_dates_gets_the_date_format(tmp_path, make):
+    """It used to be written as a bare serial number, 45292."""
+    (cell,) = _cells(tmp_path, make())[0]
+    assert cell.value == dt.datetime(2024, 1, 1)
+    assert cell.number_format == "yyyy-mm-ddThh:mm:ss"
+
+
+# A mixed object column fails the Arrow export, so the whole frame takes the
+# column-by-column path.
+MIXED = ["x", 1]
+
+
+@pytest.mark.parametrize(
+    "column, wording",
+    [
+        (pd.Series([pd.NaT, pd.NaT], dtype="timedelta64[ns]"), "no duration type"),
+        (pd.Series(pd.period_range("2026-01", periods=2, freq="M")), "to_timestamp"),
+        (pd.Series(pd.interval_range(0, 2)), "Convert the column"),
+        (pd.Series([[1], [2]]), "is a list or dict"),
+        (pd.Series([1 + 2j, 3j]), "complex"),
+    ],
+    ids=["all-nat-timedelta", "period", "interval", "list", "complex"],
+)
+def test_fallback_refuses_what_arrow_refuses(column, wording):
+    """These used to be written as their str(), or empty."""
+    with pytest.raises(ValueError, match=wording):
+        write_worksheet(pd.DataFrame({"a": column, "m": MIXED}), io.BytesIO())
+
+
+@pytest.mark.parametrize("value", [1 + 2j, "complex128", "complex64"])
+def test_records_refuse_a_complex_number(value):
+    """numpy's was written as its real part, Python's as text."""
+    if isinstance(value, str):
+        value = getattr(pytest.importorskip("numpy"), value)(1 + 2j)
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match=r"record 0, key 'a': .* is a complex number"):
+            write([{"a": value}], io.BytesIO())
+
+
+def test_fallback_names_a_non_string_column():
+    """A column named 0 used to raise TypeError on this path."""
+    df = pd.DataFrame({0: [1, "a"], "b": [2, 3]})
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf).active
+    assert [[c.value for c in r] for r in ws.iter_rows()] == [["0", "b"], [1, 2], ["a", 3]]

@@ -226,8 +226,12 @@ fn type_keys(kind: &str) -> &'static [&'static str] {
 /// which has its own Excel rule rather than a string shoved through this one.
 fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>> {
     let criteria: String = need(map, "criteria", "cell")?;
+    for key in ["value", "min", "max"] {
+        crate::data_validation::not_bool(map, key, "conditional_formats")?;
+    }
     match criteria.as_str() {
         "between" | "not_between" => {
+            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
             let min = finite(need(map, "min", "cell")?, "min")?;
             let max = finite(need(map, "max", "cell")?, "max")?;
             Ok(if criteria == "between" {
@@ -238,7 +242,7 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
         }
         _ => {
             let v = finite(need(map, "value", "cell")?, "value")?;
-            Ok(match criteria.as_str() {
+            let rule = match criteria.as_str() {
                 "==" | "equal_to" => ConditionalFormatCellRule::EqualTo(v),
                 "!=" | "not_equal_to" => ConditionalFormatCellRule::NotEqualTo(v),
                 ">" | "greater_than" => ConditionalFormatCellRule::GreaterThan(v),
@@ -251,7 +255,9 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
                          (expected ==, !=, >, >=, <, <=, between, not_between)"
                     )))
                 }
-            })
+            };
+            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
+            Ok(rule)
         }
     }
 }
@@ -275,6 +281,7 @@ fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
 
 fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
     let criteria = get(map, "criteria")?.unwrap_or_else(|| "top".to_string());
+    crate::data_validation::not_bool(map, "value", "conditional_formats")?;
     let n: u16 = get(map, "value")?.unwrap_or(10);
     Ok(match criteria.as_str() {
         "top" => ConditionalFormatTopRule::Top(n),

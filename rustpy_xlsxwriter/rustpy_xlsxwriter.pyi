@@ -256,7 +256,8 @@ def write_worksheet(
             part-way leaves the old file untouched.
         sheet_name: Worksheet name (default ``"Sheet1"``).
             Must be ≤ 31 chars; cannot contain ``[ ] : * ? / \\``.
-        password: Optional password to protect the workbook.
+        password: Optional password for sheet protection. Not encryption:
+            the data stays readable, and the protection is easily removed.
         freeze_row: Freeze panes above this row number.
         freeze_col: Freeze panes to the left of this column number.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
@@ -272,13 +273,13 @@ def write_worksheet(
         merge_ranges: ``(first_row, first_col, last_row, last_col, value[, format])``
             tuples. Must sit strictly above ``header_row``. ``value`` takes
             what a ``cells`` value does; ``None`` leaves the merge blank.
-        row_heights: ``{row_index: height}`` in points.
+        row_heights: ``{row_index: height}`` in points, 0 to 409.
         row_formats: ``{row_index: Format}`` applied to the whole row.
         banded_rows: Background colour shaded onto every other data row.
         autofilter: Add filter dropdowns over the header row and its data.
             ``True`` adds the buttons alone. A dict also filters, by column:
             a list keeps the rows holding one of its values (``None`` for
-            blanks), ``{"region": ["North", "South"]}``; a condition dict
+            blanks, and for the ``na_rep`` text when set), ``{"region": ["North", "South"]}``; a condition dict
             keeps the rows it matches, ``{"amount": {"criteria": ">",
             "value": 100}}``, with an optional second condition under
             ``"and"`` or ``"or"``. Criteria: ``==``, ``!=``, ``>``, ``>=``,
@@ -288,7 +289,9 @@ def write_worksheet(
             hidden, since Excel does not apply a saved filter on open, and so
             a sheet with filter conditions is written buffered rather than in
             constant memory. A condition on a ``formula_columns`` column
-            raises: its value is unknown until Excel calculates it.
+            raises: its value is unknown until Excel calculates it. So does
+            one on a column holding dates, times or booleans, which the
+            hidden rows cannot be matched against.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -447,7 +450,9 @@ def write_worksheet(
             ``keep_aspect_ratio``, ``alt_text`` and ``url``. Images are placed
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
-            once.
+            once. A scale must be finite and above 0, and a drawing (image,
+            textbox, button, chart or note) placed or sized past Excel's last
+            row or column raises ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
             placed by 0-based ``row`` and ``col`` like images::
 
@@ -455,7 +460,7 @@ def write_worksheet(
                             "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
 
             Also takes ``width`` and ``height`` in pixels, ``font_color``,
-            ``font_size``, ``italic``, ``align`` (``left``, ``center``,
+            ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
         buttons: Buttons that run a macro, as a list of dicts placed by
@@ -465,7 +470,7 @@ def write_worksheet(
             they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
-            ``to`` name the span each row summarises::
+            ``to`` name the span each row summarises, two different columns::
 
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"trend": {"from": "q1", "to": "q4"}}
@@ -500,8 +505,9 @@ def write_worksheet(
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
-            ``name``, ``equation`` and ``r_squared``. Error bars: ``fixed`` (needs
-            ``value``), ``percent``, ``std_dev``, ``std_err``. A series on the
+            ``name``, ``equation`` and ``r_squared``; ``order`` or ``period`` on
+            another type raises. Error bars: ``fixed`` (needs ``value``),
+            ``percent``, ``std_dev``, ``std_err`` (no ``value``). A series on the
             secondary axis is drawn against ``y2_axis``.
 
             Types: ``area``, ``bar``, ``column``, ``line`` (each also with
@@ -510,7 +516,8 @@ def write_worksheet(
             ``scatter_smooth``, ``stock``.
 
             Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
-            ``width``, ``height``, ``style`` and ``legend``. Left unplaced, a
+            ``width``, ``height`` (pixels, above 0), ``style`` and ``legend``.
+            A sheet with no data rows gets no chart, with a warning. Left unplaced, a
             chart lands one column clear of the data and level with the header
             rather than on top of the table; further unplaced charts stack
             below it. Two charts at one cell raise. Series cover the data rows only.
@@ -630,7 +637,8 @@ def write_worksheets(
         file_name: Destination file path or writable binary buffer. A path is
             replaced by a rename once the workbook is complete, so a write
             that fails part-way leaves the old file untouched.
-        password: Optional password to protect the workbook.
+        password: Optional password for sheet protection. Not encryption:
+            the data stays readable, and the protection is easily removed.
         freeze_panes: Per-sheet and/or general freeze-pane config.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
         index_columns: Column names that should be rendered **bold**.
@@ -799,7 +807,9 @@ def write_worksheets(
             ``keep_aspect_ratio``, ``alt_text`` and ``url``. Images are placed
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
-            once.
+            once. A scale must be finite and above 0, and a drawing (image,
+            textbox, button, chart or note) placed or sized past Excel's last
+            row or column raises ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
             placed by 0-based ``row`` and ``col`` like images::
 
@@ -807,7 +817,7 @@ def write_worksheets(
                             "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
 
             Also takes ``width`` and ``height`` in pixels, ``font_color``,
-            ``font_size``, ``italic``, ``align`` (``left``, ``center``,
+            ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
         buttons: Buttons that run a macro, as a list of dicts placed by
@@ -817,7 +827,7 @@ def write_worksheets(
             they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
-            ``to`` name the span each row summarises::
+            ``to`` name the span each row summarises, two different columns::
 
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"trend": {"from": "q1", "to": "q4"}}
@@ -852,8 +862,9 @@ def write_worksheets(
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
-            ``name``, ``equation`` and ``r_squared``. Error bars: ``fixed`` (needs
-            ``value``), ``percent``, ``std_dev``, ``std_err``. A series on the
+            ``name``, ``equation`` and ``r_squared``; ``order`` or ``period`` on
+            another type raises. Error bars: ``fixed`` (needs ``value``),
+            ``percent``, ``std_dev``, ``std_err`` (no ``value``). A series on the
             secondary axis is drawn against ``y2_axis``.
 
             Types: ``area``, ``bar``, ``column``, ``line`` (each also with
@@ -862,7 +873,8 @@ def write_worksheets(
             ``scatter_smooth``, ``stock``.
 
             Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
-            ``width``, ``height``, ``style`` and ``legend``. Left unplaced, a
+            ``width``, ``height`` (pixels, above 0), ``style`` and ``legend``.
+            A sheet with no data rows gets no chart, with a warning. Left unplaced, a
             chart lands one column clear of the data and level with the header
             rather than on top of the table; further unplaced charts stack
             below it. Two charts at one cell raise. Series cover the data rows only.
@@ -964,7 +976,8 @@ def write_csv(
             is held in memory first.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
             A field holding it is quoted. A quote, a line break, a letter or a
-            digit raises ``ValueError``.
+            digit raises ``ValueError``. In a one-column file an empty field
+            is written as ``""``, since readers skip a blank line.
         sanitize_formulas: When ``True``, string fields starting with
             ``= + - @``, a tab or a carriage return are prefixed with ``'`` to
             neutralize CSV formula injection. Off by default (output stays

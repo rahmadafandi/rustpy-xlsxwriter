@@ -42,13 +42,13 @@ def test_records_write_the_exact_text(value, text):
 
 def test_nan_and_infinity_take_the_float_representations():
     rows = [{"d": Decimal(v)} for v in ("NaN", "sNaN", "Infinity", "-Infinity")]
-    assert _csv(rows, header=False) == ["", "", "", ""]
+    assert _csv(rows, header=False) == ['""'] * 4
     assert _csv(rows, header=False, na_rep="NA", inf_value="INF") == ["NA", "NA", "INF", "-INF"]
 
 
 def test_cached_decimal_column_still_catches_other_types():
     rows = [{"d": Decimal("1.10")}, {"d": None}, {"d": 2.5}, {"d": "x"}, {"d": Decimal("3.00")}]
-    assert _csv(rows, header=False) == ["1.10", "", "2.5", "x", "3.00"]
+    assert _csv(rows, header=False) == ["1.10", '""', "2.5", "x", "3.00"]
 
 
 def test_decimal_next_to_floats_and_ints():
@@ -60,7 +60,7 @@ def test_dataframe_decimals_keep_their_scale(lib):
     mod = pytest.importorskip(lib)
     pytest.importorskip("pyarrow")
     df = mod.DataFrame({"d": [Decimal("1.10"), Decimal("-2.25"), None]})
-    assert _csv(df) == ["d", "1.10", "-2.25", ""]
+    assert _csv(df) == ["d", "1.10", "-2.25", '""']
 
 
 def test_polars_non_arrow_path_writes_exact_text():

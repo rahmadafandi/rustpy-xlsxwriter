@@ -167,6 +167,19 @@ def test_rotation_outside_excels_range_raises(degrees):
         Format().set_rotation(degrees)
 
 
+@pytest.mark.parametrize("size", [float("nan"), float("inf"), 0.5, -3, 410, 1e6])
+def test_font_size_outside_excels_range_raises(size):
+    """NaN used to write ``<sz val="NaN"/>``, which is not a valid file."""
+    with pytest.raises(ValueError, match="font size must be 1 to 409"):
+        Format().set_font_size(size)
+
+
+def test_reading_direction_other_than_0_1_2_raises():
+    """The crate ignored it with only a line on stderr."""
+    with pytest.raises(ValueError, match="reading direction must be 0"):
+        Format().set_reading_direction(5)
+
+
 def test_rotation_270_stacks_the_text(tmp_path):
     _, cell = _cell(tmp_path, "set_rotation", (270,))
     assert cell.alignment.textRotation == 255

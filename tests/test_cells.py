@@ -170,3 +170,17 @@ def test_a_numpy_bool_is_a_bool():
 def test_nat_is_blank():
     sheet = openpyxl.load_workbook(_write(cells={"D1": pd.NaT, "E1": pd.NA})).active
     assert sheet["D1"].value is None and sheet["E1"].value is None
+
+
+def test_a_numpy_datetime64_is_a_datetime_in_cells_and_merges():
+    """``cells`` refused it, and a merge wrote it as the text '2024-01-02'."""
+    import numpy as np
+
+    sheet = _sheet(
+        header_row=2,
+        cells={"D1": np.datetime64("2024-01-02T03:04"), "E1": np.datetime64("NaT")},
+        merge_ranges=[(0, 0, 0, 1, np.datetime64("2024-01-02"))],
+    )
+    assert sheet["D1"].value == datetime.datetime(2024, 1, 2, 3, 4)
+    assert sheet["A1"].value == datetime.datetime(2024, 1, 2)
+    assert sheet["E1"].value is None

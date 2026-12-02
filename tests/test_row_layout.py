@@ -160,9 +160,11 @@ def test_row_height_survives_row_format_on_same_row(tmp_path):
     assert ws["A1"].font.bold
 
 
-def test_negative_row_height_raises(tmp_path):
-    with pytest.raises(ValueError, match="must not be negative"):
-        write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), row_heights={0: -5})
+@pytest.mark.parametrize("height", [-5, float("nan"), float("inf"), 409.5])
+def test_a_row_height_outside_excel_range_raises(tmp_path, height):
+    """NaN used to hide the row, and inf or 500 wrote a height Excel lacks."""
+    with pytest.raises(ValueError, match=r"row_heights\[1\] must be a height from 0 to 409"):
+        write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), row_heights={1: height})
 
 
 def test_row_formats_rejects_non_format(tmp_path):

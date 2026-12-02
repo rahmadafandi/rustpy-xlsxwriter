@@ -8,6 +8,7 @@ with them. Those are read straight from the chart XML.
 import re
 import zipfile
 
+import pandas as pd
 import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
@@ -86,7 +87,30 @@ def test_ranges_follow_header_row(tmp_path):
 
 
 def test_no_data_rows_writes_no_chart(tmp_path):
-    assert not _has_chart(_write(tmp_path, [COLUMN], rows=[]))
+    with pytest.warns(UserWarning, match=r"charts\[0\]: the sheet has no data rows, chart skipped"):
+        path = _write(tmp_path, [COLUMN], rows=pd.DataFrame({"q1": []}))
+    assert not _has_chart(path)
+
+
+def test_no_data_rows_still_checks_the_columns(tmp_path):
+    with pytest.warns(UserWarning, match="unknown column 'nope', chart skipped"):
+        _write(tmp_path, [{"type": "line", "series": ["nope"]}], rows=[])
+
+
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        ({"height": 0}, "'height' must be above 0"),
+        ({"width": 0}, "'width' must be above 0"),
+        ({"height": 100_000_000}, "'height' makes it 100000000 px, which reaches past Excel's last row"),
+        ({"row": 2_000_000}, "'row' must be 0 to 1048575, not 2000000"),
+        ({"col": 16_384}, "'col' must be 0 to 16383, not 16384"),
+        ({"row": 1_048_570}, "'height' makes it 288 px"),
+    ],
+)
+def test_a_chart_past_excels_limits_is_refused(tmp_path, extra, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, [{**COLUMN, **extra}])
 
 
 def test_multi_sheet_ranges_name_their_own_sheet(tmp_path):

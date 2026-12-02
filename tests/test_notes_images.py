@@ -239,3 +239,30 @@ def test_two_images_at_one_cell_are_refused(tmp_path):
 def test_a_negative_note_size_is_a_value_error(tmp_path, key):
     with pytest.raises(ValueError, match=f"'{key}' is out of range: -5"):
         _write(tmp_path, notes={"revenue": {"text": "x", key: -5}})
+
+
+def test_a_note_too_tall_for_the_sheet_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="'height' makes it 4000000000 px"):
+        _write(tmp_path, notes={"revenue": {"text": "x", "height": 4_000_000_000}})
+
+
+@pytest.mark.parametrize(
+    "image, match",
+    [
+        ({"scale": float("inf")}, "'scale' must be a finite number above 0, not inf"),
+        ({"scale": 1e12}, "'scale' makes it"),
+        ({"scale_x": float("nan")}, "'scale_x' must be a finite number above 0, not NaN"),
+        ({"scale_y": 0}, "'scale_y' must be a finite number above 0, not 0"),
+        ({"scale": -1}, "'scale' must be a finite number above 0"),
+        ({"scale_y": 1e9}, "'scale_y' makes it"),
+        ({"row": 1_048_576}, "'row' must be 0 to 1048575, not 1048576"),
+        ({"col": 16_384}, "'col' must be 0 to 16383, not 16384"),
+    ],
+)
+def test_an_image_past_excels_limits_is_refused(tmp_path, image, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, images=[{"data": _png(), **image}])
+
+
+def test_a_fitted_image_is_not_sized_by_its_scale(tmp_path):
+    _write(tmp_path, images=[{"data": _png(), "scale": 1e9, "fit_to_cell": True}])

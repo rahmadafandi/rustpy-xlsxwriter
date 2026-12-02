@@ -10,6 +10,7 @@ rename to do — so those are written through directly. That fallback is what
 these tests mostly guard, because it is the part that is easy to break.
 """
 
+import errno
 import os
 import stat
 import threading
@@ -149,3 +150,26 @@ def test_a_failed_write_to_a_new_path_written_in_place_leaves_no_file(tmp_path):
     with pytest.raises(RuntimeError, match="boom"):
         write_csv(rows(), str(target))
     assert not target.exists()
+
+
+def test_a_failed_write_through_a_dangling_symlink_removes_what_it_made(tmp_path):
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    link.symlink_to(real)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
+
+    assert link.is_symlink()
+    # Removed, not left as an empty file that reads as a valid export.
+    assert not real.exists()
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+@pytest.mark.parametrize("lib", ["pandas", "polars"])
+def test_a_full_device_raises_enospc_on_the_arrow_path(lib):
+    """A sink error is not retried on the slow path, which hid it behind EINVAL."""
+    mod = pytest.importorskip(lib)
+    frame = mod.DataFrame({"a": list(range(200_000)), "b": ["x" * 10] * 200_000})
+    with pytest.raises(OSError) as info:
+        write_csv(frame, "/dev/full")
+    assert info.value.errno == errno.ENOSPC

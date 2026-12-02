@@ -176,7 +176,7 @@ class TestCSVRecordsTypeCache:
 
         lines = open(path).read().strip().split("\n")
         assert lines[0] == "x"
-        assert lines[1] == ""
+        assert lines[1] == '""'
         assert lines[2] == '"has,comma"'
         assert lines[3] == "plain"
 
@@ -305,3 +305,12 @@ class TestCSVFormulaSanitization:
         FastExcel(path, sanitize_formulas=True).sheet("S", [{"=col": 1}]).save()
         content = open(path, encoding="utf-8").read()
         assert content == "'=col\n1\n"
+
+
+@pytest.mark.parametrize("label", ["a", 0])
+def test_a_mixed_object_column_falls_back_to_the_slower_path(label):
+    """pyarrow refuses the column with ArrowInvalid, a ValueError, which
+    used to end the write instead of falling back."""
+    buf = io.BytesIO()
+    write_csv(pd.DataFrame({label: [1, "x"]}), buf)
+    assert buf.getvalue() == f"{label}\n1\nx\n".encode()

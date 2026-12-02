@@ -120,7 +120,7 @@ under_header = Format().set_border_bottom("thin")
 |---|---|
 | `header_row` | 0-based row for headers; data starts on the next row |
 | `merge_ranges` | `(first_row, first_col, last_row, last_col, value[, format])`; `value` takes what a `cells` value does, `None` for blank |
-| `row_heights` | `{row_index: height}` in points |
+| `row_heights` | `{row_index: height}` in points, 0 to 409 |
 | `row_formats` | `{row_index: Format}` — borders under headers, above totals |
 | `banded_rows` | Background colour for every other data row |
 | `autofilter` | Filter dropdowns over the header row and its data, and optionally the filter itself |
@@ -182,7 +182,7 @@ write_worksheet(
 
 A list keeps the rows holding one of its values, matched the way Excel matches
 them: ignoring case and surrounding spaces, and `None` in the list keeps blank
-cells. A condition dict takes `criteria` (`==`, `!=`, `>`, `>=`, `<`, `<=`,
+cells, and the `na_rep` text too when one is set, since missing values hold it. A condition dict takes `criteria` (`==`, `!=`, `>`, `>=`, `<`, `<=`,
 `begins_with`, `does_not_begin_with`, `ends_with`, `does_not_end_with`,
 `contains`, `does_not_contain`) and `value`, and Excel allows one more
 condition per column, under `and` or `or`. Filters on several columns all
@@ -198,8 +198,10 @@ and clearing the filter in Excel brings them back.
 > `autofilter=True` on its own has no such cost.
 
 A condition on a `formula_columns` column raises: its value is not known until
-Excel calculates it, so every row would be written hidden. `autofilter=True`
-over such a sheet is fine.
+Excel calculates it, so every row would be written hidden. So does a condition
+on a column holding dates, times or booleans: the rows are hidden by comparing
+each cell with the filter value, and only numbers and text can be compared.
+`autofilter=True` over such a sheet is fine.
 
 ## Excel tables
 
@@ -321,4 +323,6 @@ An unknown column warns and is skipped — a rule that cannot be placed costs
 shading, not the export. An unknown type or criteria raises, since that is a
 mistake in the code rather than in the data. So does a key the rule's type
 does not use — a `format` on a data bar, a `min` on a colour scale,
-`threshold_type` without `thresholds` — and a NaN or infinite value.
+`threshold_type` without `thresholds`, a `min` or `max` on a `cell` rule whose
+criteria is not `between` or `not_between`, or a `value` on one that is — and
+a NaN or infinite value, or a bool where a number goes.

@@ -63,12 +63,22 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     if let Some(v) = map.get_item("author")? {
         note = note.set_author(v.extract::<String>()?);
     }
-    if let Some(v) = opt::<u32>(map, "width")? {
+    let width = opt::<u32>(map, "width")?;
+    let height = opt::<u32>(map, "height")?;
+    if let Some(v) = width {
         note = note.set_width(v);
     }
-    if let Some(v) = opt::<u32>(map, "height")? {
+    if let Some(v) = height {
         note = note.set_height(v);
     }
+    // The box sits beside its header cell, near the top-left corner.
+    crate::charts::check_extent(
+        &format!("notes['{column}']"),
+        0,
+        0,
+        ("width", f64::from(width.unwrap_or(128))),
+        ("height", f64::from(height.unwrap_or(74))),
+    )?;
     if let Some(v) = map.get_item("visible")? {
         note = note.set_visible(v.extract()?);
     }

@@ -177,3 +177,8 @@ def test_builder(tmp_path):
 def test_a_style_out_of_range_is_refused(tmp_path, style, match):
     with pytest.raises(ValueError, match=match):
         _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "style": style}})
+
+
+def test_a_span_of_one_column_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="'trend' spans only 'q1'"):
+        _write(tmp_path, {"trend": {"from": "q1", "to": "q1"}})

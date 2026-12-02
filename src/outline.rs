@@ -9,9 +9,9 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
-use rust_xlsxwriter::Worksheet;
+use rust_xlsxwriter::{Worksheet, XlsxError};
 
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["rows", "columns", "symbols_above", "symbols_to_left"];
@@ -57,10 +57,23 @@ fn group_parts<'py>(
         .get_item("to")?
         .ok_or_else(|| value_err(format!("outline: a '{what}' group needs 'to'")))?;
     let collapsed = match map.get_item("collapsed")? {
-        Some(v) => v.extract()?,
+        Some(v) => extract_as(&v, "collapsed", "outline")?,
         None => false,
     };
     Ok((first, last, collapsed))
+}
+
+/// The crate's refusal of a group, as a `ValueError` naming the option.
+fn group_err(e: XlsxError) -> PyErr {
+    match e {
+        XlsxError::MaxGroupLevelExceeded => {
+            value_err("outline: groups nest more than 7 deep, Excel's limit".to_string())
+        }
+        XlsxError::RowColumnLimitError => {
+            value_err("outline: a group reaches past Excel's last row or column".to_string())
+        }
+        e => xlsx_err(e),
+    }
 }
 
 impl Outline {
@@ -79,21 +92,29 @@ impl Outline {
                 "rows" => {
                     for item in value.try_iter()? {
                         let (first, last, collapsed) = group_parts(&item?, "rows")?;
-                        outline
-                            .rows
-                            .push((first.extract()?, last.extract()?, collapsed));
+                        outline.rows.push((
+                            extract_as(&first, "from", "outline")?,
+                            extract_as(&last, "to", "outline")?,
+                            collapsed,
+                        ));
                     }
                 }
                 "columns" => {
                     for item in value.try_iter()? {
                         let (first, last, collapsed) = group_parts(&item?, "columns")?;
-                        outline
-                            .columns
-                            .push((first.extract()?, last.extract()?, collapsed));
+                        outline.columns.push((
+                            extract_as(&first, "from", "outline")?,
+                            extract_as(&last, "to", "outline")?,
+                            collapsed,
+                        ));
                     }
                 }
-                "symbols_above" => outline.symbols_above = Some(value.extract()?),
-                "symbols_to_left" => outline.symbols_to_left = Some(value.extract()?),
+                "symbols_above" => {
+                    outline.symbols_above = Some(extract_as(&value, &name, "outline")?)
+                }
+                "symbols_to_left" => {
+                    outline.symbols_to_left = Some(extract_as(&value, &name, "outline")?)
+                }
                 _ => {
                     return Err(value_err(format!(
                         "outline: unknown key '{name}' (expected one of {})",
@@ -127,7 +148,7 @@ impl Outline {
             } else {
                 worksheet.group_rows(*first, *last)
             }
-            .map_err(xlsx_err)?;
+            .map_err(group_err)?;
         }
         Ok(())
     }
@@ -169,7 +190,7 @@ impl Outline {
             } else {
                 worksheet.group_columns(first as u16, last as u16)
             }
-            .map_err(xlsx_err)?;
+            .map_err(group_err)?;
         }
         Ok(())
     }

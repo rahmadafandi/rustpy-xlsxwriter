@@ -269,3 +269,51 @@ def test_a_guarded_field_is_quoted_when_the_quote_mark_is_the_delimiter():
     out = _csv([{"a": "=1+1", "b": "x"}], delimiter="'", sanitize_formulas=True).decode()
     rows = list(csv.reader(io.StringIO(out), delimiter="'"))
     assert rows == [["a", "b"], ["'=1+1", "x"]]
+
+
+# --- one column -------------------------------------------------------------
+# An empty field alone on its line would be a blank line, which readers skip.
+
+ONE_COL = b'a\n""\nx\n""\n'
+
+
+def test_one_empty_column_is_quoted_on_records():
+    assert _csv([{"a": ""}, {"a": "x"}, {"a": None}]) == ONE_COL
+
+
+def test_one_empty_column_is_quoted_on_records_slow_path():
+    # A record missing the key, and one with a fresh key object, miss the
+    # pointer fast path.
+    rows = [{"a": "x"}, {}, {"".join(["a"]): ""}]
+    assert _csv(rows) == b'a\nx\n""\n""\n'
+
+
+@pytest.mark.parametrize("frame", [_PandasLike, _PolarsLike], ids=["pandas", "polars"])
+def test_one_empty_column_is_quoted_on_fallback_paths(frame):
+    assert _csv(frame({"a": ["", "x", None]})) == ONE_COL
+
+
+def test_one_empty_column_is_quoted_on_arrow():
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    assert _csv(pd.DataFrame({"a": ["", "x", None]})) == ONE_COL
+    assert _csv(pl.DataFrame({"a": ["", "x", None]})) == ONE_COL
+
+
+def test_one_empty_column_keeps_its_rows_in_pandas():
+    pd = pytest.importorskip("pandas")
+    back = pd.read_csv(io.BytesIO(_csv([{"a": ""}, {"a": "x"}])), keep_default_na=False)
+    assert list(back["a"]) == ["", "x"]
+
+
+def test_an_empty_header_name_alone_is_quoted():
+    assert _csv([{"": 1}]) == b'""\n1\n'
+
+
+def test_na_rep_fills_a_one_column_null():
+    assert _csv([{"a": None}], na_rep="NULL") == b"a\nNULL\n"
+    assert _csv([{"a": None}], na_rep="") == b'a\n""\n'
+
+
+def test_two_empty_columns_are_left_bare():
+    assert _csv([{"a": "", "b": None}]) == b"a,b\n,\n"

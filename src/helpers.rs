@@ -43,7 +43,7 @@ pub fn py_datetime_to_excel(dt: &Bound<PyDateTime>) -> PyResult<Option<ExcelDate
     if !is_builtin_date(dt.as_any()) && true_year(dt.as_any(), year)? != year {
         return Ok(None);
     }
-    let Ok(day) = ExcelDateTime::from_ymd(year as u16, dt.get_month(), dt.get_day()) else {
+    let Some(day) = excel_ymd(year as u16, dt.get_month(), dt.get_day()) else {
         return Ok(None);
     };
     // A `datetime` always has a valid time of day, so this cannot fail.
@@ -290,7 +290,18 @@ pub fn py_date_to_excel(d: &Bound<PyDate>) -> PyResult<Option<ExcelDateTime>> {
     if !is_builtin_date(d.as_any()) && true_year(d.as_any(), year)? != year {
         return Ok(None);
     }
-    Ok(ExcelDateTime::from_ymd(year as u16, d.get_month(), d.get_day()).ok())
+    Ok(excel_ymd(year as u16, d.get_month(), d.get_day()))
+}
+
+/// A date in Excel's calendar, 1900-01-01 to 9999-12-31; `None` outside it.
+/// The crate also takes 1899-12-31, its epoch, which Excel shows as
+/// 1900-01-00.
+#[inline]
+pub fn excel_ymd(year: u16, month: u8, day: u8) -> Option<ExcelDateTime> {
+    if year < 1900 {
+        return None;
+    }
+    ExcelDateTime::from_ymd(year, month, day).ok()
 }
 
 /// Write a header cell on `row`, optionally bold, and mark the column
@@ -462,6 +473,21 @@ pub fn write_string_opt(
         worksheet.write_string(row, col, val).map_err(xlsx_err)?;
     }
     Ok(())
+}
+
+/// Name where an over-long string came from. The crate's error names no
+/// cell, and counting characters on every write would tax the hot path, so
+/// the length is only looked at once a write has failed.
+#[cold]
+pub fn string_err(err: PyErr, val: &str, loc: Loc<'_>) -> PyErr {
+    if val.len() <= 32_767 || val.chars().count() <= 32_767 {
+        return err;
+    }
+    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+        "{loc}: a string of {} characters is past Excel's limit of 32,767 per cell. \
+         Shorten it, or split it across cells.",
+        val.chars().count()
+    ))
 }
 
 /// Largest integer magnitude an f64 holds for every value up to it. Past it
@@ -712,6 +738,18 @@ pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, delim: u8, gua
         }
         output.extend_from_slice(val.as_bytes());
     }
+}
+
+/// End the CSV row that began at `row_start`. A one-column row whose field
+/// is empty would otherwise be a blank line, which readers skip, so it is
+/// written as `""`. A row of more columns always holds a delimiter, so for
+/// it the check is one failed comparison.
+#[inline]
+pub fn end_csv_row(output: &mut Vec<u8>, row_start: usize, ncols: usize) {
+    if output.len() == row_start && ncols == 1 {
+        output.extend_from_slice(b"\"\"");
+    }
+    output.push(b'\n');
 }
 
 /// Save a workbook to a file path or writable buffer.

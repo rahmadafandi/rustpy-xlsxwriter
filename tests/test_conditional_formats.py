@@ -395,6 +395,22 @@ def test_wrong_value_type_names_the_key_and_column(tmp_path):
         _sheet(tmp_path, {"score": {"type": "cell", "criteria": ">", "value": "ten"}})
 
 
+@pytest.mark.parametrize(
+    "rule, match",
+    [
+        ({"type": "cell", "criteria": ">", "value": 1, "min": 5}, "'min' is not used"),
+        ({"type": "cell", "criteria": "between", "min": 1, "max": 5, "value": 3},
+         "'value' is not used"),
+        ({"type": "cell", "criteria": ">", "value": True}, "must be a number"),
+        ({"type": "top", "value": True}, "must be a number"),
+    ],
+)
+def test_a_key_the_criteria_ignores_or_a_bool_number_raises(tmp_path, rule, match):
+    """These were dropped, or taken as 1, without a word."""
+    with pytest.raises(ValueError, match=match):
+        _sheet(tmp_path, {"score": rule})
+
+
 def test_a_rule_value_the_crate_refuses_is_a_value_error(tmp_path):
     with pytest.raises(ValueError, match="score"):
         _sheet(tmp_path, {"score": {"type": "top", "value": 0}})

@@ -42,6 +42,9 @@ pub struct SheetLayout {
     /// Filter conditions by column name; see [`crate::filter`]. Applied with
     /// the autofilter, and they need the sheet buffered.
     pub filters: Vec<(String, rust_xlsxwriter::FilterCondition)>,
+    /// Columns a filter condition cannot be applied to; filled as the data is
+    /// written and checked in [`SheetLayout::apply_autofilter`].
+    pub unfilterable: crate::filter::Unfilterable,
     /// `(column name, aggregate or raw formula)` for the totals row. Applied
     /// after the data: the row sits below it and the ranges depend on how many
     /// rows there turned out to be.
@@ -203,6 +206,14 @@ impl SheetLayout {
             let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
                 continue;
             };
+            if self.unfilterable.has(col) {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' holds dates, times or booleans, which the rows \
+                     hidden at save cannot be matched against, so a condition on it would \
+                     hide every row; filter on a number or text column, or use \
+                     autofilter=True"
+                )));
+            }
             worksheet
                 .filter_column(col as u16, condition)
                 .map_err(xlsx_err)?;
@@ -330,6 +341,13 @@ name it Column1 and the header cell would no longer match"
             return Ok(());
         }
         let row = self.first_data_row() + self.body_rows(data_rows);
+        if row > 1_048_575 {
+            return Err(value_err(format!(
+                "totals_row: the totals row would go on row {}, past Excel's last row \
+                 (1048576); lower header_row or write fewer rows",
+                row as u64 + 1
+            )));
+        }
 
         let warnings = py.import("warnings")?;
         let mut used_first_column = false;
@@ -379,7 +397,7 @@ drop one of them or move the aggregate to another column"
 fn row_keyed<T>(
     spec: Option<&Bound<'_, PyAny>>,
     what: &str,
-    mut convert: impl FnMut(&Bound<'_, PyAny>) -> PyResult<T>,
+    mut convert: impl FnMut(u32, &Bound<'_, PyAny>) -> PyResult<T>,
 ) -> PyResult<Vec<(u32, T)>> {
     let Some(spec) = spec else {
         return Ok(Vec::new());
@@ -392,7 +410,7 @@ fn row_keyed<T>(
         let row: u32 = key
             .extract()
             .map_err(|_| value_err(format!("{what}: row index must be a non-negative int")))?;
-        out.push((row, convert(&val)?));
+        out.push((row, convert(row, &val)?));
     }
     out.sort_by_key(|(row, _)| *row);
     Ok(out)
@@ -433,7 +451,7 @@ pub fn resolve_layout(
     let crate::filter::Autofilter {
         on: autofilter,
         conditions: filters,
-    } = crate::filter::parse(autofilter)?;
+    } = crate::filter::parse(autofilter, na_text.as_deref())?;
     if table.is_some() && autofilter {
         return Err(value_err(
             "a table puts its own filter buttons on the header row, so autofilter would \
@@ -456,6 +474,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
             // A leading '=' marks a raw formula; anything else must name a
             // known aggregate, so a typo raises instead of writing a literal.
             let cell = if name.trim_start().starts_with('=') {
+                let name = name.trim_start().to_string();
                 if let Some(problem) = formula_problem(&name) {
                     return Err(value_err(format!(
                         "totals_row['{column}'] looks malformed: {problem}. Formula: {name}"
@@ -474,7 +493,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
         }
     }
 
-    let mut merges = Vec::new();
+    let mut merges: Vec<(u32, u16, u32, u16, crate::cells::Value, Option<Format>)> = Vec::new();
     if let Some(spec) = merge_ranges {
         let list = spec.cast::<PyList>().map_err(|_| {
             value_err("merge_ranges must be a list of (first_row, first_col, last_row, last_col, value[, format]) tuples".into())
@@ -489,13 +508,39 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
                     parts.len()
                 )));
             }
-            let r1: u32 = parts[0].extract()?;
-            let c1: u16 = parts[1].extract()?;
-            let r2: u32 = parts[2].extract()?;
-            let c2: u16 = parts[3].extract()?;
+            let at = |i: usize, key: &str| -> PyResult<u32> {
+                crate::options::extract_as(&parts[i], key, "merge_ranges")
+            };
+            let (r1, c1, r2, c2) = (
+                at(0, "first_row")?,
+                at(1, "first_col")?,
+                at(2, "last_row")?,
+                at(3, "last_col")?,
+            );
             if r2 < r1 || c2 < c1 {
                 return Err(value_err(format!(
                     "merge range ({r1}, {c1}, {r2}, {c2}) is inverted: last_row/last_col must not precede first_row/first_col"
+                )));
+            }
+            if c2 > 16_383 {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) reaches column {c2}, past Excel's last column, 16383"
+                )));
+            }
+            let (c1, c2) = (c1 as u16, c2 as u16);
+            if (r1, c1) == (r2, c2) {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) is a single cell, which Excel cannot merge; \
+use cells= for one cell"
+                )));
+            }
+            if let Some(m) = merges
+                .iter()
+                .find(|m| r1 <= m.2 && m.0 <= r2 && c1 <= m.3 && m.1 <= c2)
+            {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) overlaps ({}, {}, {}, {})",
+                    m.0, m.1, m.2, m.3
                 )));
             }
             // A merge can only be written before the rows it covers are
@@ -539,17 +584,21 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         })?;
     }
 
-    let heights = row_keyed(row_heights, "row_heights", |v| {
+    let heights = row_keyed(row_heights, "row_heights", |row, v| {
         let h: f64 = v
             .extract()
             .map_err(|_| value_err("row_heights values must be numbers".into()))?;
-        if h < 0.0 {
-            return Err(value_err("row_heights values must not be negative".into()));
+        // NaN rounds to a 0-pixel row, which the crate hides; Excel's
+        // tallest row is 409 points.
+        if !(0.0..=409.0).contains(&h) {
+            return Err(value_err(format!(
+                "row_heights[{row}] must be a height from 0 to 409 points, got {h}"
+            )));
         }
         Ok(h)
     })?;
 
-    let formats = row_keyed(row_formats, "row_formats", |v| {
+    let formats = row_keyed(row_formats, "row_formats", |_, v| {
         Ok(v.extract::<crate::format::Format>()
             .map_err(|_| value_err("row_formats values must be Format objects".into()))?
             .inner)
@@ -562,6 +611,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         row_formats: formats,
         band_color: banded_rows,
         autofilter,
+        unfilterable: crate::filter::Unfilterable::new(!filters.is_empty()),
         filters,
         totals,
         totals_label,

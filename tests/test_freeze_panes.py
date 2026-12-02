@@ -89,6 +89,12 @@ class TestFreezePanesMerge:
         assert wb["T"].freeze_panes == "A2"
         wb.close()
 
+    def test_a_sheet_that_does_not_exist_warns(self, tmp_path, small_records):
+        path = str(tmp_path / "typo.xlsx")
+        with pytest.warns(UserWarning, match="names no sheet: 'Typo'"):
+            FastExcel(path).freeze(row=1, sheet="Typo").sheet("S", small_records).save()
+        assert openpyxl.load_workbook(path)["S"].freeze_panes is None
+
 
 class TestFreezePanesValidation:
     def test_out_of_range_col_raises_instead_of_wrapping(self, tmp_path, small_records):

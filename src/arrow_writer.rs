@@ -52,6 +52,8 @@ enum ColKind {
 pub const DURATION_ADVICE: &str = "Excel and CSV have no duration type, and a guess at the unit \
      would be silently wrong. Cast the column to a string, or to a number of seconds, first.";
 pub const CONVERT_ADVICE: &str = "Convert the column to a string or a number first.";
+pub const PERIOD_ADVICE: &str = "Convert it with `.dt.to_timestamp()` for a date, or \
+     `.astype(str)` for text such as 2026-01.";
 
 /// The error for a column this writer cannot represent.
 ///
@@ -122,8 +124,7 @@ fn check_extension(field: &Field) -> PyResult<()> {
         return Ok(());
     }
     let advice = if name == "pandas.period" {
-        "Convert it with `.dt.to_timestamp()` for a date, or `.astype(str)` for text \
-         such as 2026-01."
+        PERIOD_ADVICE
     } else {
         "Its stored values are an encoding, not the values themselves. Convert the \
          column to a string or a number first."
@@ -151,6 +152,50 @@ pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> 
         Some(ix) => ix.iter().try_for_each(|&i| check(i)),
         None => (0..fields.len()).try_for_each(check),
     }
+}
+
+/// [`crate::helpers::select_indices`] over the columns of `schema` that hold
+/// data. A pandas frame's Arrow export adds its index as columns when the
+/// index is named or is not a plain range, and lists them in the `pandas`
+/// schema metadata. They are left out, as the column-by-column writer leaves
+/// out the index, so a frame writes the same columns whichever path takes it.
+pub fn select_data_columns(
+    py: Python,
+    schema: &Schema,
+    columns: Option<&Vec<String>>,
+    read_only: &[&str],
+) -> PyResult<Option<Vec<usize>>> {
+    let names: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+    let index = pandas_index_columns(py, schema)?;
+    if index.is_empty() {
+        return crate::helpers::select_indices(&names, columns, read_only);
+    }
+    let keep: Vec<usize> = (0..names.len())
+        .filter(|&i| !index.contains(&names[i]))
+        .collect();
+    let kept: Vec<String> = keep.iter().map(|&i| names[i].clone()).collect();
+    Ok(Some(
+        match crate::helpers::select_indices(&kept, columns, read_only)? {
+            Some(ix) => ix.into_iter().map(|i| keep[i]).collect(),
+            None => keep,
+        },
+    ))
+}
+
+/// The index columns pandas listed in the schema's `pandas` metadata. A
+/// `RangeIndex` is listed as a dict and is not a column, so only names count.
+fn pandas_index_columns(py: Python, schema: &Schema) -> PyResult<Vec<String>> {
+    let Some(meta) = schema.metadata().get("pandas") else {
+        return Ok(Vec::new());
+    };
+    let parsed = py.import("json")?.call_method1("loads", (meta,))?;
+    let Ok(index) = parsed.get_item("index_columns") else {
+        return Ok(Vec::new());
+    };
+    Ok(index
+        .try_iter()?
+        .filter_map(|entry| entry.ok()?.extract::<String>().ok())
+        .collect())
 }
 
 /// The selected columns that hold timezone-aware timestamps, as
@@ -470,10 +515,17 @@ pub fn write_arrow_batch(
                             val,
                             col_override,
                             url_text,
-                        )?
+                        )
                     } else {
-                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)?
+                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)
                     }
+                    .map_err(|e| {
+                        crate::helpers::string_err(
+                            e,
+                            val,
+                            crate::helpers::Loc::Column(schema.field(col_idx).name()),
+                        )
+                    })?
                 }};
             }
 
@@ -632,6 +684,7 @@ where
     let cols = batch_cols(batch)?;
 
     for row in 0..num_rows {
+        let row_start = output.len();
         for (col_idx, col) in cols.iter().enumerate() {
             if col_idx > 0 {
                 output.push(delim);
@@ -653,7 +706,7 @@ where
                 ));
             }
         }
-        output.push(b'\n');
+        crate::helpers::end_csv_row(output, row_start, cols.len());
         row_done(output)?;
     }
     Ok(())
@@ -831,8 +884,14 @@ pub fn set_datetime_column_formats(
     datetime_fmt: &Format,
 ) -> PyResult<()> {
     for (col_idx, field) in batch.schema().fields().iter().enumerate() {
+        // A dictionary column (a pandas categorical of dates) is written
+        // as its values, so its format follows the value type too.
+        let dt = match field.data_type() {
+            DataType::Dictionary(_, value) => value.as_ref(),
+            dt => dt,
+        };
         if matches!(
-            field.data_type(),
+            dt,
             DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _)
         ) {
             worksheet
@@ -845,13 +904,12 @@ pub fn set_datetime_column_formats(
 
 fn days_to_excel_date(days_since_epoch: i64) -> Option<ExcelDateTime> {
     let (y, m, d) = chrono_from_days(days_since_epoch)?;
-    ExcelDateTime::from_ymd(y, m, d).ok()
+    crate::helpers::excel_ymd(y, m, d)
 }
 
 fn epoch_to_excel_datetime(secs: i64, nanos: u32) -> Option<ExcelDateTime> {
     let (year, month, day, hour, minute, second) = epoch_to_civil(secs)?;
-    let whole = ExcelDateTime::from_ymd(year, month, day)
-        .ok()?
+    let whole = crate::helpers::excel_ymd(year, month, day)?
         .and_hms(hour as u16, minute as u8, second)
         .ok()?;
     Some(crate::helpers::with_subsecond(whole, nanos))

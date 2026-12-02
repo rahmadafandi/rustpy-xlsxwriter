@@ -20,6 +20,16 @@ pub fn stream_to_reader(
     obj: &Py<PyAny>,
     py: Python<'_>,
 ) -> PyResult<Box<dyn RecordBatchReader + Send>> {
+    // A polars Null column exports a buffer arrow-rs refuses; see `arrow_ready`.
+    static READY: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let ready = READY.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("arrow_ready")?
+            .unbind())
+    })?;
+    let obj = ready.call1(py, (obj,))?;
+
     // 1. Call __arrow_c_stream__(None) → PyCapsule
     let capsule = obj.call_method1(py, "__arrow_c_stream__", (py.None(),))?;
     let capsule_bound = capsule.bind(py);

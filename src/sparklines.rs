@@ -71,6 +71,12 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
     };
     let from = need("from")?;
     let to = need("to")?;
+    // The crate wants a 2D range, and one column per row is a single cell.
+    if from == to {
+        return Err(value_err(format!(
+            "sparklines: '{column}' spans only '{from}'; 'from' and 'to' must be different columns"
+        )));
+    }
 
     let mut sparkline = Sparkline::new();
     if let Some(v) = map.get_item("type")? {

@@ -55,6 +55,13 @@ def test_none_in_a_list_keeps_blanks():
     assert _hidden(buf) == [4, 5]
 
 
+def test_none_in_a_list_also_keeps_the_na_rep_text():
+    """Missing cells hold na_rep, so matching blanks alone hid every row."""
+    rows = [{"a": 1, "b": None}, {"a": 2, "b": "x"}, {"a": 3}]
+    buf = _write({"b": [None]}, rows=rows, na_rep="-")
+    assert _hidden(buf) == [3]
+
+
 def test_numbers_in_a_list():
     assert _hidden(_write({"amount": [20, 40]})) == [2, 4]
 
@@ -181,3 +188,28 @@ def test_an_empty_dict_turns_the_filter_on_in_both_apis():
     FastExcel(buf).sheet("Data", ROWS, autofilter={}).save()
     assert "<autoFilter" in _xml(buf)
     assert "<autoFilter" in _xml(_write({}))
+
+
+def _dated(kind):
+    from datetime import date, time
+
+    if kind == "records":
+        return [{"d": "x", "b": 1}, {"d": date(2024, 1, 3), "b": True}, {"d": time(1), "b": 2}]
+    if kind == "fallback":
+        from tests.test_row_layout import _FakeFrame
+
+        return _FakeFrame({"d": [date(2024, 1, 2)], "b": [True]}, kinds=["M", "b"])
+    mod = pytest.importorskip(kind)
+    return mod.DataFrame({"d": [date(2024, 1, 2), date(2024, 1, 3)], "b": [True, False]})
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
+@pytest.mark.parametrize(
+    "spec",
+    [{"d": {"criteria": ">", "value": 45293}}, {"d": ["2024-01-02"]},
+     {"b": ["TRUE"]}, {"b": {"criteria": "!=", "value": "FALSE"}}],
+)
+def test_a_condition_on_a_date_or_bool_column_is_refused(kind, spec):
+    """The crate hides at save every row whose cell is a date or a bool."""
+    with pytest.raises(ValueError, match="dates, times or booleans"):
+        _write(spec, rows=_dated(kind))

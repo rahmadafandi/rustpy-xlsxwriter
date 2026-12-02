@@ -322,8 +322,11 @@ class FastExcel:
         self._per_sheet: Dict[str, Dict[str, Any]] = {}
         # {name: chart dict with its source and position}, from chartsheet().
         self._chartsheets: Dict[str, Chartsheet] = {}
-        # Set by save(), cleared by every chainable call: the with-block exit
-        # saves only what has not been written yet.
+        # Set by the first save(), even one that fails: from then on the
+        # with-block exit no longer saves.
+        self._save_called = False
+        # Set by a save() that succeeded, cleared by every chainable call, so
+        # the exit can warn about a change made after the save.
         self._saved = False
         # Set by a save() that read a sheet's data from a one-shot iterator,
         # which a second save would find empty.
@@ -333,18 +336,19 @@ class FastExcel:
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        # A save() inside the block already wrote the file; saving again would
-        # write a buffer twice and a consumed generator as a bare header.
-        if exc_type is None and self._sheets and not self._saved:
-            if self._consumed:
-                _warnings.warn(
-                    "FastExcel: changed after save(), but that save consumed a sheet's "
-                    "iterator, so leaving the with-block does not save again; call save() "
-                    "after the last change instead",
-                    stacklevel=2,
-                )
-                return
+        if exc_type is not None or not self._sheets:
+            return
+        if not self._save_called:
             self.save()
+        elif not self._saved:
+            # Saving again would append a second workbook to a buffer, and a
+            # consumed iterator would come out empty.
+            _warnings.warn(
+                "FastExcel: the workbook changed after save(), or that save failed, and "
+                "leaving the with-block does not save after an explicit save(), so the "
+                "change is not in the output. Make every change before calling save().",
+                stacklevel=2,
+            )
 
     # -- configuration (chainable) ------------------------------------------
 
@@ -404,7 +408,7 @@ class FastExcel:
             row: Freeze panes above this row number.
             col: Freeze panes to the left of this column number.
             sheet: Apply to a specific sheet only. If ``None``, applies
-                to all sheets.
+                to all sheets. A name that matches no sheet warns on save.
 
         Repeated calls for the same scope merge field by field, so
         ``.freeze(row=1).freeze(col=1)`` freezes both. A sheet's own row or
@@ -852,25 +856,29 @@ class FastExcel:
             "datetime_format": self._datetime_format,
             "index_columns": self._index_columns,
             "bold_headers": self._bold_headers,
-            "freeze": self._freeze_panes,
+            # ``freeze(row=0)`` freezes nothing.
+            "freeze": any(v for panes in self._freeze_panes.values() for v in panes.values()),
             "compression_level": self._compression_level,
+            "properties": self._properties,
+            "defined_names": self._defined_names,
+            "chartsheet": self._chartsheets,
+            "vba_project": self._vba_project,
         }
         names = [name for name, value in workbook_wide.items() if value]
         # An empty dict still means something here: ``protection={}`` protects.
-        names += [
-            name
-            for name, value in {
-                "properties": self._properties,
-                "protection": self._protection,
-                "defined_names": self._defined_names,
-                "chartsheet": self._chartsheets or None,
-                "vba_project": self._vba_project,
-            }.items()
-            if value is not None
-        ]
+        if self._protection is not None:
+            names.append("protection")
+
+        # An empty container does nothing in xlsx either. Not ``if value``: an
+        # array-like such as ``df.columns`` has no truth value.
+        def does_something(value: Any) -> bool:
+            return not (isinstance(value, (dict, list, tuple)) and not value)
+
         # ``columns`` applies to CSV too, so it is never reported as dropped.
         names += [
-            option for option, values in self._per_sheet.items() if values and option != "columns"
+            option
+            for option, values in self._per_sheet.items()
+            if option != "columns" and any(does_something(v) for v in values.values())
         ]
         return names
 
@@ -886,17 +894,24 @@ class FastExcel:
         (including a buffer) → Excel.
 
         Inside a ``with`` block, calling ``save()`` yourself means the block's
-        exit does not save again — unless a chainable call changed the
-        workbook after it, in which case the exit saves the whole workbook
-        anew. If that earlier save consumed a sheet's iterator, the exit warns
-        and does not save, since the sheet would come out empty.
+        exit never saves. A change made after that save, or a save that
+        failed, is not written: the exit warns instead.
 
         Raises:
             ValueError: If no sheets have been added.
+            RuntimeError: If an earlier save read a sheet's data from an
+                iterator, which would now write that sheet empty.
             OSError: If there are filesystem errors while writing.
         """
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
+        if self._consumed:
+            raise RuntimeError(
+                "an earlier save() read a sheet's data from an iterator, so saving again "
+                "would write that sheet empty; build a new FastExcel with fresh data."
+            )
+        self._save_called = True
+        self._saved = False
 
         output_format = self._output_format or _detect_format(self._target)
         delimiter = _FORMATS[output_format]
@@ -915,6 +930,8 @@ class FastExcel:
                     "'.xlsx' if you need them.",
                     stacklevel=2,
                 )
+            # Before the write: one that fails part-way has used up some rows.
+            self._consumed = self._one_shot()
             write_csv(
                 data,
                 self._target,
@@ -927,7 +944,6 @@ class FastExcel:
                 inf_value=self._inf_value,
             )
             self._saved = True
-            self._consumed = self._one_shot()
             return
 
         # One path for one sheet and for many: ``write_worksheets`` takes the
@@ -946,6 +962,13 @@ class FastExcel:
             # ``sheet(columns=...)`` entry wins over it.
             given = self._per_sheet.get("columns", {})
             per_sheet["columns"] = {name: given.get(name, self._columns) for name in names}
+        unknown = [key for key in self._freeze_panes if key is not None and key not in names]
+        if unknown:
+            _warnings.warn(
+                f"FastExcel: freeze(sheet=...) names no sheet: {', '.join(map(repr, unknown))}; "
+                "it is ignored.",
+                stacklevel=2,
+            )
         freeze_panes = None
         if self._freeze_panes:
             # Both fields on every sheet, 0 meaning none, for the same reason.
@@ -954,6 +977,7 @@ class FastExcel:
                 name: {"row": 0, "col": 0, **workbook_wide, **self._freeze_panes.get(name, {})}
                 for name in names
             }
+        self._consumed = self._one_shot()
         write_worksheets(
             self._sheets,
             self._target,
@@ -975,7 +999,6 @@ class FastExcel:
             **per_sheet,
         )
         self._saved = True
-        self._consumed = self._one_shot()
 
 
 # ---------------------------------------------------------------------------

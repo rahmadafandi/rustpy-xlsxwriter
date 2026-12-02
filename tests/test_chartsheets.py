@@ -4,6 +4,7 @@ import io
 import re
 import zipfile
 
+import pandas as pd
 import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheets
@@ -117,3 +118,10 @@ def test_a_protected_chartsheet_locks_its_chart_unless_edit_objects(kwargs, lock
     xml = z.read("xl/chartsheets/sheet1.xml").decode()
     assert 'content="1"' in xml
     assert ('objects="1"' in xml) is locked
+
+
+@pytest.mark.parametrize("rows", [[], pd.DataFrame({"q1": []})], ids=["no-columns", "no-rows"])
+def test_an_empty_source_says_it_has_no_data(rows):
+    spec = {"source": "Sales", "type": "line", "series": ["q1"]}
+    with pytest.raises(ValueError, match="sheet 'Sales' has no data rows to chart"):
+        write_worksheets([("Sales", rows)], io.BytesIO(), chartsheets={"C": spec})

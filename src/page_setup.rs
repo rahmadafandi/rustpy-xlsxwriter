@@ -12,7 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::Worksheet;
 
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 use crate::worksheet::xlsx_err;
 
 /// Excel's own defaults, in inches, used for any margin left unset.
@@ -91,7 +91,7 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
     let mut out = DEFAULT_MARGINS;
     for (i, name) in MARGIN_KEYS.iter().enumerate() {
         if let Some(v) = map.get_item(name)? {
-            out[i] = v.extract()?;
+            out[i] = extract_as(&v, &format!("margins.{name}"), "page_setup")?;
         }
     }
     Ok(out)
@@ -125,8 +125,8 @@ impl PageSetup {
         for (key, value) in map.iter() {
             let name: String = key.extract()?;
             match name.as_str() {
-                "landscape" => setup.landscape = Some(value.extract()?),
-                "paper_size" => setup.paper_size = Some(value.extract()?),
+                "landscape" => setup.landscape = Some(extract_as(&value, &name, "page_setup")?),
+                "paper_size" => setup.paper_size = Some(extract_as(&value, &name, "page_setup")?),
                 "margins" => setup.margins = Some(margins(&value)?),
                 "print_area" => {
                     setup.print_area = Some(value.extract().map_err(|_| {
@@ -148,14 +148,24 @@ impl PageSetup {
                         )
                     })?)
                 }
-                "scale" => setup.scale = Some(value.extract()?),
-                "center_horizontally" => setup.center_horizontally = Some(value.extract()?),
-                "center_vertically" => setup.center_vertically = Some(value.extract()?),
-                "print_gridlines" => setup.print_gridlines = Some(value.extract()?),
-                "print_headings" => setup.print_headings = Some(value.extract()?),
-                "first_page_number" => setup.first_page_number = Some(value.extract()?),
-                "header" => setup.header = Some(value.extract()?),
-                "footer" => setup.footer = Some(value.extract()?),
+                "scale" => setup.scale = Some(extract_as(&value, &name, "page_setup")?),
+                "center_horizontally" => {
+                    setup.center_horizontally = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "center_vertically" => {
+                    setup.center_vertically = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "print_gridlines" => {
+                    setup.print_gridlines = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "print_headings" => {
+                    setup.print_headings = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "first_page_number" => {
+                    setup.first_page_number = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "header" => setup.header = Some(extract_as(&value, &name, "page_setup")?),
+                "footer" => setup.footer = Some(extract_as(&value, &name, "page_setup")?),
                 _ => {
                     return Err(value_err(format!(
                         "page_setup: unknown key '{name}' (expected one of {})",

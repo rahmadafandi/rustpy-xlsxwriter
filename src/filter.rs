@@ -85,7 +85,11 @@ fn add_custom(
     })
 }
 
-fn condition(spec: &Bound<'_, PyAny>, column: &str) -> PyResult<FilterCondition> {
+fn condition(
+    spec: &Bound<'_, PyAny>,
+    column: &str,
+    na_text: Option<&str>,
+) -> PyResult<FilterCondition> {
     if let Ok(list) = spec.cast::<PyList>() {
         if list.is_empty() {
             return Err(value_err(format!(
@@ -95,7 +99,13 @@ fn condition(spec: &Bound<'_, PyAny>, column: &str) -> PyResult<FilterCondition>
         let mut cond = FilterCondition::new();
         for item in list.iter() {
             cond = if item.is_none() {
-                cond.add_list_blanks_filter()
+                // A missing value is written as `na_rep`, so that text is
+                // what its cells hold. The crate takes a blank-looking one
+                // as blank already.
+                match na_text.filter(|t| !t.trim().is_empty()) {
+                    Some(t) => cond.add_list_blanks_filter().add_list_filter(t),
+                    None => cond.add_list_blanks_filter(),
+                }
             } else {
                 match value(&item, column)? {
                     Value::Text(s) => cond.add_list_filter(s.as_str()),
@@ -139,9 +149,61 @@ fn condition(spec: &Bound<'_, PyAny>, column: &str) -> PyResult<FilterCondition>
     add_custom(cond, second, column)
 }
 
+/// Columns that got a date, time or bool cell. The crate's hidden-row pass
+/// compares only numbers, text and blanks, so a condition on such a column
+/// hides every row; [`crate::layout::SheetLayout::check_filters`] refuses it.
+/// Tracked only when the sheet has conditions.
+#[derive(Default)]
+pub struct Unfilterable {
+    on: bool,
+    cols: std::cell::RefCell<std::collections::HashSet<u16>>,
+}
+
+impl Unfilterable {
+    pub fn new(on: bool) -> Self {
+        Self {
+            on,
+            cols: Default::default(),
+        }
+    }
+
+    pub fn mark(&self, col: u16) {
+        if self.on {
+            self.cols.borrow_mut().insert(col);
+        }
+    }
+
+    /// Mark the Arrow columns, in written order, whose type is a date, time
+    /// or bool, a dictionary of one included.
+    pub fn mark_schema(&self, schema: &arrow_schema::Schema, indices: Option<&[usize]>) {
+        use arrow_schema::DataType as T;
+        let fields = schema.fields();
+        let picked: Vec<usize> = match indices {
+            Some(ix) => ix.to_vec(),
+            None => (0..fields.len()).collect(),
+        };
+        for (col, i) in picked.into_iter().enumerate() {
+            let mut dt = fields[i].data_type();
+            if let T::Dictionary(_, value) = dt {
+                dt = value;
+            }
+            if matches!(
+                dt,
+                T::Boolean | T::Date32 | T::Date64 | T::Timestamp(..) | T::Time32(_) | T::Time64(_)
+            ) {
+                self.mark(col as u16);
+            }
+        }
+    }
+
+    pub fn has(&self, col: usize) -> bool {
+        self.cols.borrow().contains(&(col as u16))
+    }
+}
+
 /// Parse `autofilter`: `True`/`False`, or a dict of column name to a list of
-/// values (`None` for blanks) or a condition.
-pub fn parse(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Autofilter> {
+/// values (`None` for blanks, and for `na_text` when set) or a condition.
+pub fn parse(spec: Option<&Bound<'_, PyAny>>, na_text: Option<&str>) -> PyResult<Autofilter> {
     let Some(spec) = spec else {
         return Ok(Autofilter::default());
     };
@@ -159,7 +221,7 @@ pub fn parse(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Autofilter> {
         let column: String = key
             .extract()
             .map_err(|_| value_err("autofilter keys must be column names".into()))?;
-        conditions.push((column.clone(), condition(&value, &column)?));
+        conditions.push((column.clone(), condition(&value, &column, na_text)?));
     }
     Ok(Autofilter {
         on: true,

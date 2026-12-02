@@ -14,7 +14,7 @@ use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 use crate::helpers::{
     py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
 };
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
@@ -77,6 +77,19 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     if let Ok(d) = v.cast::<PyDate>() {
         let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
         return Ok(Some(Value::DateTime(d, true)));
+    }
+    // As the data writes it: microseconds is all a `datetime` holds, and
+    // `item()` gives `None` for NaT and an int for a year it cannot hold.
+    if v.get_type().name()?.to_cow()? == "datetime64" {
+        let item = v
+            .call_method1("astype", ("datetime64[us]",))?
+            .call_method0("item")?;
+        if item.is_none() {
+            return Ok(Some(Value::Blank));
+        }
+        let dt = item.cast::<PyDateTime>().map_err(|_| out_of_range())?;
+        let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
+        return Ok(Some(Value::DateTime(dt, false)));
     }
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
         return Ok(Some(Value::Rich(r.clone().unbind())));
@@ -168,6 +181,7 @@ impl Cells {
                     )));
                 }
             }
+            let what = format!("cells: '{at}'");
             let given = opts.get_item("value")?;
             let formula = opts.get_item("formula")?;
             let value = match (given, formula) {
@@ -176,16 +190,16 @@ impl Cells {
                         "cells: '{at}' takes 'value' or 'formula', not both"
                     )))
                 }
-                (_, Some(f)) => Value::Formula(f.extract()?),
-                (Some(v), None) => value(&v, &format!("cells: '{at}'"))?,
+                (_, Some(f)) => Value::Formula(extract_as(&f, "formula", &what)?),
+                (Some(v), None) => value(&v, &what)?,
                 (None, None) => Value::Blank,
             };
             let format = match opts.get_item("format")? {
-                Some(f) => Some(f.extract::<crate::format::Format>()?.inner),
+                Some(f) => Some(extract_as::<crate::format::Format>(&f, "format", &what)?.inner),
                 None => None,
             };
             let note = match opts.get_item("note")? {
-                Some(n) => Some(n.extract()?),
+                Some(n) => Some(extract_as(&n, "note", &what)?),
                 None => None,
             };
             out.push(Cell {

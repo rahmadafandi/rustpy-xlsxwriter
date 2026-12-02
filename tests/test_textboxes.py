@@ -60,6 +60,25 @@ def test_bad_input_is_refused(box, match):
         write_worksheet(ROWS, io.BytesIO(), textboxes=[box])
 
 
+@pytest.mark.parametrize("size", [0, -1, 0.4, 4001, 10_000, float("nan")])
+def test_a_font_size_outside_excels_range_is_refused(size):
+    with pytest.raises(ValueError, match="'font_size' must be 1 to 4000 points"):
+        _drawing([{"text": "x", "font_size": size}])
+
+
+@pytest.mark.parametrize(
+    "box, match",
+    [
+        ({"height": 4_000_000_000}, "'height' makes it 4000000000 px, which reaches past Excel's last row"),
+        ({"width": 2_000_000}, "'width' makes it 2000000 px, which reaches past Excel's last column"),
+        ({"row": 1_048_576}, "'row' must be 0 to 1048575"),
+    ],
+)
+def test_a_textbox_past_excels_limits_is_refused(box, match):
+    with pytest.raises(ValueError, match=match):
+        _drawing([{"text": "x", **box}])
+
+
 def test_two_at_one_cell_are_refused():
     with pytest.raises(ValueError, match=r"textboxes\[0\] and textboxes\[1\] are both at row 0, col 0"):
         write_worksheet(ROWS, io.BytesIO(), textboxes=[{"text": "one"}, {"text": "two"}])

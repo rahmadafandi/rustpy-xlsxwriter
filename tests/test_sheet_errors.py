@@ -97,7 +97,7 @@ def test_row_limit_names_the_sheet_and_the_record(tmp_path, source):
         write_worksheet(data, str(tmp_path / "out.xlsx"), sheet_name="Data", header_row=NEAR_END)
     message = str(exc.value)
     assert "sheet 'Data'" in message
-    assert "record 3" in message
+    assert "record 2" in message
     assert "row 1048577" in message
     assert "room for 2 records" in message
 
@@ -113,7 +113,7 @@ def test_row_limit_names_the_failing_sheet_of_several(tmp_path):
         ("Fine", [{"a": 1}, {"a": 2}, {"a": 3}]),
         ("Overflow", [{"a": 1}, {"a": 2}, {"a": 3}]),
     ]
-    with pytest.raises(RuntimeError, match="sheet 'Overflow': record 3"):
+    with pytest.raises(RuntimeError, match="sheet 'Overflow': record 2"):
         write_worksheets(
             sheets, str(tmp_path / "out.xlsx"), header_row={"Overflow": NEAR_END}
         )

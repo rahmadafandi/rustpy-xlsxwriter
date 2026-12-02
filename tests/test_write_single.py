@@ -1,6 +1,7 @@
+import io
 import os
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import openpyxl
 import pytest
@@ -172,15 +173,16 @@ class TestWriteSingleSheet:
         assert [c.value for c in wb.active["A"]] == ["A", 1, 2]
         wb.close()
 
-    def test_context_manager_saves_a_sheet_added_after_save(self, tmp_path):
+    def test_context_manager_warns_about_a_sheet_added_after_save(self, tmp_path):
         path = str(tmp_path / "ctx_resave.xlsx")
-        with FastExcel(path) as f:
-            f.sheet("One", [{"A": 1}])
-            f.save()
-            f.sheet("Two", [{"B": 2}])
+        with pytest.warns(UserWarning, match="changed after save"):
+            with FastExcel(path) as f:
+                f.sheet("One", [{"A": 1}])
+                f.save()
+                f.sheet("Two", [{"B": 2}])
 
         wb = openpyxl.load_workbook(path)
-        assert wb.sheetnames == ["One", "Two"]
+        assert wb.sheetnames == ["One"]
         wb.close()
 
     def test_autofit_disabled(self, tmp_path):
@@ -215,20 +217,45 @@ class TestWriteSingleSheet:
         assert ("<cols>" in sheet) is expect_cols
 
 
-def test_a_change_after_save_in_a_with_block_is_saved_on_exit(tmp_path):
-    path = tmp_path / "f.xlsx"
-    with FastExcel(str(path)) as fx:
-        fx.sheet("S", [{"a": 1}, {"a": 2}]).save()
-        fx.freeze(row=1)
-    ws = openpyxl.load_workbook(path).active
-    assert ws.freeze_panes == "A2" and ws["A3"].value == 2
+@pytest.mark.parametrize("output_format", ["xlsx", "csv"])
+def test_a_change_after_save_in_a_with_block_does_not_write_a_buffer_twice(output_format):
+    buf = io.BytesIO()
+    with pytest.warns(UserWarning, match="change is not in the output"):
+        with FastExcel(buf, output_format=output_format) as fx:
+            fx.sheet("S", [{"x": 1}, {"x": 2}]).save()
+            size = len(buf.getvalue())
+            fx.format(float_format="0.00")
+    assert len(buf.getvalue()) == size
 
 
-def test_a_change_after_a_save_that_consumed_an_iterator_warns_and_keeps_the_file(tmp_path):
+def test_a_change_after_save_in_a_with_block_is_not_saved_on_exit(tmp_path):
     path = tmp_path / "f.xlsx"
-    with pytest.warns(UserWarning, match="consumed a sheet's iterator"):
+    with pytest.warns(UserWarning, match="changed after save"):
         with FastExcel(str(path)) as fx:
-            fx.sheet("S", iter([{"a": 1}, {"a": 2}])).save()
+            fx.sheet("S", [{"a": 1}, {"a": 2}]).save()
             fx.freeze(row=1)
     ws = openpyxl.load_workbook(path).active
-    assert ws["A3"].value == 2
+    assert ws.freeze_panes is None and ws["A3"].value == 2
+
+
+def test_a_second_save_after_one_that_consumed_an_iterator_refuses(tmp_path):
+    path = tmp_path / "f.xlsx"
+    fx = FastExcel(str(path)).sheet("S", iter([{"a": 1}, {"a": 2}]))
+    fx.save()
+    with pytest.raises(RuntimeError, match="iterator"):
+        fx.freeze(row=1).save()
+    assert openpyxl.load_workbook(path).active["A3"].value == 2
+
+
+@pytest.mark.parametrize("suffix", ["xlsx", "csv"])
+def test_a_save_that_failed_part_way_through_a_generator_is_not_retried(tmp_path, suffix):
+    path = tmp_path / f"f.{suffix}"
+    rows = ({"x": v} for v in [1, 2, timedelta(1), 4, 5])
+    with pytest.warns(UserWarning, match="that save failed"):
+        with FastExcel(str(path)) as fx:
+            fx.sheet("S", rows)
+            with pytest.raises(ValueError):
+                fx.save()
+    assert not path.exists()
+    with pytest.raises(RuntimeError, match="iterator"):
+        fx.save()

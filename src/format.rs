@@ -272,6 +272,35 @@ macro_rules! format_methods {
                 slf.inner = std::mem::take(&mut slf.inner).set_rotation(degrees);
                 Ok(slf)
             }
+
+            // The crate writes NaN or any size into styles.xml as given.
+            fn set_font_size<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                value: f64,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if !(1.0..=409.0).contains(&value) {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "font size must be 1 to 409 points, not {value}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_font_size(value);
+                Ok(slf)
+            }
+
+            // The crate ignores any other value with only a line on stderr.
+            fn set_reading_direction<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                value: u8,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if value > 2 {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "reading direction must be 0 (context), 1 (left to right) or 2 \
+                         (right to left), not {value}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_reading_direction(value);
+                Ok(slf)
+            }
         }
     };
 }
@@ -291,11 +320,9 @@ format_methods! {
         set_hyperlink,
     ],
     values: [
-        (set_font_size, f64),
         (set_font_family, u8),
         (set_font_charset, u8),
         (set_indent, u8),
-        (set_reading_direction, u8),
         (set_num_format_index, u8),
     ],
     strs: [

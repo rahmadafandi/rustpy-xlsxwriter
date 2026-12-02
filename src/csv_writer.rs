@@ -12,7 +12,8 @@ use pyo3::Py;
 use crate::atomic_file::io_err;
 use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::helpers::{
-    apply_selection, located, select_indices, write_csv_escaped_guarded, ColType, Loc, NumReps,
+    apply_selection, end_csv_row, located, select_indices, write_csv_escaped_guarded, ColType, Loc,
+    NumReps,
 };
 use crate::options::value_err;
 
@@ -75,7 +76,9 @@ impl CsvSink {
                 created: false,
             });
         }
-        let created = std::fs::symlink_metadata(path).is_err();
+        // Followed through a symlink: a dangling one gets its destination
+        // created by this write.
+        let created = std::fs::metadata(path).is_err();
         Ok(OpenFile {
             file: std::fs::File::create(path).map_err(io_err)?,
             temp: None,
@@ -172,7 +175,8 @@ impl CsvSink {
                 // one left behind would read as a valid, empty export.
                 None if open.created => {
                     drop(open.file);
-                    let _ = std::fs::remove_file(path);
+                    let real = std::fs::canonicalize(&path).unwrap_or(path);
+                    let _ = std::fs::remove_file(real);
                 }
                 None => {
                     if open.file.metadata().is_ok_and(|m| m.is_file()) {
@@ -362,6 +366,9 @@ fn write_csv_rows(
             // path, so it must not fall through to a slower one that would
             // raise the same error later.
             Err(e) if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) => return Err(e),
+            // The target failed to take the bytes; a retry would only write
+            // them again, or hide the error behind one from the restart.
+            Err(e) if e.is_instance_of::<pyo3::exceptions::PyOSError>(py) => return Err(e),
             Err(_) => {}
         }
         // Part of the file may already be on disk, so the restart has to
@@ -373,7 +380,13 @@ fn write_csv_rows(
     }
 
     if bound.hasattr("columns")? {
-        let all_columns: Vec<String> = bound.getattr("columns")?.extract()?;
+        // `str()` of each label, as Arrow names its fields: pandas allows
+        // labels such as `0`.
+        let all_columns: Vec<String> = bound
+            .getattr("columns")?
+            .try_iter()?
+            .map(|label| label?.str().map(|s| s.to_string()))
+            .collect::<PyResult<_>>()?;
         let indices = select_indices(&all_columns, selection, &[])?;
         let columns = apply_selection(all_columns, indices.as_ref());
         if header {
@@ -394,6 +407,7 @@ fn write_csv_rows(
                 .collect::<Result<_, _>>()?;
 
             for row in 0..nrows {
+                let row_start = output.len();
                 for (i, col_list) in bound_lists.iter().enumerate() {
                     if i > 0 {
                         output.push(delim_byte);
@@ -403,7 +417,7 @@ fn write_csv_rows(
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
                 }
-                output.push(b'\n');
+                end_csv_row(output, row_start, columns.len());
                 target.row_done(output)?;
             }
         } else {
@@ -413,6 +427,7 @@ fn write_csv_rows(
             // worse than saying the input could not be iterated.
             for row_res in values.bind(py).try_iter()? {
                 let row = row_res?;
+                let row_start = output.len();
                 match &indices {
                     // `.values` rows are positional, so a selection indexes
                     // into them rather than filtering names.
@@ -443,7 +458,7 @@ fn write_csv_rows(
                         }
                     }
                 }
-                output.push(b'\n');
+                end_csv_row(output, row_start, columns.len());
                 target.row_done(output)?;
             }
         }
@@ -522,7 +537,7 @@ fn write_csv_rows(
                 ok
             };
             if fast {
-                output.push(b'\n');
+                end_csv_row(output, row_start, headers.len());
                 target.row_done(output)?;
                 continue;
             }
@@ -559,7 +574,7 @@ fn write_csv_rows(
             if selection.is_none() && matched != row_dict.len() {
                 return Err(unknown_column(row_dict, &headers, index));
             }
-            output.push(b'\n');
+            end_csv_row(output, row_start, headers.len());
             target.row_done(output)?;
         }
     }
@@ -578,10 +593,14 @@ fn write_csv_via_arrow(
     header: bool,
     reps: NumReps<'_>,
 ) -> PyResult<()> {
-    let reader = crate::arrow_ffi::stream_to_reader(records, py)?;
+    // An export failure (pyarrow raises ArrowInvalid, a ValueError, for a
+    // mixed object column) is a quirk of this path: the caller retries the
+    // slower one only for errors that are not ValueError.
+    let reader = crate::arrow_ffi::stream_to_reader(records, py)
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))?;
     let schema = reader.schema();
     let headers: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
-    let indices = select_indices(&headers, columns, &[])?;
+    let indices = crate::arrow_writer::select_data_columns(py, &schema, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
     if header {
@@ -615,13 +634,14 @@ fn write_csv_via_arrow(
 }
 
 fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, sanitize: bool) {
+    let row_start = output.len();
     for (i, val) in values.iter().enumerate() {
         if i > 0 {
             output.push(delim);
         }
         write_csv_escaped_guarded(output, val, delim, sanitize);
     }
-    output.push(b'\n');
+    end_csv_row(output, row_start, values.len());
 }
 
 /// ISO-8601, as `datetime.isoformat()` writes it: microseconds only when

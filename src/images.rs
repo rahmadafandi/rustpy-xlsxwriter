@@ -60,16 +60,27 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     .map_err(xlsx_err)?;
 
     // `scale` is the shorthand for the common case of resizing both axes
-    // together; the per-axis keys win where they are given.
-    if let Some(v) = map.get_item("scale")? {
-        let s: f64 = v.extract()?;
-        image = image.set_scale_width(s).set_scale_height(s);
+    // together; the per-axis keys win where they are given. The crate drops a
+    // scale of 0 or less, writes NaN into the drawing, and loops for as long
+    // as it takes to count the rows a vast one covers.
+    let at = format!("images[{index}]");
+    let scale = |key: &str| -> PyResult<Option<f64>> {
+        let s = opt::<f64>(map, key)?;
+        match s {
+            Some(v) if !(v.is_finite() && v > 0.0) => Err(value_err(format!(
+                "{at}: '{key}' must be a finite number above 0, not {v}"
+            ))),
+            _ => Ok(s),
+        }
+    };
+    let both = scale("scale")?;
+    let scale_x = scale("scale_x")?.or(both);
+    let scale_y = scale("scale_y")?.or(both);
+    if let Some(s) = scale_x {
+        image = image.set_scale_width(s);
     }
-    if let Some(v) = map.get_item("scale_x")? {
-        image = image.set_scale_width(v.extract()?);
-    }
-    if let Some(v) = map.get_item("scale_y")? {
-        image = image.set_scale_height(v.extract()?);
+    if let Some(s) = scale_y {
+        image = image.set_scale_height(s);
     }
     if let Some(v) = map.get_item("alt_text")? {
         image = image.set_alt_text(v.extract::<String>()?);
@@ -94,9 +105,43 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
         )));
     }
 
+    let row = opt(map, "row")?.unwrap_or(0);
+    let col = opt(map, "col")?.unwrap_or(0);
+    // Fitted to its cell, the image cannot reach past it.
+    let size = |px: f64, dpi: f64, s: Option<f64>| px * s.unwrap_or(1.0) * 96.0 / dpi;
+    let (width, height) = if fit_to_cell {
+        (0.0, 0.0)
+    } else {
+        (
+            size(image.width(), image.width_dpi(), scale_x),
+            size(image.height(), image.height_dpi(), scale_y),
+        )
+    };
+    crate::charts::check_extent(
+        &at,
+        row,
+        col,
+        (
+            if map.contains("scale_x")? {
+                "scale_x"
+            } else {
+                "scale"
+            },
+            width,
+        ),
+        (
+            if map.contains("scale_y")? {
+                "scale_y"
+            } else {
+                "scale"
+            },
+            height,
+        ),
+    )?;
+
     Ok(Placed {
-        row: opt(map, "row")?.unwrap_or(0),
-        col: opt(map, "col")?.unwrap_or(0),
+        row,
+        col,
         image,
         fit_to_cell,
         keep_aspect_ratio,

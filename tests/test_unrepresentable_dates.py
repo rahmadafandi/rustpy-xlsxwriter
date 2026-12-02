@@ -246,3 +246,20 @@ def test_xlsx_calendar_bounds_still_write(tmp_path):
     ws = openpyxl.load_workbook(path).active
     assert ws["A2"].value == dt.datetime(1900, 1, 1)
     assert ws["A3"].value == dt.datetime(9999, 12, 31)
+
+
+@pytest.mark.parametrize(
+    "value", [dt.date(1899, 12, 31), dt.datetime(1899, 12, 31, 12)], ids=["date", "datetime"]
+)
+@pytest.mark.parametrize("source", ["records", "pandas", "polars"])
+def test_the_day_before_1900_is_refused(tmp_path, value, source):
+    """The crate takes 1899-12-31 as serial 0, which Excel shows as 1900-01-00."""
+    import pandas as pd
+
+    data = {
+        "records": lambda: [{"d": value}],
+        "pandas": lambda: pd.DataFrame({"d": [value]}),
+        "polars": lambda: pl.DataFrame({"d": [value]}),
+    }[source]()
+    with pytest.raises(ValueError, match=CALENDAR):
+        write_worksheet(data, str(tmp_path / "out.xlsx"))

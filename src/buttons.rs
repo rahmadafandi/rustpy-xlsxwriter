@@ -69,20 +69,26 @@ impl Buttons {
             if let Some(caption) = opt::<String>(map, "caption")? {
                 button = button.set_caption(caption);
             }
-            if let Some(w) = opt(map, "width")? {
+            let width: Option<u32> = opt(map, "width")?;
+            let height: Option<u32> = opt(map, "height")?;
+            if let Some(w) = width {
                 button = button.set_width(w);
             }
-            if let Some(h) = opt(map, "height")? {
+            if let Some(h) = height {
                 button = button.set_height(h);
             }
             if let Some(alt) = opt::<String>(map, "alt_text")? {
                 button = button.set_alt_text(alt);
             }
-            out.push((
-                opt(map, "row")?.unwrap_or(0),
-                opt(map, "col")?.unwrap_or(0),
-                button,
-            ));
+            let (row, col) = (opt(map, "row")?.unwrap_or(0), opt(map, "col")?.unwrap_or(0));
+            crate::charts::check_extent(
+                &at,
+                row,
+                col,
+                ("width", f64::from(width.unwrap_or(64))),
+                ("height", f64::from(height.unwrap_or(20))),
+            )?;
+            out.push((row, col, button));
         }
         // Keyed by anchor cell in the crate: a second one there replaces the
         // first.

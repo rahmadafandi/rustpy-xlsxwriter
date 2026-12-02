@@ -2,13 +2,13 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString, PyTime};
 use pyo3::{Py, PyAny, Python};
 use rust_xlsxwriter::{Format, XlsxError};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::data_types::{FreezePanesConfig, WorksheetData};
 use crate::helpers::{
     py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel, save_workbook,
-    write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
+    string_err, write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
     write_url_or_text, ColType, Loc,
 };
 use crate::utils::ensure_valid_sheet_name;
@@ -17,8 +17,9 @@ use crate::utils::ensure_valid_sheet_name;
 ///
 /// `IoError` and `TempFileError` are filesystem problems, so `OSError`.
 /// `NameReused` is a table or defined name the caller gave twice, so
-/// `ValueError`; it only surfaces at save, when every name is known.
-/// Anything Excel itself refuses is a `RuntimeError`.
+/// `ValueError`; it only surfaces at save, when every name is known. So is a
+/// string, merge, sparkline, outline level or cell position past what Excel
+/// allows. Anything else Excel refuses is a `RuntimeError`.
 pub fn xlsx_err(e: XlsxError) -> PyErr {
     let message = format!("Excel write error: {e}");
     match e {
@@ -34,7 +35,15 @@ pub fn xlsx_err(e: XlsxError) -> PyErr {
         | XlsxError::UnknownUrlType(_)
         | XlsxError::UnknownImageType
         | XlsxError::ImageDimensionError
-        | XlsxError::ParameterError(_) => crate::options::value_err(message),
+        | XlsxError::ParameterError(_)
+        // A cell, merge, sparkline or outline level the caller asked for
+        // that Excel cannot hold.
+        | XlsxError::MaxStringLengthExceeded
+        | XlsxError::MergeRangeSingleCell
+        | XlsxError::MergeRangeOverlaps(..)
+        | XlsxError::SparklineError(_)
+        | XlsxError::RowColumnLimitError
+        | XlsxError::MaxGroupLevelExceeded => crate::options::value_err(message),
         _ => PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(message),
     }
 }
@@ -47,7 +56,9 @@ const LAST_COL: usize = 16_383;
 /// record. The crate's own error says only that some row or column is out of
 /// range, which leaves a multi-sheet caller guessing.
 fn row_limit_err(worksheet: &rust_xlsxwriter::Worksheet, row: u32, first_data_row: u32) -> PyErr {
-    let record = row.saturating_sub(first_data_row) + 1;
+    // Counted from 0, as every other error naming a record is: it is the
+    // record's index in the list.
+    let record = row.saturating_sub(first_data_row);
     PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
         "Excel write error: sheet '{}': record {record} would go on row {}, past Excel's \
          last row ({}). This sheet has room for {} records below its header; split the \
@@ -124,14 +135,15 @@ struct ExcelCell<'a> {
     /// Format for time-of-day cells, attached to each one: a column of times
     /// gets no column format, so there is nothing for the cell to inherit.
     time_fmt: &'a Format,
-    datetime_cols_set: &'a mut HashSet<u16>,
     col_override: Option<&'a Format>,
-    /// Text for NaN and the infinities; see [`crate::helpers::NumReps`].
-    reps: crate::helpers::NumReps<'a>,
+    /// What each column has held so far; see [`DateCol`].
+    date_cols: &'a mut [DateCol],
     /// When banding is on, datetimes are formatted per cell instead of via a
     /// one-shot column format — a column format is fixed for every row and so
     /// cannot alternate.
     per_cell_datetime: bool,
+    /// Text for NaN and the infinities; see [`crate::helpers::NumReps`].
+    reps: crate::helpers::NumReps<'a>,
     /// This column was listed in `url_columns`, so strings become links.
     is_url: bool,
     /// The sheet's headers, and the record index on the records path, for an
@@ -145,33 +157,69 @@ struct ExcelCell<'a> {
     /// columns are few.
     url_text: Option<String>,
     big_ints: &'a crate::helpers::BigInts,
+    unfilterable: &'a crate::filter::Unfilterable,
 }
 
-impl ExcelCell<'_> {
-    /// Set the datetime column format once, on first datetime cell in the column.
-    fn ensure_datetime_format(&mut self) -> PyResult<()> {
+/// What a column of Python objects has held so far.
+///
+/// A datetime column gets its format as a column format, which is cheaper
+/// than a format on every cell. But an unformatted cell inherits the column
+/// format, so a number in the same column would show as a date. A column
+/// that held numbers before its first datetime therefore formats each
+/// datetime instead, and a number after the column format is set carries an
+/// explicit General.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DateCol {
+    #[default]
+    Fresh,
+    Numbers,
+    Dates,
+}
+
+/// General as a format of its own: the default format is the one a cell
+/// leaves unset, and so would still inherit the column's.
+fn general_fmt() -> &'static Format {
+    static GENERAL: std::sync::OnceLock<Format> = std::sync::OnceLock::new();
+    GENERAL.get_or_init(|| Format::new().set_num_format("General"))
+}
+
+impl<'a> ExcelCell<'a> {
+    fn put_datetime(&mut self, excel_dt: &rust_xlsxwriter::ExcelDateTime) -> PyResult<()> {
+        self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.datetime_fmt);
-        if self.datetime_cols_set.insert(self.col) {
+        let state = &mut self.date_cols[self.col as usize];
+        if self.per_cell_datetime || *state == DateCol::Numbers {
+            self.worksheet
+                .write_datetime_with_format(self.row, self.col, excel_dt, fmt)
+                .map_err(xlsx_err)?;
+            return Ok(());
+        }
+        if *state == DateCol::Fresh {
+            *state = DateCol::Dates;
             self.worksheet
                 .set_column_format(self.col, fmt)
                 .map_err(xlsx_err)?;
         }
+        self.worksheet
+            .write_datetime(self.row, self.col, excel_dt)
+            .map_err(xlsx_err)?;
         Ok(())
     }
 
-    fn put_datetime(&mut self, excel_dt: &rust_xlsxwriter::ExcelDateTime) -> PyResult<()> {
-        if self.per_cell_datetime {
-            let fmt = self.col_override.unwrap_or(self.datetime_fmt);
-            self.worksheet
-                .write_datetime_with_format(self.row, self.col, excel_dt, fmt)
-                .map_err(xlsx_err)?;
-        } else {
-            self.ensure_datetime_format()?;
-            self.worksheet
-                .write_datetime(self.row, self.col, excel_dt)
-                .map_err(xlsx_err)?;
+    /// The format for a number cell, given the one it would carry.
+    fn num_fmt(&mut self, fmt: Option<&'a Format>) -> Option<&'a Format> {
+        if fmt.is_some() {
+            return fmt;
         }
-        Ok(())
+        let state = &mut self.date_cols[self.col as usize];
+        match *state {
+            DateCol::Dates => Some(general_fmt()),
+            DateCol::Fresh => {
+                *state = DateCol::Numbers;
+                None
+            }
+            DateCol::Numbers => None,
+        }
     }
 
     fn put_string(&mut self, s: &str) -> PyResult<()> {
@@ -186,7 +234,8 @@ impl ExcelCell<'_> {
                 // `column_formats` on any url column.
                 self.col_override.or(self.text_fmt),
                 self.url_text.as_deref(),
-            );
+            )
+            .map_err(|e| string_err(e, s, self.loc()));
         }
         // The column format wins on a band row too, as it does for numbers.
         write_string_opt(
@@ -196,6 +245,7 @@ impl ExcelCell<'_> {
             s,
             self.col_override.or(self.text_fmt),
         )
+        .map_err(|e| string_err(e, s, self.loc()))
     }
 }
 
@@ -220,6 +270,7 @@ impl CellWriter for ExcelCell<'_> {
     }
 
     fn write_bool(&mut self, b: bool) -> PyResult<()> {
+        self.unfilterable.mark(self.col);
         write_bool_opt(
             self.worksheet,
             self.row,
@@ -230,26 +281,16 @@ impl CellWriter for ExcelCell<'_> {
     }
 
     fn write_float(&mut self, f: f64) -> PyResult<()> {
-        write_num(
-            self.worksheet,
-            self.row,
-            self.col,
-            f,
-            self.col_override.or(self.float_fmt),
-            self.reps,
-        )
+        let fmt = self.num_fmt(self.col_override.or(self.float_fmt));
+        write_num(self.worksheet, self.row, self.col, f, fmt, self.reps)
     }
 
     fn write_int(&mut self, i: &Bound<'_, PyInt>) -> PyResult<()> {
         // On a band row `text_fmt` carries the fill, so an unformatted integer
         // column still gets shaded.
-        self.big_ints.write_py(
-            self.worksheet,
-            self.row,
-            self.col,
-            i.as_any(),
-            self.col_override.or(self.text_fmt),
-        )
+        let fmt = self.num_fmt(self.col_override.or(self.text_fmt));
+        self.big_ints
+            .write_py(self.worksheet, self.row, self.col, i.as_any(), fmt)
     }
 
     fn write_datetime(&mut self, dt: &Bound<'_, PyDateTime>) -> PyResult<()> {
@@ -284,6 +325,7 @@ impl CellWriter for ExcelCell<'_> {
 
     fn write_time(&mut self, t: &Bound<'_, PyTime>) -> PyResult<()> {
         let excel_time = py_time_to_excel(t)?;
+        self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.time_fmt);
         self.worksheet
             .write_datetime_with_format(self.row, self.col, &excel_time, fmt)
@@ -352,7 +394,6 @@ fn write_worksheet_content(
         .unwrap_or("yyyy-mm-ddThh:mm:ss");
     let datetime_fmt = Format::new().set_num_format(dt_fmt_str);
     let bold_fmt = Format::new().set_bold();
-    let mut datetime_cols_set: HashSet<u16> = HashSet::new();
     let mut final_headers: Vec<String> = Vec::new();
     // Number of data rows written, needed for the autofilter range.
     let mut data_rows: u32 = 0;
@@ -395,14 +436,16 @@ fn write_worksheet_content(
             let selected: Option<Vec<usize>> = match &reader {
                 Ok(reader) => {
                     let schema = reader.schema();
-                    let names: Vec<String> =
-                        schema.fields().iter().map(|f| f.name().clone()).collect();
-                    let selected = crate::helpers::select_indices(
-                        &names,
+                    let selected = crate::arrow_writer::select_data_columns(
+                        py,
+                        &schema,
                         columns,
                         &layout.note_columns.sources(),
                     )?;
                     crate::arrow_writer::check_schema(&schema, selected.as_deref())?;
+                    layout
+                        .unfilterable
+                        .mark_schema(&schema, selected.as_deref());
                     for source in layout.note_columns.sources() {
                         let idx = schema.index_of(source).expect("checked by select_indices");
                         crate::arrow_writer::check_text_column(&schema, idx)?;
@@ -570,7 +613,6 @@ fn write_worksheet_content(
                         column_formats,
                         float_fmt.as_ref(),
                         &datetime_fmt,
-                        &mut datetime_cols_set,
                         bold_headers,
                         &bold_fmt,
                         index_columns,
@@ -593,7 +635,6 @@ fn write_worksheet_content(
                         column_formats,
                         float_fmt.as_ref(),
                         &datetime_fmt,
-                        &mut datetime_cols_set,
                         bold_headers,
                         &bold_fmt,
                         index_columns,
@@ -623,6 +664,7 @@ fn write_worksheet_content(
             })?;
             let mut headers_written = false;
             let mut col_types: Vec<ColType> = Vec::new();
+            let mut date_cols: Vec<DateCol> = Vec::new();
             // Resolved once when headers are first seen; kept alive for the
             // entire row loop so we can hand out &Format borrows per cell.
             // `banded` is None unless the sheet asked for alternating rows.
@@ -700,6 +742,7 @@ fn write_worksheet_content(
                         header_format.map(|h| &h.inner),
                     )?;
                     col_types.resize(headers.len(), ColType::Unknown);
+                    date_cols.resize(headers.len(), DateCol::Fresh);
                     final_headers = headers.clone();
                     n_data_cols = headers.len() - formula_cols.len();
                     header_index = headers[..n_data_cols]
@@ -750,15 +793,16 @@ fn write_worksheet_content(
                     float_fmt: pal.float.as_ref(),
                     datetime_fmt: &pal.datetime,
                     time_fmt: &pal.time,
-                    datetime_cols_set: &mut datetime_cols_set,
                     col_override: None,
+                    date_cols: &mut date_cols,
+                    per_cell_datetime: banding,
                     headers: &final_headers,
                     record: Some(row_idx),
                     url_text: None,
                     reps: layout.reps(),
-                    per_cell_datetime: banding,
                     is_url: false,
                     big_ints: &layout.big_ints,
+                    unfilterable: &layout.unfilterable,
                 };
 
                 if fill_gaps {
@@ -865,7 +909,6 @@ fn write_worksheet_content(
                 column_formats,
                 float_fmt.as_ref(),
                 &datetime_fmt,
-                &mut datetime_cols_set,
                 bold_headers,
                 &bold_fmt,
                 index_columns,
@@ -893,7 +936,6 @@ fn write_worksheet_content(
                 column_formats,
                 float_fmt.as_ref(),
                 &datetime_fmt,
-                &mut datetime_cols_set,
                 bold_headers,
                 &bold_fmt,
                 index_columns,
@@ -1024,7 +1066,6 @@ fn write_df_rows<F>(
     nrows: usize,
     col_lists: &[Py<PyAny>],
     kind_at: F,
-    datetime_cols_set: &mut HashSet<u16>,
     plain: &crate::format::RowPalette,
     banded: Option<&crate::format::RowPalette>,
     layout: &crate::layout::SheetLayout,
@@ -1055,6 +1096,18 @@ where
         None => Vec::new(),
     };
     let banding = layout.band_color.is_some();
+    for col in 0..bound_cols.len() {
+        if matches!(kind_at(col), ScalarKind::Bool | ScalarKind::Temporal) {
+            layout.unfilterable.mark(col as u16);
+        }
+    }
+    // A temporal column has its datetime column format already.
+    let mut date_cols: Vec<DateCol> = (0..bound_cols.len())
+        .map(|c| match kind_at(c) {
+            ScalarKind::Temporal => DateCol::Dates,
+            _ => DateCol::Fresh,
+        })
+        .collect();
 
     for row in 0..nrows {
         let row_u32 = layout.first_data_row() + row as u32;
@@ -1164,6 +1217,20 @@ where
                 // A polars Duration reaches here as a `timedelta`, which the
                 // cascade refuses as the Arrow path does.
                 ScalarKind::Temporal | ScalarKind::Other => {
+                    // Arrow refuses a list or struct column. Its values would
+                    // otherwise become their `str()` here.
+                    if item.cast::<pyo3::types::PyList>().is_ok()
+                        || item.cast::<pyo3::types::PyTuple>().is_ok()
+                        || item.cast::<pyo3::types::PyDict>().is_ok()
+                    {
+                        let loc = Loc::Column(headers.get(col_idx).map_or("?", String::as_str));
+                        return Err(crate::cell::unwritable(
+                            loc,
+                            &item,
+                            "a list or dict",
+                            crate::arrow_writer::CONVERT_ADVICE,
+                        ));
+                    }
                     let mut sink = ExcelCell {
                         worksheet: &mut *worksheet,
                         row: row_u32,
@@ -1172,15 +1239,16 @@ where
                         float_fmt: pal.float.as_ref(),
                         datetime_fmt: &pal.datetime,
                         time_fmt: &pal.time,
-                        datetime_cols_set: &mut *datetime_cols_set,
                         col_override,
+                        date_cols: &mut date_cols,
+                        per_cell_datetime: banding,
                         headers,
                         record: None,
                         reps: layout.reps(),
-                        per_cell_datetime: banding,
                         is_url: url_col.link,
                         url_text: url_text.clone(),
                         big_ints: &layout.big_ints,
+                        unfilterable: &layout.unfilterable,
                     };
                     classify_and_write(&item, &mut sink)?;
                 }
@@ -1198,6 +1266,29 @@ where
         }
     }
     Ok(())
+}
+
+/// Refuse a column whose dtype the Arrow writer refuses too. This path is
+/// only taken when the Arrow export fails, and would otherwise write such a
+/// column as `str()` of each value, or empty when every value is missing.
+fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
+    let text = dtype.str()?.to_string();
+    // pandas `timedelta64[ns]` and `duration[ns][pyarrow]`, polars `Duration`.
+    let advice = if ["timedelta", "duration", "Duration"]
+        .iter()
+        .any(|p| text.starts_with(p))
+    {
+        crate::arrow_writer::DURATION_ADVICE
+    } else if text.starts_with("period") {
+        crate::arrow_writer::PERIOD_ADVICE
+    } else if text.starts_with("interval") {
+        crate::arrow_writer::CONVERT_ADVICE
+    } else {
+        return Ok(());
+    };
+    Err(crate::options::value_err(format!(
+        "column '{name}' has dtype {text}, which cannot be written. {advice}"
+    )))
 }
 
 /// Shared Pandas/Polars writer. Both expose `columns`, `dtypes`, `__len__`
@@ -1218,7 +1309,6 @@ fn write_dataframe<C>(
     column_formats: Option<&Bound<'_, PyAny>>,
     float_fmt: Option<&Format>,
     datetime_fmt: &Format,
-    datetime_cols_set: &mut HashSet<u16>,
     bold_headers: bool,
     bold_fmt: &Format,
     index_columns: Option<&Vec<String>>,
@@ -1234,14 +1324,25 @@ fn write_dataframe<C>(
 where
     C: Fn(&Bound<'_, PyAny>) -> PyResult<ScalarKind>,
 {
-    let all_headers: Vec<String> = df.getattr(py, "columns")?.extract(py)?;
+    // A pandas column name need not be a string. The header is its `str()`,
+    // as the Arrow export names the field, and the column is looked up by
+    // the name itself.
+    let keys: Vec<Bound<'_, PyAny>> = df
+        .bind(py)
+        .getattr("columns")?
+        .try_iter()?
+        .collect::<PyResult<_>>()?;
+    let all_headers: Vec<String> = keys
+        .iter()
+        .map(|k| k.str().map(|s| s.to_string()))
+        .collect::<PyResult<_>>()?;
     let selected =
         crate::helpers::select_indices(&all_headers, columns, &layout.note_columns.sources())?;
     // Each output column with its position in the frame, which is where its
     // dtype sits.
     let picked: Vec<(usize, String)> = match &selected {
         Some(ix) => ix.iter().map(|&i| (i, all_headers[i].clone())).collect(),
-        None => all_headers.into_iter().enumerate().collect(),
+        None => all_headers.iter().cloned().enumerate().collect(),
     };
     let headers: Vec<String> = picked.iter().map(|(_, h)| h.clone()).collect();
     let n_data_cols = headers.len();
@@ -1283,8 +1384,9 @@ where
     // (old pandas without `__arrow_c_stream__`, or exotic dtypes). Modern
     // pandas ≥2 and Polars hit the Arrow path in `data_types.rs` instead.
     for (frame_idx, header) in &picked {
+        check_dtype(header, &dtypes_list[*frame_idx])?;
         col_kinds.push(classify_dtype(&dtypes_list[*frame_idx])?);
-        let col_series = df.call_method1(py, get_column_method, (header.as_str(),))?;
+        let col_series = df.call_method1(py, get_column_method, (&keys[*frame_idx],))?;
         col_lists.push(col_series.call_method0(py, to_list_method)?);
     }
 
@@ -1293,7 +1395,7 @@ where
     // Auto datetime column formats first, then explicit column_formats
     // override (constant memory: BEFORE writing data rows).
     for (col_idx, kind) in col_kinds.iter().enumerate() {
-        if *kind == ScalarKind::Temporal && datetime_cols_set.insert(col_idx as u16) {
+        if *kind == ScalarKind::Temporal {
             worksheet
                 .set_column_format(col_idx as u16, datetime_fmt)
                 .map_err(xlsx_err)?;
@@ -1317,7 +1419,6 @@ where
         nrows,
         &col_lists,
         |col_idx| col_kinds[col_idx],
-        datetime_cols_set,
         &plain,
         banded.as_ref(),
         layout,
@@ -1328,8 +1429,10 @@ where
     )?;
 
     for (col, source) in layout.note_columns.resolve(final_headers, py)? {
+        let pos = all_headers.iter().position(|h| h == source);
+        let key = &keys[pos.expect("checked by select_indices")];
         let texts = df
-            .call_method1(py, get_column_method, (source,))?
+            .call_method1(py, get_column_method, (key,))?
             .call_method0(py, to_list_method)?;
         for (row, text) in texts.bind(py).try_iter()?.enumerate() {
             let row = layout.first_data_row() + row as u32;

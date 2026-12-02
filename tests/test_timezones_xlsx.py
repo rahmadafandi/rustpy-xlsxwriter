@@ -18,6 +18,7 @@ import io
 
 import openpyxl
 import pytest
+from openpyxl.utils.datetime import from_excel
 
 from rustpy_xlsxwriter import FastExcel, write_csv, write_worksheet, write_worksheets
 from rustpy_xlsxwriter._timezones import local_wall_clock
@@ -83,6 +84,30 @@ def test_object_column_with_mixed_offsets_keeps_each_wall_clock(tmp_path):
     assert _values(tmp_path, df) == [[dt.datetime(2026, 1, 1, 12)]] * 2
 
 
+def test_object_column_with_a_non_string_label(tmp_path):
+    """The writer names columns by their Arrow field name, ``"0"`` here."""
+    df = pd.DataFrame({0: pd.Series([dt.datetime(2026, 1, 1, 19, tzinfo=PLUS_7)], dtype=object)})
+    assert _values(tmp_path, df) == [[LOCAL]]
+
+
+def test_polars_column_name_that_looks_like_a_regex(tmp_path):
+    aware = pl.Series("t", [UTC_NOON]).dt.convert_time_zone("Asia/Jakarta")
+    df = pl.DataFrame([aware.alias("^t.*$"), aware.alias("t1")])
+    assert _values(tmp_path, df) == [[LOCAL, LOCAL]]
+
+
+def test_category_column_writes_the_local_wall_clock(tmp_path):
+    aware = pd.Series([UTC_NOON]).dt.tz_convert("Asia/Jakarta").astype("category")
+    out = local_wall_clock(pd.DataFrame({"t": aware}))
+    assert out["t"].dtype == "category"
+    assert list(out["t"]) == [pd.Timestamp(LOCAL)]
+    # Read as a serial number too: the cell's date format is not under test.
+    (value,) = _values(tmp_path, pd.DataFrame({"t": aware}))[0]
+    if isinstance(value, float):
+        value = from_excel(value)
+    assert value == LOCAL
+
+
 def test_nulls_in_an_aware_column(tmp_path):
     df = pl.DataFrame({"t": [UTC_NOON, None]}).with_columns(
         pl.col("t").dt.convert_time_zone("Asia/Jakarta")
@@ -134,6 +159,13 @@ def test_raw_arrow_stream_naive_is_fine(tmp_path):
 def test_csv_is_unchanged():
     buf = io.BytesIO()
     write_csv(_frames()["polars"], buf)
+    assert buf.getvalue() == b"id,t\n1,2026-01-01T12:00:00+00:00\n"
+
+
+def test_csv_writes_an_object_column_as_utc():
+    """As documented: unlike a list of dicts, the offset is not kept."""
+    buf = io.BytesIO()
+    write_csv(_frames()["pandas-object"], buf)
     assert buf.getvalue() == b"id,t\n1,2026-01-01T12:00:00+00:00\n"
 
 

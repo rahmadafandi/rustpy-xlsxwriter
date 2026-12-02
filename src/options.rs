@@ -41,6 +41,24 @@ where
     }
 }
 
+/// Extract one option value as a `ValueError` naming `what` and `key`, for a
+/// wrong type as well as an out-of-range int.
+pub fn extract_as<'py, T>(v: &Bound<'py, PyAny>, key: &str, what: &str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    v.extract::<T>().map_err(|e| {
+        let e: PyErr = e.into();
+        if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(v.py()) {
+            value_err(format!("{what}: '{key}' is out of range: {v}"))
+        } else {
+            let e = crate::data_validation::message(&e);
+            value_err(format!("{what}: '{key}' has the wrong type: {e}"))
+        }
+    })
+}
+
 /// Reject any key the caller's mapping does not recognise.
 ///
 /// A key comes from the programmer, so a misspelled one that quietly does

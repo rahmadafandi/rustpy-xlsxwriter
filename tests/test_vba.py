@@ -45,6 +45,16 @@ def test_a_missing_project_is_an_os_error(tmp_path):
         write_worksheet(ROWS, str(tmp_path / "out.xlsm"), vba_project=tmp_path / "nope.bin")
 
 
+def test_a_missing_project_is_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError, match="vba_project"):
+        write_worksheet(ROWS, str(tmp_path / "out.xlsm"), vba_project=tmp_path / "nope.bin")
+
+
+def test_a_directory_project_is_a_directory_error(tmp_path):
+    with pytest.raises(IsADirectoryError, match="vba_project"):
+        write_worksheet(ROWS, str(tmp_path / "out.xlsm"), vba_project=tmp_path)
+
+
 def test_buttons_name_their_macro(tmp_path, project):
     out = tmp_path / "out.xlsm"
     (
@@ -74,6 +84,19 @@ def test_csv_warns_that_it_is_dropped(project):
 def test_two_buttons_at_one_cell_are_refused():
     with pytest.raises(ValueError, match=r"buttons\[0\] and buttons\[1\]"):
         write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "a"}, {"macro": "b", "row": 0, "col": 0}])
+
+
+@pytest.mark.parametrize(
+    "button, match",
+    [
+        ({"col": 20_000}, "'col' must be 0 to 16383, not 20000"),
+        ({"row": 1_048_576}, "'row' must be 0 to 1048575"),
+        ({"height": 4_000_000_000}, "'height' makes it 4000000000 px"),
+    ],
+)
+def test_a_button_past_excels_limits_is_refused(button, match):
+    with pytest.raises(ValueError, match=match):
+        write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "m", **button}])
 
 
 def test_buttons_without_a_project_warn():

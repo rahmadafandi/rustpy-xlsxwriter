@@ -43,6 +43,24 @@ def local_wall_clock(frame: Any, names: Optional[List[str]] = None) -> Any:
     return None if names else frame
 
 
+def arrow_ready(frame: Any) -> Any:
+    """Return ``frame`` with any polars ``Null`` column cast to ``String``.
+
+    polars exports a ``Null`` column with a buffer the Arrow C interface does
+    not define for that type, which the Rust reader refuses, so the writer
+    used to fall back to its slow path. A ``String`` column of nulls writes
+    the same cells. The Rust writer calls this before every Arrow export,
+    for xlsx and CSV alike; anything else comes back untouched.
+    """
+    if type(frame).__module__.split(".")[0] != "polars":
+        return frame
+    import polars as pl
+
+    if not isinstance(frame, pl.DataFrame) or pl.Null not in frame.dtypes:
+        return frame
+    return frame.with_columns(pl.col(pl.Null).cast(pl.String))
+
+
 def _polars(frame: Any, names: Optional[List[str]]) -> Any:
     import polars as pl
 
@@ -54,13 +72,25 @@ def _polars(frame: Any, names: Optional[List[str]]) -> Any:
         ]
         if not names:
             return frame
-    return frame.with_columns(pl.col(names).dt.replace_time_zone(None))
+    # ``pl.col`` (also behind ``get_column`` and ``Series.dt``) reads a name like ``^x.*$``
+    # as a regex, so convert each column under a plain alias.
+    return frame.with_columns(
+        frame.to_series(frame.columns.index(name))
+        .alias("_")
+        .dt.replace_time_zone(None)
+        .alias(name)
+        for name in names
+    )
 
 
 def _is_aware_dtype(dtype: Any) -> bool:
     # ``DatetimeTZDtype`` carries ``tz``; an ``ArrowDtype`` timestamp keeps it
     # on its pyarrow type. Neither check needs pyarrow imported.
+    # A ``category`` column of datetimes keeps the zone on its categories.
     if getattr(dtype, "tz", None) is not None:
+        return True
+    categories = getattr(dtype, "categories", None)
+    if categories is not None and _is_aware_dtype(categories.dtype):
         return True
     return getattr(getattr(dtype, "pyarrow_dtype", None), "tz", None) is not None
 
@@ -76,6 +106,11 @@ def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
         names = [name for name, dtype in frame.dtypes.items() if _is_aware_dtype(dtype)]
         if not names:
             return frame
+    else:
+        # The writer passes Arrow field names, which are strings; the labels
+        # may not be (``{0: ...}``).
+        labels = {str(label): label for label in frame.columns}
+        names = [labels[name] for name in names]
     # ``frame[name]`` of a repeated name is a DataFrame, not a column. The
     # writer refuses repeats anyway, so refuse them here with its message.
     repeated = frame.columns[frame.columns.duplicated()]
@@ -89,7 +124,10 @@ def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
     out = frame.copy(deep=False)
     for name in names:
         column = frame[name]
-        if _is_aware_dtype(column.dtype):
+        if getattr(column.dtype, "categories", None) is not None:
+            # Still a category: only the categories change.
+            out[name] = column.cat.rename_categories(column.cat.categories.tz_localize(None))
+        elif _is_aware_dtype(column.dtype):
             out[name] = column.dt.tz_localize(None)
         else:
             # An object column has no ``.dt``. Each value keeps its own wall

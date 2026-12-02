@@ -131,6 +131,22 @@ def test_tsv_warns_too(tmp_path):
         ).save()
 
 
+def test_options_that_do_nothing_in_xlsx_either_do_not_warn(tmp_path):
+    with _no_warnings():
+        (
+            FastExcel(str(tmp_path / "e.csv"), properties={}, defined_names={})
+            .freeze(row=0, col=0)
+            .sheet("S", ROWS, cells={}, merge_ranges=[], column_widths={}, images=[])
+            .save()
+        )
+
+
+def test_empty_protection_still_warns(tmp_path):
+    """``protection={}`` protects with Excel's defaults."""
+    with pytest.warns(UserWarning, match="protection"):
+        FastExcel(str(tmp_path / "p.csv"), protection={}).sheet("S", ROWS).save()
+
+
 def test_xlsx_never_warns(tmp_path):
     with _no_warnings():
         (

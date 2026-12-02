@@ -8,8 +8,8 @@
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{
-    PyBool, PyByteArray, PyBytes, PyDate, PyDateAccess, PyDateTime, PyDelta, PyFloat, PyInt,
-    PyString, PyTime, PyType,
+    PyBool, PyByteArray, PyBytes, PyComplex, PyDate, PyDateAccess, PyDateTime, PyDelta, PyFloat,
+    PyInt, PyString, PyTime, PyType,
 };
 
 use crate::arrow_writer::{CONVERT_ADVICE, DURATION_ADVICE};
@@ -52,18 +52,22 @@ pub fn is_nat(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         && is_pandas_missing(value)?)
 }
 
+/// The error for a value that has no cell to go in, worded as the Arrow
+/// writer words the column type.
+#[cold]
+pub fn unwritable(loc: Loc<'_>, value: &Bound<'_, PyAny>, what: &str, advice: &str) -> PyErr {
+    crate::options::value_err(format!(
+        "{loc}: {} is {what}, which cannot be written. {advice}",
+        value.repr().map_or_else(|_| "?".into(), |r| r.to_string()),
+    ))
+}
+
 /// The values no other check claimed, before they would become their `str()`:
 /// `pd.NA`, numpy's datetimes, and the types the Arrow writer refuses as a
 /// column. `Ok(None)` leaves the value to the `str()` fallback.
 #[cold]
 fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResult<Option<ColType>> {
-    let refuse = |w: &W, what: &str, advice: &str| {
-        crate::options::value_err(format!(
-            "{}: {} is {what}, which cannot be written. {advice}",
-            w.loc(),
-            value.repr().map_or_else(|_| "?".into(), |r| r.to_string()),
-        ))
-    };
+    let refuse = |w: &W, what: &str, advice: &str| unwritable(w.loc(), value, what, advice);
     if value.cast::<PyDelta>().is_ok() {
         return Err(refuse(w, "a duration", DURATION_ADVICE));
     }
@@ -181,6 +185,17 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
             return Ok(ColType::Int);
         }
     }
+    // `float()` of a numpy complex is its real part, with only a warning to
+    // say the rest was dropped. numpy's `complex128` is a `complex`; its
+    // other complex types are told apart by their dtype.
+    if value.cast::<PyComplex>().is_ok() || is_numpy_complex(value) {
+        return Err(unwritable(
+            w.loc(),
+            value,
+            "a complex number",
+            CONVERT_ADVICE,
+        ));
+    }
     if let Ok(val) = value.extract::<f64>() {
         w.write_float(val)?;
         return Ok(ColType::Float);
@@ -190,6 +205,19 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
     }
     w.write_str(&value.to_string())?;
     Ok(ColType::String)
+}
+
+/// A numpy complex scalar or 0-d array: `__complex__` alone also matches a
+/// 0-d float array.
+fn is_numpy_complex(value: &Bound<'_, PyAny>) -> bool {
+    let py = value.py();
+    value
+        .hasattr(pyo3::intern!(py, "__complex__"))
+        .unwrap_or(false)
+        && value
+            .getattr(pyo3::intern!(py, "dtype"))
+            .and_then(|d| d.getattr(pyo3::intern!(py, "kind")))
+            .is_ok_and(|k| k.eq("c").unwrap_or(false))
 }
 
 /// Fast path using a cached [`ColType`]. Returns `true` if the value matched

@@ -48,10 +48,12 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     };
 
     let mut shape = Shape::textbox().set_text(text);
-    if let Some(w) = opt(map, "width")? {
+    let width: Option<u32> = opt(map, "width")?;
+    let height: Option<u32> = opt(map, "height")?;
+    if let Some(w) = width {
         shape = shape.set_width(w);
     }
-    if let Some(h) = opt(map, "height")? {
+    if let Some(h) = height {
         shape = shape.set_height(h);
     }
 
@@ -80,6 +82,13 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
         font = font.set_color(c);
     }
     if let Some(size) = opt::<f64>(map, "font_size")? {
+        // Excel's range. The crate writes any other size, and the file opens
+        // as damaged.
+        if !(1.0..=4000.0).contains(&size) {
+            return Err(value_err(format!(
+                "{at}: 'font_size' must be 1 to 4000 points, not {size}"
+            )));
+        }
         font = font.set_size(size);
     }
     if opt(map, "bold")?.unwrap_or(false) {
@@ -123,11 +132,15 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     if let Some(alt) = opt::<String>(map, "alt_text")? {
         shape = shape.set_alt_text(alt);
     }
-    Ok((
-        opt(map, "row")?.unwrap_or(0),
-        opt(map, "col")?.unwrap_or(0),
-        shape,
-    ))
+    let (row, col) = (opt(map, "row")?.unwrap_or(0), opt(map, "col")?.unwrap_or(0));
+    crate::charts::check_extent(
+        &at,
+        row,
+        col,
+        ("width", f64::from(width.unwrap_or(192))),
+        ("height", f64::from(height.unwrap_or(120))),
+    )?;
+    Ok((row, col, shape))
 }
 
 impl Textboxes {
