@@ -77,6 +77,7 @@ from ._types import (
     ChartSeries,
     ChartTrendline,
     Charts,
+    Chartsheet,
     ConditionalFormats,
     ConditionalRule,
     DataValidation,
@@ -309,6 +310,8 @@ class FastExcel:
         # {option: {sheet_name: value}}, filled by sheet() as options are
         # given. Keyed lazily so the option names live in one place only.
         self._per_sheet: Dict[str, Dict[str, Any]] = {}
+        # {name: chart dict with its source and position}, from chartsheet().
+        self._chartsheets: Dict[str, Chartsheet] = {}
 
     def __enter__(self) -> "FastExcel":
         return self
@@ -754,6 +757,36 @@ class FastExcel:
                 self._per_sheet.setdefault(option, {})[name] = value
         return self
 
+    def chartsheet(self, name: str, source: str, chart: Chart) -> "FastExcel":
+        """Add a sheet that is only a chart, drawn from the data sheet ``source``.
+
+        The tab goes where this call is, among the ``sheet()`` calls, so a
+        chart can open the workbook ahead of its data::
+
+            (FastExcel("report.xlsx")
+                .chartsheet("Overview", source="Sales",
+                            chart={"type": "column", "series": ["q1", "q2"],
+                                   "categories": "region"})
+                .sheet("Sales", rows)
+                .save())
+
+        ``chart`` takes every key of a ``charts`` entry except ``row`` and
+        ``col``. ``source`` may come later in the chain. A column the data
+        sheet lacks raises ``ValueError`` on save: unlike a chart beside the
+        data, a chartsheet without its chart would be an empty tab.
+
+        Args:
+            name: The tab name.
+            source: The data sheet the series and categories read.
+            chart: The chart, as for ``charts``.
+
+        Returns:
+            Self, for chaining.
+        """
+        position = len(self._sheets) + len(self._chartsheets)
+        self._chartsheets[name] = {**chart, "source": source, "position": position}
+        return self
+
     # -- output -------------------------------------------------------------
 
     def _excel_only_options(self) -> List[str]:
@@ -779,6 +812,7 @@ class FastExcel:
                 "properties": self._properties,
                 "protection": self._protection,
                 "defined_names": self._defined_names,
+                "chartsheet": self._chartsheets or None,
             }.items()
             if value is not None
         ]
@@ -856,6 +890,7 @@ class FastExcel:
             properties=self._properties,
             protection=self._protection,
             defined_names=self._defined_names,
+            chartsheets=self._chartsheets or None,
             **per_sheet,
         )
 
@@ -882,6 +917,7 @@ __all__ = [
     "ChartSeries",
     "ChartTrendline",
     "Charts",
+    "Chartsheet",
     "ConditionalFormats",
     "ConditionalRule",
     "DataValidation",

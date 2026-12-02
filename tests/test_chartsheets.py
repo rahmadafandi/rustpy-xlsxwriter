@@ -1,0 +1,82 @@
+"""Chartsheets: a tab that is only a chart, drawn from a data sheet."""
+
+import io
+import re
+import zipfile
+
+import pytest
+
+from rustpy_xlsxwriter import FastExcel, write_worksheets
+
+ROWS = [{"region": "N", "q1": 1, "q2": 2}, {"region": "S", "q1": 3, "q2": 4}]
+CHART = {"type": "column", "series": ["q1", "q2"], "categories": "region", "title": "Q"}
+
+
+def _parts(buf):
+    z = zipfile.ZipFile(buf)
+    workbook = z.read("xl/workbook.xml").decode()
+    return z, re.findall(r'<sheet name="([^"]+)"', workbook)
+
+
+def test_fast_excel_places_the_tab_where_it_was_called():
+    buf = io.BytesIO()
+    (
+        FastExcel(buf)
+        .chartsheet("Overview", source="Sales", chart=CHART)
+        .sheet("Sales", ROWS)
+        .sheet("Other", ROWS)
+        .chartsheet("End", source="Other", chart={"type": "line", "series": ["q2"]})
+        .save()
+    )
+    z, tabs = _parts(buf)
+    assert tabs == ["Overview", "Sales", "Other", "End"]
+    assert len([n for n in z.namelist() if n.startswith("xl/chartsheets/sheet")]) == 2
+    chart = z.read("xl/charts/chart1.xml").decode()
+    assert "Sales!$B$2:$B$3" in chart and "Sales!$A$2:$A$3" in chart
+
+
+def test_write_worksheets_defaults_to_after_the_data():
+    buf = io.BytesIO()
+    write_worksheets([("Sales", ROWS)], buf, chartsheets={"Chart": {"source": "Sales", **CHART}})
+    assert _parts(buf)[1] == ["Sales", "Chart"]
+
+
+def test_header_row_moves_the_ranges():
+    buf = io.BytesIO()
+    write_worksheets(
+        [("Sales", ROWS)], buf, header_row={"Sales": 2},
+        chartsheets={"C": {"source": "Sales", "type": "line", "series": ["q1"]}},
+    )
+    chart = zipfile.ZipFile(buf).read("xl/charts/chart1.xml").decode()
+    assert "Sales!$B$4:$B$5" in chart
+
+
+@pytest.mark.parametrize(
+    "spec, match",
+    [
+        ({"type": "line", "series": ["q1"]}, "needs 'source'"),
+        ({"source": "Nope", "type": "line", "series": ["q1"]}, "no data sheet named 'Nope'"),
+        ({"source": "Sales", "type": "line", "series": ["zz"]}, "no column 'zz'"),
+        ({"source": "Sales", "type": "line", "series": ["q1"], "row": 3}, "'row' places a chart"),
+        ({"source": "Sales", "type": "line", "series": ["q1"], "colour": 1}, "unknown key 'colour'"),
+    ],
+)
+def test_bad_chartsheets_are_refused(spec, match):
+    with pytest.raises(ValueError, match=match):
+        write_worksheets([("Sales", ROWS)], io.BytesIO(), chartsheets={"C": spec})
+
+
+def test_a_name_taken_by_a_data_sheet_is_refused():
+    """A runtime error, like two data sheets with one name."""
+    with pytest.raises(RuntimeError, match="already been used"):
+        write_worksheets(
+            [("Sales", ROWS)], io.BytesIO(),
+            chartsheets={"Sales": {"source": "Sales", "type": "line", "series": ["q1"]}},
+        )
+
+
+def test_csv_warns_that_it_is_dropped():
+    with pytest.warns(UserWarning, match="chartsheet"):
+        FastExcel(io.BytesIO(), output_format="csv").sheet("S", ROWS).chartsheet(
+            "C", source="S", chart=CHART
+        ).save()

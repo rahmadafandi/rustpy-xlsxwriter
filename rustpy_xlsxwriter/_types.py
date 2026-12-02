@@ -256,6 +256,26 @@ class Chart(TypedDict, total=False):
     legend: bool
 
 
+class Chartsheet(TypedDict, total=False):
+    """A sheet that is only a chart: a :class:`Chart` without ``row`` and
+    ``col``, plus the data sheet it reads and, optionally, its position among
+    all the sheets (0-based; left out, it goes after them)."""
+
+    source: str
+    position: int
+    type: str
+    series: List[Union[str, ChartSeries]]
+    categories: str
+    title: str
+    x_axis: str
+    y_axis: str
+    y2_axis: str
+    width: int
+    height: int
+    style: int
+    legend: bool
+
+
 # ``and`` and ``or`` are keywords, so this one has to use the functional form.
 FilterRule = TypedDict(
     "FilterRule",

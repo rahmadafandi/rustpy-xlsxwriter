@@ -234,11 +234,11 @@ struct Spec {
 #[derive(Default)]
 pub struct Charts(Vec<Spec>);
 
-fn parse_series(value: &Bound<'_, PyAny>, index: usize) -> PyResult<Vec<Series>> {
+fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> {
     let mut out = Vec::new();
     for item in value.try_iter().map_err(|_| {
         value_err(format!(
-            "charts[{index}]: 'series' must be a list of column names or dicts"
+            "{chart}: 'series' must be a list of column names or dicts"
         ))
     })? {
         let item = item?;
@@ -253,14 +253,14 @@ fn parse_series(value: &Bound<'_, PyAny>, index: usize) -> PyResult<Vec<Series>>
         }
         let map = item.cast::<PyDict>().map_err(|_| {
             value_err(format!(
-                "charts[{index}]: each series must be a column name or a dict with 'values'"
+                "{chart}: each series must be a column name or a dict with 'values'"
             ))
         })?;
-        let at = format!("charts[{index}] series {}", out.len());
+        let at = format!("{chart} series {}", out.len());
         reject_unknown_keys(map, &at, &SERIES_KEYS)?;
         let column: String = map
             .get_item("values")?
-            .ok_or_else(|| value_err(format!("charts[{index}]: a series dict needs 'values'")))?
+            .ok_or_else(|| value_err(format!("{chart}: a series dict needs 'values'")))?
             .extract()?;
         let color = |v: Bound<'_, PyAny>| parse_color(&v.extract::<String>()?);
         out.push(Series {
@@ -287,14 +287,14 @@ fn parse_series(value: &Bound<'_, PyAny>, index: usize) -> PyResult<Vec<Series>>
     }
     if out.is_empty() {
         return Err(value_err(format!(
-            "charts[{index}]: 'series' is empty, so the chart would have nothing to draw"
+            "{chart}: 'series' is empty, so the chart would have nothing to draw"
         )));
     }
     Ok(out)
 }
 
-fn parse(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Spec> {
-    reject_unknown_keys(map, &format!("charts[{index}]"), &KEYS)?;
+fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
+    reject_unknown_keys(map, chart, &KEYS)?;
     let get = |key: &str| map.get_item(key);
     let text = |key: &str| -> PyResult<Option<String>> {
         match map.get_item(key)? {
@@ -305,12 +305,12 @@ fn parse(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Spec> {
 
     let kind = chart_type(
         &get("type")?
-            .ok_or_else(|| value_err(format!("charts[{index}]: needs 'type'")))?
+            .ok_or_else(|| value_err(format!("{chart}: needs 'type'")))?
             .extract::<String>()?,
     )?;
     let series = parse_series(
-        &get("series")?.ok_or_else(|| value_err(format!("charts[{index}]: needs 'series'")))?,
-        index,
+        &get("series")?.ok_or_else(|| value_err(format!("{chart}: needs 'series'")))?,
+        chart,
     )?;
 
     let categories = text("categories")?;
@@ -320,7 +320,7 @@ fn parse(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Spec> {
     // names the key the caller would have to add.
     if categories.is_none() && matches!(kind, ChartType::Scatter | ChartType::ScatterSmooth) {
         return Err(value_err(format!(
-            "charts[{index}]: a scatter chart needs 'categories' — they are its \
+            "{chart}: a scatter chart needs 'categories' — they are its \
              x values, not labels"
         )));
     }
@@ -357,7 +357,7 @@ impl Charts {
             let map = item
                 .cast::<PyDict>()
                 .map_err(|_| value_err(format!("charts[{index}]: each chart must be a dict")))?;
-            out.push(parse(map, index)?);
+            out.push(parse(map, &format!("charts[{index}]"))?);
         }
         Ok(Charts(out))
     }
@@ -378,112 +378,25 @@ impl Charts {
         }
         let warnings = py.import("warnings")?;
         let sheet = worksheet.name().to_string();
-        let first = header_row + 1;
-        let last = header_row + data_rows;
-
+        let source = Source {
+            sheet: &sheet,
+            headers,
+            header_row,
+            data_rows,
+        };
         for (index, spec) in self.0.iter().enumerate() {
-            let find = |name: &String| headers.iter().position(|h| h == name);
-
-            let mut columns = Vec::with_capacity(spec.series.len());
-            let mut missing = None;
-            for series in &spec.series {
-                match find(&series.column) {
-                    Some(idx) => columns.push((idx as u16, series)),
-                    None => {
-                        missing = Some(series.column.clone());
-                        break;
-                    }
+            let chart = match spec.build(&source) {
+                Ok(chart) => chart,
+                Err(name) => {
+                    warnings.call_method1(
+                        "warn",
+                        (format!(
+                            "charts[{index}]: unknown column '{name}', chart skipped"
+                        ),),
+                    )?;
+                    continue;
                 }
-            }
-            let category_col = match &spec.categories {
-                Some(name) => match find(name) {
-                    Some(idx) => Some(idx as u16),
-                    None => {
-                        missing = missing.or_else(|| Some(name.clone()));
-                        None
-                    }
-                },
-                None => None,
             };
-            if let Some(name) = missing {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
-                        "charts[{index}]: unknown column '{name}', chart skipped"
-                    ),),
-                )?;
-                continue;
-            }
-
-            let mut chart = Chart::new(spec.kind);
-            // A line has no fill, so its colour goes on the line itself.
-            let lined = matches!(
-                spec.kind,
-                ChartType::Line
-                    | ChartType::LineStacked
-                    | ChartType::LinePercentStacked
-                    | ChartType::Scatter
-                    | ChartType::ScatterSmooth
-                    | ChartType::Radar
-                    | ChartType::RadarWithMarkers
-            );
-            for (col, given) in columns {
-                let series = chart.add_series();
-                series.set_values((sheet.as_str(), first, col, last, col));
-                if let Some(color) = given.color {
-                    if lined {
-                        series.set_format(ChartLine::new().set_color(color));
-                    } else {
-                        series.set_format(ChartSolidFill::new().set_color(color));
-                    }
-                }
-                if !given.point_colors.is_empty() {
-                    series.set_point_colors(&given.point_colors);
-                }
-                if let Some(t) = &given.trendline {
-                    series.set_trendline(t);
-                }
-                if let Some(e) = &given.error_bars {
-                    series.set_y_error_bars(e);
-                }
-                if given.secondary_axis {
-                    series.set_secondary_axis(true);
-                }
-                match given.name.as_deref() {
-                    Some(text) => series.set_name(text),
-                    // Linked to the header cell rather than copied, so the
-                    // legend follows the header if it is ever edited.
-                    None => series.set_name((sheet.as_str(), header_row, col, header_row, col)),
-                };
-                if let Some(cat) = category_col {
-                    series.set_categories((sheet.as_str(), first, cat, last, cat));
-                }
-            }
-            if let Some(title) = &spec.title {
-                chart.title().set_name(title.as_str());
-            }
-            if let Some(name) = &spec.x_axis {
-                chart.x_axis().set_name(name.as_str());
-            }
-            if let Some(name) = &spec.y_axis {
-                chart.y_axis().set_name(name.as_str());
-            }
-            if let Some(name) = &spec.y2_axis {
-                chart.y2_axis().set_name(name.as_str());
-            }
-            if let Some(w) = spec.width {
-                chart.set_width(w);
-            }
-            if let Some(h) = spec.height {
-                chart.set_height(h);
-            }
-            if let Some(style) = spec.style {
-                chart.set_style(style);
-            }
-            if spec.legend == Some(false) {
-                chart.legend().set_hidden();
-            }
-
             // Default placement: one column clear of the data, level with the
             // header, so a chart never lands on top of the table.
             let row = spec.row.unwrap_or(header_row);
@@ -491,5 +404,175 @@ impl Charts {
             worksheet.insert_chart(row, col, &chart).map_err(xlsx_err)?;
         }
         Ok(())
+    }
+}
+
+/// The sheet a chart reads: its name, headers, and where the data sits.
+pub struct Source<'a> {
+    pub sheet: &'a str,
+    pub headers: &'a [String],
+    pub header_row: u32,
+    pub data_rows: u32,
+}
+
+impl Spec {
+    /// The chart over `source`, or the first column it names that is not
+    /// there.
+    fn build(&self, source: &Source) -> Result<Chart, String> {
+        let find = |name: &String| {
+            source
+                .headers
+                .iter()
+                .position(|h| h == name)
+                .map(|i| i as u16)
+                .ok_or_else(|| name.clone())
+        };
+        let columns = self
+            .series
+            .iter()
+            .map(|s| Ok((find(&s.column)?, s)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let category_col = self.categories.as_ref().map(find).transpose()?;
+        let (sheet, header_row) = (source.sheet, source.header_row);
+        let first = header_row + 1;
+        let last = header_row + source.data_rows.max(1);
+
+        let mut chart = Chart::new(self.kind);
+        // A line has no fill, so its colour goes on the line itself.
+        let lined = matches!(
+            self.kind,
+            ChartType::Line
+                | ChartType::LineStacked
+                | ChartType::LinePercentStacked
+                | ChartType::Scatter
+                | ChartType::ScatterSmooth
+                | ChartType::Radar
+                | ChartType::RadarWithMarkers
+        );
+        for (col, given) in columns {
+            let series = chart.add_series();
+            series.set_values((sheet, first, col, last, col));
+            if let Some(color) = given.color {
+                if lined {
+                    series.set_format(ChartLine::new().set_color(color));
+                } else {
+                    series.set_format(ChartSolidFill::new().set_color(color));
+                }
+            }
+            if !given.point_colors.is_empty() {
+                series.set_point_colors(&given.point_colors);
+            }
+            if let Some(t) = &given.trendline {
+                series.set_trendline(t);
+            }
+            if let Some(e) = &given.error_bars {
+                series.set_y_error_bars(e);
+            }
+            if given.secondary_axis {
+                series.set_secondary_axis(true);
+            }
+            match given.name.as_deref() {
+                Some(text) => series.set_name(text),
+                // Linked to the header cell rather than copied, so the
+                // legend follows the header if it is ever edited.
+                None => series.set_name((sheet, header_row, col, header_row, col)),
+            };
+            if let Some(cat) = category_col {
+                series.set_categories((sheet, first, cat, last, cat));
+            }
+        }
+        if let Some(title) = &self.title {
+            chart.title().set_name(title.as_str());
+        }
+        if let Some(name) = &self.x_axis {
+            chart.x_axis().set_name(name.as_str());
+        }
+        if let Some(name) = &self.y_axis {
+            chart.y_axis().set_name(name.as_str());
+        }
+        if let Some(name) = &self.y2_axis {
+            chart.y2_axis().set_name(name.as_str());
+        }
+        if let Some(w) = self.width {
+            chart.set_width(w);
+        }
+        if let Some(h) = self.height {
+            chart.set_height(h);
+        }
+        if let Some(style) = self.style {
+            chart.set_style(style);
+        }
+        if self.legend == Some(false) {
+            chart.legend().set_hidden();
+        }
+        Ok(chart)
+    }
+}
+
+const CHARTSHEET_KEYS: [&str; 2] = ["source", "position"];
+
+/// A sheet that is only a chart, drawn from a data sheet of the same workbook.
+pub struct Chartsheet {
+    pub name: String,
+    /// The data sheet the series read.
+    pub source: String,
+    /// Where it goes among all the sheets, or `None` for after them.
+    pub position: Option<usize>,
+    spec: Spec,
+}
+
+/// `{name: chart}`, where each chart also names its `source` sheet and may
+/// give a `position`. `row` and `col` have no meaning on a sheet of its own.
+pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Chartsheet>> {
+    let Some(spec) = spec else {
+        return Ok(Vec::new());
+    };
+    let map = spec
+        .cast::<PyDict>()
+        .map_err(|_| value_err("chartsheets must be a dict keyed by sheet name".into()))?;
+    let mut out = Vec::with_capacity(map.len());
+    for (key, value) in map.iter() {
+        let name: String = key.extract()?;
+        let at = format!("chartsheets['{name}']");
+        let chart = value
+            .cast::<PyDict>()
+            .map_err(|_| value_err(format!("{at}: must be a chart dict")))?
+            .copy()?;
+        let source: String = chart
+            .get_item("source")?
+            .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))?
+            .extract()?;
+        let position: Option<usize> = opt(&chart, "position")?;
+        for key in CHARTSHEET_KEYS {
+            chart.del_item(key).ok();
+        }
+        for key in ["row", "col"] {
+            if chart.contains(key)? {
+                return Err(value_err(format!(
+                    "{at}: '{key}' places a chart on a worksheet; a chartsheet is the chart"
+                )));
+            }
+        }
+        let spec = parse(&chart, &at)?;
+        out.push(Chartsheet {
+            name,
+            source,
+            position,
+            spec,
+        });
+    }
+    Ok(out)
+}
+
+impl Chartsheet {
+    /// The chart, over a source sheet that has been written. A missing
+    /// column fails here rather than warning: the sheet would be empty.
+    pub fn chart(&self, source: &Source) -> PyResult<Chart> {
+        self.spec.build(source).map_err(|column| {
+            value_err(format!(
+                "chartsheets['{}']: no column '{column}' in sheet '{}'",
+                self.name, self.source
+            ))
+        })
     }
 }

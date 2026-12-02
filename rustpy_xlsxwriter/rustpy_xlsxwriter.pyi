@@ -67,6 +67,7 @@ from ._types import (
     ChartSeries as ChartSeries,
     ChartTrendline as ChartTrendline,
     Charts as Charts,
+    Chartsheet as Chartsheet,
     ConditionalFormats as ConditionalFormats,
     ConditionalRule as ConditionalRule,
     DataValidation as DataValidation,
@@ -591,6 +592,7 @@ def write_worksheets(
     protection: Optional[Protection] = None,
     defined_names: Optional[Dict[str, str]] = None,
     table: Optional[Dict[str, Union[bool, TableOptions]]] = None,
+    chartsheets: Optional[Dict[str, Chartsheet]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.
 
@@ -858,6 +860,17 @@ def write_worksheets(
             skips filtered-out rows. The table brings its own filter buttons,
             so ``autofilter`` alongside it raises. A sheet with a table is
             written buffered rather than in constant memory.
+        chartsheets: Sheets that are only a chart, keyed by tab name. Each
+            is a ``charts`` entry without ``row`` and ``col``, plus
+            ``source``, the data sheet it reads, and an optional
+            ``position``, its 0-based place among all the sheets (left out,
+            it goes after them)::
+
+                chartsheets={"Overview": {"source": "Sales", "position": 0,
+                                          "type": "column", "series": ["q1"]}}
+
+            A column the source lacks raises ``ValueError``: a chartsheet
+            without its chart would be an empty tab.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.

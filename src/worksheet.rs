@@ -346,7 +346,7 @@ fn write_worksheet_content(
     formula_columns: Option<&Bound<'_, PyAny>>,
     columns: Option<&Vec<String>>,
     py: Python,
-) -> PyResult<()> {
+) -> PyResult<(Vec<String>, u32)> {
     let float_fmt = float_format.map(|s| Format::new().set_num_format(s));
     let dt_fmt_str = datetime_format
         .map(|s| s.as_str())
@@ -943,7 +943,8 @@ fn write_worksheet_content(
         worksheet.protect_with_password(password);
     }
 
-    Ok(())
+    // What a chartsheet needs to read this sheet.
+    Ok((final_headers, data_rows))
 }
 
 fn map_pandas_kind(kind: char) -> ScalarKind {
@@ -1329,7 +1330,7 @@ fn keyed_get<'py>(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None, chartsheets = None))]
 pub fn write_worksheets(
     py: Python,
     records_with_sheet_name: Vec<(String, WorksheetData)>,
@@ -1378,11 +1379,15 @@ pub fn write_worksheets(
     protection: Option<Bound<'_, pyo3::types::PyDict>>,
     defined_names: Option<Bound<'_, pyo3::types::PyDict>>,
     table: Option<Bound<'_, pyo3::types::PyDict>>,
+    chartsheets: Option<Bound<'_, PyAny>>,
 ) -> PyResult<()> {
     let mut workbook = crate::helpers::new_workbook();
     crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
+    let mut chartsheets = crate::charts::parse_chartsheets(chartsheets.as_ref())?;
+    // Each data sheet's headers, header row and row count, for the charts.
+    let mut written: HashMap<String, (Vec<String>, u32, u32)> = HashMap::new();
     for (sheet_name, records) in records_with_sheet_name {
         ensure_valid_sheet_name(&sheet_name)?;
 
@@ -1445,7 +1450,7 @@ pub fn write_worksheets(
 
         let sheet_urls = keyed_get(url_columns.as_ref(), &sheet_name)?;
 
-        write_worksheet_content(
+        let (headers, rows) = write_worksheet_content(
             worksheet,
             &records,
             password.as_ref(),
@@ -1467,6 +1472,36 @@ pub fn write_worksheets(
             py,
         )?;
         crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
+        written.insert(sheet_name, (headers, layout.header_row, rows));
+    }
+
+    // In position order, so each insert lands where it was asked to.
+    chartsheets.sort_by_key(|c| c.position.unwrap_or(usize::MAX));
+    for sheet in &chartsheets {
+        ensure_valid_sheet_name(&sheet.name)?;
+        let (headers, header_row, data_rows) = written.get(&sheet.source).ok_or_else(|| {
+            crate::options::value_err(format!(
+                "chartsheets['{}']: no data sheet named '{}'",
+                sheet.name, sheet.source
+            ))
+        })?;
+        let chart = sheet.chart(&crate::charts::Source {
+            sheet: &sheet.source,
+            headers,
+            header_row: *header_row,
+            data_rows: *data_rows,
+        })?;
+        workbook
+            .add_chartsheet()
+            .set_name(&sheet.name)
+            .map_err(xlsx_err)?
+            .insert_chart(0, 0, &chart)
+            .map_err(xlsx_err)?;
+        if let Some(position) = sheet.position {
+            let sheets = workbook.worksheets_mut();
+            let added = sheets.pop().expect("just added");
+            sheets.insert(position.min(sheets.len()), added);
+        }
     }
 
     crate::workbook_extras::apply_defined_names(&mut workbook, defined_names.as_ref())?;

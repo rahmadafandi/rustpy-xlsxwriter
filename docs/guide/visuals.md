@@ -60,6 +60,27 @@ charts=[{
 - `secondary_axis` draws the series against the right-hand axis, whose title
   is `y2_axis`.
 
+### Chartsheets
+
+A chartsheet is a tab that is only a chart. In `FastExcel` it goes where the
+call is, so a chart can open the workbook ahead of its data:
+
+```python
+(
+    FastExcel("report.xlsx")
+    .chartsheet("Overview", source="Sales",
+                chart={"type": "column", "series": ["q1", "q2"], "categories": "region"})
+    .sheet("Sales", rows)
+    .save()
+)
+```
+
+`chart` takes every key of a `charts` entry except `row` and `col`, and
+`source` names the data sheet it reads. `write_worksheets` takes the same as
+`chartsheets={"Overview": {"source": "Sales", "position": 0, ...}}`, where a
+missing `position` puts the tab after the data sheets. A column the source
+lacks raises `ValueError`, since the tab would otherwise be empty.
+
 ## Sparklines
 
 A one-cell chart per data row. Leave a column empty in the records and point
