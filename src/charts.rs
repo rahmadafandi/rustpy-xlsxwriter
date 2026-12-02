@@ -527,7 +527,8 @@ impl Charts {
                     warnings.call_method1(
                         "warn",
                         (format!(
-                            "charts[{index}]: unknown column '{name}', chart skipped"
+                            "charts[{index}] on sheet '{sheet}': unknown column '{name}', \
+                             chart skipped"
                         ),),
                     )?;
                     continue;
@@ -537,7 +538,8 @@ impl Charts {
                 warnings.call_method1(
                     "warn",
                     (format!(
-                        "charts[{index}]: the sheet has no data rows, chart skipped"
+                        "charts[{index}] on sheet '{sheet}': the sheet has no data rows, \
+                         chart skipped"
                     ),),
                 )?;
                 continue;
@@ -559,10 +561,27 @@ impl Charts {
                     row
                 }
             };
+            let at = format!("charts[{index}]");
+            if let Err(err) = spec.check_extent(&at, row, col) {
+                // A place the caller gave was checked at parse time; one
+                // worked out here can run off a very wide or long sheet,
+                // which is no reason to lose the whole export.
+                if spec.row.is_some() && spec.col.is_some() {
+                    return Err(err);
+                }
+                warnings.call_method1(
+                    "warn",
+                    (format!(
+                        "{at} on sheet '{sheet}': its default place, row {row}, col {col}, \
+                         runs past Excel's last row or column, chart skipped; give it \
+                         'row' and 'col'"
+                    ),),
+                )?;
+                continue;
+            }
             if let Some(first) = placed.insert((row, col), index) {
                 return Err(same_cell("charts", first, index, row, col));
             }
-            spec.check_extent(&format!("charts[{index}]"), row, col)?;
             worksheet.insert_chart(row, col, &chart).map_err(xlsx_err)?;
         }
         Ok(())
@@ -580,7 +599,7 @@ pub fn same_cell(what: &str, first: usize, second: usize, row: u32, col: u16) ->
 /// Refuse a drawing anchored, or reaching, past Excel's last row or column:
 /// the crate refuses only the anchor cell, as a bare RuntimeError, and writes
 /// a far corner out there without complaint. `width` and `height` are in
-/// pixels, each with the key that set it.
+/// pixels, each with the key, or a phrase, that set it.
 // ponytail: counted in default 64 x 20 px cells, so narrowed columns or short
 // rows can still overshoot; read the sheet's real sizes if that ever matters.
 pub fn check_extent(
@@ -606,9 +625,17 @@ pub fn check_extent(
         (width, (f64::from(col), 64.0, f64::from(LAST_COL), "column")),
         (height, (f64::from(row), 20.0, f64::from(LAST_ROW), "row")),
     ] {
-        if start + (px / cell).ceil() - 1.0 > last {
+        // The crate ends a drawing that is an exact multiple of the cell size
+        // at offset 0 of the next cell, so that cell must exist too.
+        if start + (px / cell).floor() > last {
+            // A key is quoted; a phrase such as "the image's own size" is not.
+            let by = if key.contains(' ') {
+                key.to_string()
+            } else {
+                format!("'{key}'")
+            };
             return Err(value_err(format!(
-                "{at}: '{key}' makes it {px} px, which reaches past Excel's last {what}"
+                "{at}: {by} makes it {px} px, which reaches past Excel's last {what}"
             )));
         }
     }
@@ -774,7 +801,8 @@ pub struct Chartsheet {
 }
 
 /// `{name: chart}`, where each chart also names its `source` sheet and may
-/// give a `position`. `row` and `col` have no meaning on a sheet of its own.
+/// give a `position`. `row`, `col`, `width` and `height` have no meaning on a
+/// sheet of its own.
 pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Chartsheet>> {
     let Some(spec) = spec else {
         return Ok(Vec::new());
@@ -798,10 +826,16 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
         for key in CHARTSHEET_KEYS {
             chart.del_item(key).ok();
         }
-        for key in ["row", "col"] {
+        for (key, does) in [
+            ("row", "places"),
+            ("col", "places"),
+            ("width", "sizes"),
+            ("height", "sizes"),
+        ] {
             if chart.contains(key)? {
                 return Err(value_err(format!(
-                    "{at}: '{key}' places a chart on a worksheet; a chartsheet is the chart"
+                    "{at}: '{key}' {does} a chart on a worksheet; a chartsheet is the chart, \
+                     filling its tab"
                 )));
             }
         }

@@ -24,6 +24,8 @@ import pytest
 
 from rustpy_xlsxwriter import write_csv, write_worksheet
 
+from conftest import Positional
+
 pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
 np = pytest.importorskip("numpy")
@@ -42,12 +44,16 @@ def _far_timestamp():
 
 
 class _NoArrowFrame:
-    """Pandas-shaped with no usable Arrow stream: the `.values` path runs."""
+    """Pandas-shaped with no usable Arrow stream: the per-column path runs."""
 
     def __init__(self, df):
         self.columns = list(df.columns)
-        self.values = df.values
+        self.iloc = df.iloc
         self.dtypes = df.dtypes
+        self._n = len(df)
+
+    def __len__(self):
+        return self._n
 
     def __arrow_c_stream__(self, requested_schema=None):
         raise ImportError("pyarrow is not installed")
@@ -167,7 +173,7 @@ class _Dtype:
         self.kind = kind
 
 
-class _NoArrowColumns:
+class _NoArrowColumns(Positional):
     """Pandas-shaped with no Arrow stream: the per-column xlsx writer runs."""
 
     def __init__(self, data, kinds):

@@ -437,7 +437,7 @@ fn write_worksheet_content(
                 Ok(reader) => {
                     let schema = reader.schema();
                     let selected = crate::arrow_writer::select_data_columns(
-                        py,
+                        stream_obj.bind(py),
                         &schema,
                         columns,
                         &layout.note_columns.sources(),
@@ -621,7 +621,7 @@ fn write_worksheet_content(
                         url_columns,
                         &formula_cols,
                         columns,
-                        "get_column",
+                        true,
                         "to_list",
                         |dtype| Ok(polars_kind(&dtype.to_string())),
                     )?;
@@ -643,7 +643,7 @@ fn write_worksheet_content(
                         url_columns,
                         &formula_cols,
                         columns,
-                        "__getitem__",
+                        false,
                         "tolist",
                         |dtype| {
                             let kind: String = dtype.getattr("kind")?.extract()?;
@@ -917,7 +917,7 @@ fn write_worksheet_content(
                 url_columns,
                 &formula_cols,
                 columns,
-                "__getitem__",
+                false,
                 "tolist",
                 |dtype| {
                     let kind: String = dtype.getattr("kind")?.extract()?;
@@ -944,7 +944,7 @@ fn write_worksheet_content(
                 url_columns,
                 &formula_cols,
                 columns,
-                "get_column",
+                true,
                 "to_list",
                 |dtype| Ok(polars_kind(&dtype.to_string())),
             )?;
@@ -1015,6 +1015,8 @@ fn write_worksheet_content(
         column_widths,
         py,
     )?;
+    // After the row heights and column widths, which `fit_to_cell` reads.
+    layout.images.apply(worksheet)?;
 
     if let Some(password) = password {
         worksheet.protect_with_password(password);
@@ -1222,6 +1224,8 @@ where
                     if item.cast::<pyo3::types::PyList>().is_ok()
                         || item.cast::<pyo3::types::PyTuple>().is_ok()
                         || item.cast::<pyo3::types::PyDict>().is_ok()
+                        || item.cast::<pyo3::types::PySet>().is_ok()
+                        || item.cast::<pyo3::types::PyFrozenSet>().is_ok()
                     {
                         let loc = Loc::Column(headers.get(col_idx).map_or("?", String::as_str));
                         return Err(crate::cell::unwritable(
@@ -1296,7 +1300,8 @@ fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
 /// method names and how a dtype maps to a [`ScalarKind`]. Those three points
 /// are passed in so the surrounding orchestration lives in one place.
 ///
-/// - `get_column_method`: `"__getitem__"` (Pandas) or `"get_column"` (Polars)
+/// - `polars`: whether `df` is a polars frame, which reads a column with
+///   `to_series(i)` where pandas uses `iloc[:, i]`
 /// - `to_list_method`: `"tolist"` (Pandas) or `"to_list"` (Polars)
 /// - `classify_dtype`: maps one dtype object to a `ScalarKind`
 #[allow(clippy::too_many_arguments)]
@@ -1317,7 +1322,7 @@ fn write_dataframe<C>(
     url_columns: Option<&Bound<'_, PyAny>>,
     formula_cols: &[crate::formula::FormulaColumn],
     columns: Option<&Vec<String>>,
-    get_column_method: &str,
+    polars: bool,
     to_list_method: &str,
     classify_dtype: C,
 ) -> PyResult<()>
@@ -1325,8 +1330,8 @@ where
     C: Fn(&Bound<'_, PyAny>) -> PyResult<ScalarKind>,
 {
     // A pandas column name need not be a string. The header is its `str()`,
-    // as the Arrow export names the field, and the column is looked up by
-    // the name itself.
+    // as the Arrow export names the field. Columns are read by position:
+    // labels such as `True` and `1` are equal, so a label can name two.
     let keys: Vec<Bound<'_, PyAny>> = df
         .bind(py)
         .getattr("columns")?
@@ -1336,6 +1341,16 @@ where
         .iter()
         .map(|k| k.str().map(|s| s.to_string()))
         .collect::<PyResult<_>>()?;
+    let frame = df.bind(py);
+    let column = |i: usize| -> PyResult<Bound<'_, PyAny>> {
+        if polars {
+            frame.call_method1("to_series", (i,))
+        } else {
+            frame
+                .getattr("iloc")?
+                .get_item((pyo3::types::PySlice::full(py), i))
+        }
+    };
     let selected =
         crate::helpers::select_indices(&all_headers, columns, &layout.note_columns.sources())?;
     // Each output column with its position in the frame, which is where its
@@ -1386,8 +1401,7 @@ where
     for (frame_idx, header) in &picked {
         check_dtype(header, &dtypes_list[*frame_idx])?;
         col_kinds.push(classify_dtype(&dtypes_list[*frame_idx])?);
-        let col_series = df.call_method1(py, get_column_method, (&keys[*frame_idx],))?;
-        col_lists.push(col_series.call_method0(py, to_list_method)?);
+        col_lists.push(column(*frame_idx)?.call_method0(to_list_method)?.unbind());
     }
 
     *data_rows = nrows as u32;
@@ -1430,11 +1444,9 @@ where
 
     for (col, source) in layout.note_columns.resolve(final_headers, py)? {
         let pos = all_headers.iter().position(|h| h == source);
-        let key = &keys[pos.expect("checked by select_indices")];
-        let texts = df
-            .call_method1(py, get_column_method, (key,))?
-            .call_method0(py, to_list_method)?;
-        for (row, text) in texts.bind(py).try_iter()?.enumerate() {
+        let texts =
+            column(pos.expect("checked by select_indices"))?.call_method0(to_list_method)?;
+        for (row, text) in texts.try_iter()?.enumerate() {
             let row = layout.first_data_row() + row as u32;
             crate::notes::insert_py(worksheet, row, col, &text?)?;
         }

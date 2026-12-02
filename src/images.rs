@@ -104,6 +104,17 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
             "images[{index}]: 'keep_aspect_ratio' only applies with 'fit_to_cell'"
         )));
     }
+    if fit_to_cell {
+        // The crate sizes a fitted image from its cell and drops any scale.
+        for key in ["scale", "scale_x", "scale_y"] {
+            if map.contains(key)? {
+                return Err(value_err(format!(
+                    "images[{index}]: '{key}' does nothing with 'fit_to_cell', which sizes \
+                     the image to its cell"
+                )));
+            }
+        }
+    }
 
     let row = opt(map, "row")?.unwrap_or(0);
     let col = opt(map, "col")?.unwrap_or(0);
@@ -117,26 +128,22 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
             size(image.height(), image.height_dpi(), scale_y),
         )
     };
+    // The key that set the size on this axis, for the error.
+    let key = |axis: &'static str| -> PyResult<&'static str> {
+        Ok(if map.contains(axis)? {
+            axis
+        } else if map.contains("scale")? {
+            "scale"
+        } else {
+            "the image's own size"
+        })
+    };
     crate::charts::check_extent(
         &at,
         row,
         col,
-        (
-            if map.contains("scale_x")? {
-                "scale_x"
-            } else {
-                "scale"
-            },
-            width,
-        ),
-        (
-            if map.contains("scale_y")? {
-                "scale_y"
-            } else {
-                "scale"
-            },
-            height,
-        ),
+        (key("scale_x")?, width),
+        (key("scale_y")?, height),
     )?;
 
     Ok(Placed {
@@ -178,7 +185,8 @@ impl Images {
         Ok(Images(out))
     }
 
-    /// Applied before the data, with the rest of the layout.
+    /// Applied after the data and the column widths, autofit included, so a
+    /// `fit_to_cell` image takes its cell's final size.
     ///
     /// An image is a drawing anchored to a cell rather than a cell write, so
     /// constant-memory mode has nothing to revisit and the sheet keeps it.

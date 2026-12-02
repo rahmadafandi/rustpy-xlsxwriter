@@ -255,7 +255,8 @@ def write_worksheet(
             rename once the workbook is complete, so a write that fails
             part-way leaves the old file untouched.
         sheet_name: Worksheet name (default ``"Sheet1"``).
-            Must be ≤ 31 chars; cannot contain ``[ ] : * ? / \\``.
+            Must be ≤ 31 chars (an emoji counts as two); cannot contain
+            ``[ ] : * ? / \\`` or start or end with ``'``.
         password: Optional password for sheet protection. Not encryption:
             the data stays readable, and the protection is easily removed.
         freeze_row: Freeze panes above this row number.
@@ -278,8 +279,8 @@ def write_worksheet(
         banded_rows: Background colour shaded onto every other data row.
         autofilter: Add filter dropdowns over the header row and its data.
             ``True`` adds the buttons alone. A dict also filters, by column:
-            a list keeps the rows holding one of its values (``None`` for
-            blanks, and for the ``na_rep`` text when set), ``{"region": ["North", "South"]}``; a condition dict
+            a list keeps the rows holding one of its values (``None`` or NaN
+            for blanks, and for the ``na_rep`` text when set), ``{"region": ["North", "South"]}``; a condition dict
             keeps the rows it matches, ``{"amount": {"criteria": ">",
             "value": 100}}``, with an optional second condition under
             ``"and"`` or ``"or"``. Criteria: ``==``, ``!=``, ``>``, ``>=``,
@@ -290,8 +291,9 @@ def write_worksheet(
             a sheet with filter conditions is written buffered rather than in
             constant memory. A condition on a ``formula_columns`` column
             raises: its value is unknown until Excel calculates it. So does
-            one on a column holding dates, times or booleans, which the
-            hidden rows cannot be matched against.
+            one on a column holding dates, times or booleans, whose cells
+            cannot be matched, unless it picks only blanks (``[None]``) or
+            non-blanks (``{"criteria": "!=", "value": " "}``).
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -450,9 +452,12 @@ def write_worksheet(
             ``keep_aspect_ratio``, ``alt_text`` and ``url``. Images are placed
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
-            once. A scale must be finite and above 0, and a drawing (image,
-            textbox, button, chart or note) placed or sized past Excel's last
-            row or column raises ``ValueError``.
+            once. A scale must be finite and above 0, and is refused with
+            ``fit_to_cell``, which sizes the image to its cell's final height
+            and width (after ``row_heights``, ``column_widths`` and
+            ``autofit``). A drawing (image, textbox, button, chart or note)
+            placed or sized past Excel's last row or column raises
+            ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
             placed by 0-based ``row`` and ``col`` like images::
 
@@ -572,6 +577,8 @@ def write_worksheet(
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.
+        TypeError: ``records`` is a pandas or polars object that is not a
+            DataFrame, such as a ``Series`` or a ``LazyFrame``.
         OSError: File system error while writing.
 
     Examples:
@@ -807,9 +814,12 @@ def write_worksheets(
             ``keep_aspect_ratio``, ``alt_text`` and ``url``. Images are placed
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
-            once. A scale must be finite and above 0, and a drawing (image,
-            textbox, button, chart or note) placed or sized past Excel's last
-            row or column raises ``ValueError``.
+            once. A scale must be finite and above 0, and is refused with
+            ``fit_to_cell``, which sizes the image to its cell's final height
+            and width (after ``row_heights``, ``column_widths`` and
+            ``autofit``). A drawing (image, textbox, button, chart or note)
+            placed or sized past Excel's last row or column raises
+            ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
             placed by 0-based ``row`` and ``col`` like images::
 
@@ -922,7 +932,8 @@ def write_worksheets(
             so ``autofilter`` alongside it raises. A sheet with a table is
             written buffered rather than in constant memory.
         chartsheets: Sheets that are only a chart, keyed by tab name. Each
-            is a ``charts`` entry without ``row`` and ``col``, plus
+            is a ``charts`` entry without ``row``, ``col``, ``width`` and
+            ``height`` (the chart fills its tab), plus
             ``source``, the data sheet it reads, and an optional
             ``position``, its 0-based place among all the sheets (left out,
             it goes after them)::
@@ -935,6 +946,8 @@ def write_worksheets(
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.
+        TypeError: A sheet's data is a pandas or polars object that is not a
+            DataFrame, such as a ``Series`` or a ``LazyFrame``.
         OSError: File system error while writing.
 
     Examples:
@@ -1004,6 +1017,10 @@ def write_csv(
         inf_value: Text written for ``inf``; ``-inf`` gets the same text with a
             ``-`` in front, matching Excel's own ``INF``/``-INF``.
 
+    Raises:
+        TypeError: ``records`` is a pandas or polars object that is not a
+            DataFrame, such as a ``Series`` or a ``LazyFrame``.
+
     Examples:
         >>> write_csv([{"Name": "Alice", "Age": 30}], "out.csv")
     """
@@ -1016,7 +1033,9 @@ def write_csv(
 def validate_sheet_name(name: str) -> bool:
     """Check whether *name* is a valid Excel sheet name.
 
-    Rules: ≤ 31 characters, no ``[ ] : * ? / \\``, not empty.
+    Rules: not empty, ≤ 31 characters counted as Excel does (an emoji counts
+    as two), no ``[ ] : * ? / \\``, and no ``'`` at the start or end. The
+    writers raise ``ValueError`` for a name this returns ``False`` for.
 
     Examples:
         >>> validate_sheet_name("Sheet1")

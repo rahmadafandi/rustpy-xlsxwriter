@@ -19,8 +19,44 @@ xlsx output only; CSV keeps the instant and writes its offset.
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime
 from typing import Any, List, Optional
+
+
+def frame_kind(obj: Any) -> Optional[str]:
+    """Return ``"pandas"`` or ``"polars"`` for a DataFrame of that library, else ``None``.
+
+    Matched with ``isinstance``, so a subclass (``geopandas.GeoDataFrame``,
+    ``class MyDF(pd.DataFrame)``) counts. A library that is not imported
+    cannot have made ``obj``, so it is never imported here.
+    """
+    for library in ("polars", "pandas"):
+        module = sys.modules.get(library)
+        frame_type = getattr(module, "DataFrame", None)
+        if frame_type is not None and isinstance(obj, frame_type):
+            return library
+    return None
+
+
+def refuse_unsupported(obj: Any) -> None:
+    """Raise ``TypeError`` for a pandas or polars object that is not a DataFrame.
+
+    A ``Series`` or ``LazyFrame`` would otherwise reach a write path built
+    for a DataFrame and fail there with an ``AttributeError``.
+    """
+    if frame_kind(obj) is not None:
+        return
+    for cls in type(obj).__mro__:
+        library = cls.__module__.split(".")[0]
+        if library in ("pandas", "polars"):
+            name = type(obj).__name__
+            hint = {"Series": " Call .to_frame() first.", "LazyFrame": " Call .collect() first."}
+            raise TypeError(
+                f"cannot write a {library} {name}: the data must be a pandas or polars "
+                "DataFrame, an Arrow table or stream, or an iterable of dicts."
+                + hint.get(cls.__name__, "")
+            )
 
 
 def local_wall_clock(frame: Any, names: Optional[List[str]] = None) -> Any:
@@ -35,7 +71,7 @@ def local_wall_clock(frame: Any, names: Optional[List[str]] = None) -> Any:
     nor a pandas DataFrame, so the caller can say why it cannot write it.
     Without ``names``, such an object is returned unchanged.
     """
-    library = type(frame).__module__.split(".")[0]
+    library = frame_kind(frame)
     if library == "polars":
         return _polars(frame, names)
     if library == "pandas":
@@ -52,11 +88,11 @@ def arrow_ready(frame: Any) -> Any:
     the same cells. The Rust writer calls this before every Arrow export,
     for xlsx and CSV alike; anything else comes back untouched.
     """
-    if type(frame).__module__.split(".")[0] != "polars":
+    if frame_kind(frame) != "polars":
         return frame
     import polars as pl
 
-    if not isinstance(frame, pl.DataFrame) or pl.Null not in frame.dtypes:
+    if pl.Null not in frame.dtypes:
         return frame
     return frame.with_columns(pl.col(pl.Null).cast(pl.String))
 

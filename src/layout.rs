@@ -41,7 +41,7 @@ pub struct SheetLayout {
     pub autofilter: bool,
     /// Filter conditions by column name; see [`crate::filter`]. Applied with
     /// the autofilter, and they need the sheet buffered.
-    pub filters: Vec<(String, rust_xlsxwriter::FilterCondition)>,
+    pub filters: Vec<crate::filter::Filter>,
     /// Columns a filter condition cannot be applied to; filled as the data is
     /// written and checked in [`SheetLayout::apply_autofilter`].
     pub unfilterable: crate::filter::Unfilterable,
@@ -119,7 +119,6 @@ impl SheetLayout {
         self.page.apply(worksheet)?;
         self.view.apply(worksheet);
         self.outline.apply_rows(worksheet)?;
-        self.images.apply(worksheet)?;
         self.textboxes.apply(worksheet)?;
         self.buttons.apply(worksheet)?;
         // Row options before any row is written: constant-memory mode
@@ -169,7 +168,7 @@ impl SheetLayout {
     /// rows that do not match by reading each cell's cached result, and a
     /// formula's is blank until Excel recalculates, so every row would hide.
     pub fn check_filters(&self, formula_cols: &[crate::formula::FormulaColumn]) -> PyResult<()> {
-        for (column, _) in &self.filters {
+        for crate::filter::Filter { column, .. } in &self.filters {
             if formula_cols.iter().any(|fc| &fc.header == column) {
                 return Err(value_err(format!(
                     "autofilter: '{column}' is a formula column, whose value is not known until \
@@ -202,16 +201,21 @@ impl SheetLayout {
                 (headers.len() - 1) as u16,
             )
             .map_err(xlsx_err)?;
-        for (column, condition) in &self.filters {
+        for crate::filter::Filter {
+            column,
+            condition,
+            blanks,
+        } in &self.filters
+        {
             let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
                 continue;
             };
-            if self.unfilterable.has(col) {
+            if !blanks && self.unfilterable.has(col) {
                 return Err(value_err(format!(
-                    "autofilter: '{column}' holds dates, times or booleans, which the rows \
-                     hidden at save cannot be matched against, so a condition on it would \
-                     hide every row; filter on a number or text column, or use \
-                     autofilter=True"
+                    "autofilter: '{column}' holds dates, times or booleans, and a condition \
+                     cannot match date/bool cells, so it would hide those rows; filter on a \
+                     number or text column, pick only blanks (None) or non-blanks \
+                     ({{\"criteria\": \"!=\", \"value\": \" \"}}), or use autofilter=True"
                 )));
             }
             worksheet

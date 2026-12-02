@@ -138,18 +138,40 @@ def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
     assert first.read_text() == ""
 
 
-def test_a_failed_write_to_a_new_path_written_in_place_leaves_no_file(tmp_path):
-    # So long a name that the sibling temporary would pass NAME_MAX, which
-    # sends the write in place.
-    target = tmp_path / ("x" * 240 + ".csv")
+@pytest.mark.parametrize(
+    "name",
+    # The temporary's name comes from the target's: a long one used to pass
+    # NAME_MAX and a non-UTF-8 one was refused, and both went in place, where
+    # the failure emptied the old file.
+    [b"a" * 246 + b".csv", b"caf\xe9.csv"],
+    ids=["250-bytes", "non-utf8"],
+)
+def test_the_old_file_survives_whatever_its_name(tmp_path, name):
+    path = tmp_path / os.fsdecode(name)
+    path.write_text("OLD CONTENT")
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(path))
+    assert path.read_text() == "OLD CONTENT"
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+    write_csv(ROWS, str(path))
+    assert path.read_text() == "a,b\n1,2\n"
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
+def test_a_failed_write_whose_destination_vanished_keeps_the_link(tmp_path):
+    """The destination a dangling symlink got is removed through the link's
+    target. Once that cannot be resolved, the link itself must stay."""
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    link.symlink_to(real)
 
     def rows():
-        yield {"a": 1}
-        raise RuntimeError("boom")
+        yield from BIG
+        real.unlink()
+        yield {"a": 1, "UNKNOWN": 2}
 
-    with pytest.raises(RuntimeError, match="boom"):
-        write_csv(rows(), str(target))
-    assert not target.exists()
+    with pytest.raises(ValueError):
+        write_csv(rows(), str(link))
+    assert link.is_symlink()
 
 
 def test_a_failed_write_through_a_dangling_symlink_removes_what_it_made(tmp_path):

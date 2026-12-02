@@ -178,3 +178,9 @@ def test_every_sheet_option_reaches_the_store():
     writer.sheet("S", ROWS, **{name: 1 for name in options})
 
     assert set(writer._per_sheet) == set(options)
+
+
+def test_vba_project_points_at_an_xlsm_target(tmp_path):
+    f = FastExcel(str(tmp_path / "m.csv"), vba_project="vbaProject.bin").sheet("S", ROWS)
+    with pytest.warns(UserWarning, match=r"an Excel '\.xlsm' target"):
+        f.save()

@@ -52,7 +52,8 @@ which should raise rather than be replaced, a file owned by another user or
 group, which would become yours, and a FIFO or a device such as
 `/dev/stdout`, which have nothing to rename. For those a failure part-way
 empties a regular file, since a truncated CSV reads as a complete export with
-fewer rows, and leaves a FIFO or device alone. The name itself is never
+fewer rows, and leaves a FIFO or device alone: the error is raised, and the
+rows it already received are not sent a second time. The name itself is never
 removed, so a symlink stays a symlink and another user's file stays theirs.
 
 A buffer such as `io.BytesIO` gets the whole file in one `write()` call, so

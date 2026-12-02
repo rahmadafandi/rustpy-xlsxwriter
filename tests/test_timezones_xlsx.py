@@ -21,7 +21,7 @@ import pytest
 from openpyxl.utils.datetime import from_excel
 
 from rustpy_xlsxwriter import FastExcel, write_csv, write_worksheet, write_worksheets
-from rustpy_xlsxwriter._timezones import local_wall_clock
+from rustpy_xlsxwriter._timezones import arrow_ready, frame_kind, local_wall_clock
 
 pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
@@ -139,6 +139,13 @@ def test_raw_arrow_stream_with_an_aware_column_raises(tmp_path):
         write_worksheet(table, str(tmp_path / "out.xlsx"))
 
 
+def test_raw_arrow_stream_with_a_dictionary_aware_column_raises(tmp_path):
+    """It used to be written with its UTC wall clock."""
+    column = pa.array([UTC_NOON], type=pa.timestamp("us", tz="Asia/Jakarta")).dictionary_encode()
+    with pytest.raises(ValueError, match=r"column 't' is timezone-aware \(Asia/Jakarta\)"):
+        write_worksheet(pa.table({"t": column}), str(tmp_path / "out.xlsx"))
+
+
 def test_raw_arrow_stream_fixed_with_local_timestamp(tmp_path):
     import pyarrow.compute as pc
 
@@ -198,3 +205,28 @@ def test_other_objects_pass_through_or_report_none():
     table = pa.table({"t": [1]})
     assert local_wall_clock(table) is table
     assert local_wall_clock(table, ["t"]) is None
+
+
+class _PandasSubclass(pd.DataFrame):
+    pass
+
+
+class _PolarsSubclass(pl.DataFrame):
+    pass
+
+
+def test_frame_kind_counts_subclasses():
+    assert frame_kind(_PandasSubclass({"a": [1]})) == "pandas"
+    assert frame_kind(_PolarsSubclass({"a": [1]})) == "polars"
+    assert frame_kind(pa.table({"a": [1]})) is None
+    assert frame_kind([{"a": 1}]) is None
+
+
+def test_dataframe_subclass_writes_the_local_wall_clock(tmp_path):
+    assert _values(tmp_path, _PandasSubclass(_frames()["pandas-tz-dtype"])) == [[1, LOCAL]]
+    assert _values(tmp_path, _PolarsSubclass(_frames()["polars"])) == [[1, LOCAL]]
+
+
+def test_polars_subclass_null_column_is_made_arrow_ready():
+    frame = _PolarsSubclass({"a": [1], "n": [None]})
+    assert arrow_ready(frame).schema["n"] == pl.String

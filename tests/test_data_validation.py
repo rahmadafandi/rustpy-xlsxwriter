@@ -177,6 +177,15 @@ def test_between_needs_max(tmp_path):
         )
 
 
+@pytest.mark.parametrize("criteria", ["between", "not_between"])
+def test_min_above_max_is_refused(tmp_path, criteria):
+    with pytest.raises(ValueError, match=r"'min' \(1\) of a 'whole_number' rule is above 'max' \(0\)"):
+        _validations(
+            tmp_path,
+            {"qty": {"type": "whole_number", "criteria": criteria, "min": 1, "max": 0}},
+        )
+
+
 def test_must_be_a_dict(tmp_path):
     with pytest.raises(ValueError, match="must be a dict keyed by column name"):
         _validations(tmp_path, ["status"])

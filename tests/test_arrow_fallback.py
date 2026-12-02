@@ -17,6 +17,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
 
+from conftest import Positional
+
 
 class _Series:
     def __init__(self, values):
@@ -43,7 +45,7 @@ class _Dtype:
         }[self.kind]
 
 
-class _BrokenArrowFrame:
+class _BrokenArrowFrame(Positional):
     """Pandas-shaped, and its Arrow stream raises like pandas without pyarrow."""
 
     def __init__(self, data, kinds):

@@ -65,21 +65,29 @@ fn hard_linked(_: &std::fs::Metadata) -> bool {
 
 /// A sibling path for the temporary file. It must share the directory, since
 /// `rename` is only atomic within one filesystem. The pid and a counter keep
-/// two concurrent writes to one target apart.
+/// two concurrent writes to one target apart, so the name taken from the
+/// target is only a readable hint: a non-UTF-8 one is taken lossily, and a
+/// long one is cut so the whole name stays within NAME_MAX (255 bytes).
 fn temp_path_for(path: &Path) -> Option<PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+    const NAME_MAX: usize = 255;
 
-    let name = path.file_name()?.to_str()?;
+    let name = path.file_name()?.to_string_lossy();
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    Some(dir.join(format!(
-        ".{name}.{}.{}.tmp",
+    let suffix = format!(
+        ".{}.{}.tmp",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
-    )))
+    );
+    let mut keep = name.len().min(NAME_MAX - 1 - suffix.len());
+    while !name.is_char_boundary(keep) {
+        keep -= 1;
+    }
+    Some(dir.join(format!(".{}{suffix}", &name[..keep])))
 }
 
 /// A temporary file standing in for `target`, or `None` when one cannot: the

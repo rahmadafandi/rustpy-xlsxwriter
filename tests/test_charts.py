@@ -87,13 +87,13 @@ def test_ranges_follow_header_row(tmp_path):
 
 
 def test_no_data_rows_writes_no_chart(tmp_path):
-    with pytest.warns(UserWarning, match=r"charts\[0\]: the sheet has no data rows, chart skipped"):
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': the sheet has no data rows, chart skipped"):
         path = _write(tmp_path, [COLUMN], rows=pd.DataFrame({"q1": []}))
     assert not _has_chart(path)
 
 
 def test_no_data_rows_still_checks_the_columns(tmp_path):
-    with pytest.warns(UserWarning, match="unknown column 'nope', chart skipped"):
+    with pytest.warns(UserWarning, match="on sheet 'Sheet1': unknown column 'nope', chart skipped"):
         _write(tmp_path, [{"type": "line", "series": ["nope"]}], rows=[])
 
 
@@ -211,7 +211,7 @@ def test_two_charts(tmp_path):
 
 def test_unknown_series_column_warns_and_skips_the_chart(tmp_path):
     """A chart missing a series would draw a misleading picture."""
-    with pytest.warns(UserWarning, match=r"charts\[0\]: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, [{"type": "column", "series": ["nope"]}])
     assert not _has_chart(path)
 
@@ -323,3 +323,28 @@ def test_an_unplaced_chart_steps_past_one_placed_by_row_only(tmp_path):
     drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
     rows = sorted(int(r) for r in re.findall(r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>", drawing))
     assert rows == [0, 16]
+
+
+@pytest.mark.parametrize("columns", [16378, 16383])
+def test_a_default_place_off_a_wide_sheet_warns_and_skips(tmp_path, columns):
+    row = {f"c{i}": i for i in range(columns)}
+    path = tmp_path / "wide.xlsx"
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': its default place"):
+        write_worksheet([row], str(path), charts=[{"type": "column", "series": ["c0"]}])
+    assert not _has_chart(path)
+
+
+def test_an_explicit_place_off_the_sheet_is_still_refused(tmp_path):
+    with pytest.raises(ValueError, match="reaches past Excel's last column"):
+        _write(tmp_path, [{**COLUMN, "row": 0, "col": 16380}])
+
+
+def test_the_chart_warnings_name_the_sheet():
+    import io
+
+    with pytest.warns(UserWarning, match="on sheet 'B': the sheet has no data rows"):
+        write_worksheets(
+            [("A", ROWS), ("B", pd.DataFrame({"q1": []}))],
+            io.BytesIO(),
+            charts={"B": [COLUMN]},
+        )

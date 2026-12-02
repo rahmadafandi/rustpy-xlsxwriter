@@ -14,6 +14,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
+from conftest import Positional
+
 NEAR_END = 1_048_573  # header on row 1,048,574; data rows 1,048,575-1,048,576
 
 
@@ -29,7 +31,7 @@ class _Dtype:
     kind = "i"
 
 
-class _NoArrowFrame:
+class _NoArrowFrame(Positional):
     """Pandas-shaped with no Arrow stream, so the per-column writer runs."""
 
     def __init__(self, data):
@@ -134,7 +136,7 @@ def test_formula_columns_count_towards_the_column_limit(tmp_path):
 # --- an Arrow stream that breaks after rows are written ------------------
 
 
-class _StreamBreaksLater:
+class _StreamBreaksLater(Positional):
     """Writes some batches, then fails, and also offers the fallback
     accessors. Falling back at that point would write every row again over
     rows already flushed, so the error has to propagate."""

@@ -5,6 +5,7 @@ sheet out of constant-memory mode the way a row group has to — asserted
 below, since that was worth confirming rather than assuming.
 """
 
+import re
 import struct
 import zipfile
 import zlib
@@ -264,5 +265,67 @@ def test_an_image_past_excels_limits_is_refused(tmp_path, image, match):
         _write(tmp_path, images=[{"data": _png(), **image}])
 
 
-def test_a_fitted_image_is_not_sized_by_its_scale(tmp_path):
-    _write(tmp_path, images=[{"data": _png(), "scale": 1e9, "fit_to_cell": True}])
+@pytest.mark.parametrize("key", ["scale", "scale_x", "scale_y"])
+def test_a_scale_with_fit_to_cell_is_refused(tmp_path, key):
+    with pytest.raises(ValueError, match=f"'{key}' does nothing with 'fit_to_cell'"):
+        _write(tmp_path, images=[{"data": _png(), key: 0.25, "fit_to_cell": True}])
+
+
+@pytest.mark.parametrize(
+    "image, match",
+    [
+        # Only scale_x given: the height is the image's own.
+        ({"data": _png(8, 40), "row": 1_048_575, "scale_x": 2}, "the image's own size makes it"),
+        ({"data": _png(8, 40), "row": 1_048_575}, "the image's own size makes it"),
+        ({"data": _png(8, 40), "row": 1_048_575, "scale": 1}, "'scale' makes it"),
+    ],
+)
+def test_the_size_error_names_what_set_the_size(tmp_path, image, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, images=[image])
+
+
+FIT = {"data": _png(), "fit_to_cell": True, "keep_aspect_ratio": False}
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        # Exact multiples of the cell end at offset 0 of the next cell.
+        {"data": _png(128, 40), "row": 1_048_573, "col": 16_382},
+        {"data": _png(64, 20), "row": 1_048_575, "col": 16_383},
+    ],
+)
+def test_an_exact_multiple_of_the_cell_past_the_edge_is_refused(tmp_path, image):
+    with pytest.raises(ValueError, match="reaches past Excel's last"):
+        _write(tmp_path, images=[image])
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        {"data": _png(127, 39), "row": 1_048_573, "col": 16_382},
+        {**FIT, "row": 1_048_575, "col": 16_383},
+    ],
+)
+def test_a_drawing_that_ends_in_the_last_cell_is_allowed(tmp_path, image):
+    _write(tmp_path, images=[image])
+
+
+def _extent(path):
+    drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
+    cx, cy = re.search(r'<a:ext cx="(\d+)" cy="(\d+)"', drawing).groups()
+    return int(cx) // 9525, int(cy) // 9525
+
+
+def test_fit_to_cell_takes_the_row_height_and_column_width(tmp_path):
+    path = _write(tmp_path, images=[FIT], row_heights={0: 60}, column_width=40)
+    assert _extent(path) == (285, 80)
+
+
+def test_fit_to_cell_takes_the_autofit_width(tmp_path):
+    rows = [{"revenue": "a long piece of text to widen the column"}]
+    path = tmp_path / "n.xlsx"
+    write_worksheet(rows, str(path), images=[FIT], autofit=True)
+    width, height = _extent(path)
+    assert width > 200 and height == 20

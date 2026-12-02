@@ -28,6 +28,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        crate::utils::refuse_unsupported_data(&ob)?;
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
         }

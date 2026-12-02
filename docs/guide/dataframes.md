@@ -17,7 +17,8 @@ FastExcel("polars.xlsx").sheet("Data", df_pl).save()
 ```
 
 A pandas index is not written, for xlsx as for CSV: only the columns are.
-To keep it, make it a column first:
+A data column that shares the index's name is still written. To keep the
+index, make it a column first:
 
 ```python
 FastExcel("totals.xlsx").sheet("Data", df.groupby("region").sum().reset_index()).save()
@@ -26,6 +27,10 @@ FastExcel("totals.xlsx").sheet("Data", df.groupby("region").sum().reset_index())
 Earlier versions wrote a named index (such as the one `groupby` leaves) as an extra
 last column, unless another column's type sent the frame down the slower
 column-by-column path, which left it out.
+
+This applies to a pandas DataFrame only. A pyarrow `Table` made with
+`pa.Table.from_pandas` lists the index among its columns, and they are
+written, or picked with `columns`, like any other.
 
 ## Selecting columns
 

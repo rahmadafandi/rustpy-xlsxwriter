@@ -14,6 +14,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, Format, write_csv, write_worksheet, write_worksheets
 
+from conftest import Positional
+
 RECORDS = [
     {"id": 1, "name": "a", "score": 1.5},
     {"id": 2, "name": "b", "score": 2.5},
@@ -39,7 +41,7 @@ class _Dtype:
         self.kind = kind
 
 
-class _NoArrowFrame:
+class _NoArrowFrame(Positional):
     """Pandas-shaped with no Arrow stream, so the per-column writer runs."""
 
     def __init__(self, data, kinds):

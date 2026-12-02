@@ -92,6 +92,12 @@ def test_the_wrong_number_of_thresholds_is_refused():
         _write({"score": {"type": "icon_set", "icons": "3_arrows", "thresholds": [1, 2, 3]}})
 
 
+def test_a_bool_threshold_is_refused():
+    with pytest.raises(ValueError, match="'thresholds' must be numbers, not True"):
+        _write({"score": {"type": "icon_set", "icons": "3_arrows", "thresholds": [True, 10],
+                          "threshold_type": "number"}})
+
+
 def test_an_unknown_icon_set_is_refused():
     with pytest.raises(ValueError, match="unknown icon set '3_unicorns'"):
         _write({"score": {"type": "icon_set", "icons": "3_unicorns"}})

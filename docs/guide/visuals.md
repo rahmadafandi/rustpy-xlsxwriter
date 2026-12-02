@@ -85,8 +85,9 @@ call is, so a chart can open the workbook ahead of its data:
 )
 ```
 
-`chart` takes every key of a `charts` entry except `row` and `col`, and
-`source` names the data sheet it reads. `write_worksheets` takes the same as
+`chart` takes every key of a `charts` entry except `row`, `col`, `width` and
+`height`, which raise `ValueError` since the chart fills its tab, and `source`
+names the data sheet it reads. `write_worksheets` takes the same as
 `chartsheets={"Overview": {"source": "Sales", "position": 0, ...}}`, where a
 missing `position` puts the tab after the data sheets. A column the source
 lacks, or a source with no data rows, raises `ValueError`, since the tab would
@@ -153,12 +154,17 @@ An image is placed by `row`/`col` rather than by column name, since it floats
 above the grid. Give it a `path` or raw `data` — the second is what a web
 handler has, a logo already in memory. Identical images are stored once.
 Neither costs constant-memory mode. `scale`, `scale_x` and `scale_y` must be
-finite and above 0. Two images at the same `row`/`col` raise
-`ValueError`; so do two textboxes, or two buttons.
+finite and above 0. `fit_to_cell` sizes the image to its cell as the sheet
+finally has it, after `row_heights`, `column_width(s)` and `autofit`, so a
+scale key alongside it raises `ValueError`. Two images at the same `row`/`col`
+raise `ValueError`; so do two textboxes, or two buttons.
 
 A chart, image, textbox, button or note that starts or reaches past Excel's
 last row or column raises `ValueError` naming the key that put it there. The
-far corner is counted in default-sized cells (64 × 20 px).
+far corner is counted in default-sized cells (64 × 20 px), and a size that is
+an exact multiple of the cell counts as reaching into the next one, since that
+is where Excel's file ends it. A chart left unplaced, whose default place runs
+off a very wide or long sheet, is skipped with a warning instead.
 
 ## Textboxes
 

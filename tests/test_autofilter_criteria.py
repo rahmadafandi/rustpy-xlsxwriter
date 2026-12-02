@@ -213,3 +213,63 @@ def test_a_condition_on_a_date_or_bool_column_is_refused(kind, spec):
     """The crate hides at save every row whose cell is a date or a bool."""
     with pytest.raises(ValueError, match="dates, times or booleans"):
         _write(spec, rows=_dated(kind))
+
+
+def _dated_with_blank(kind):
+    from datetime import date
+
+    # Not last: openpyxl does not see an empty last row.
+    cols = {"d": [date(2024, 1, 2), None, date(2024, 1, 3)], "b": [True, None, False]}
+    if kind == "records":
+        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+    return pytest.importorskip(kind).DataFrame(cols)
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars"])
+@pytest.mark.parametrize(
+    ("spec", "hidden"),
+    [({"d": [None]}, [2, 4]), ({"d": [float("nan")]}, [2, 4]), ({"b": [None]}, [2, 4]),
+     ({"d": {"criteria": "!=", "value": " "}}, [3]),
+     ({"b": {"criteria": "not_equal_to", "value": " "}}, [3])],
+)
+def test_blanks_or_non_blanks_on_a_date_or_bool_column_are_allowed(kind, spec, hidden):
+    """The crate matches blanks and non-blanks against date and bool cells."""
+    assert _hidden(_write(spec, rows=_dated_with_blank(kind))) == hidden
+
+
+def test_a_text_list_on_a_mixed_text_and_date_column_names_the_real_problem():
+    with pytest.raises(ValueError, match="cannot match date/bool cells"):
+        _write({"d": ["x"]}, rows=_dated("records"))
+
+
+def test_non_blanks_joined_with_another_condition_is_still_refused():
+    spec = {"d": {"criteria": "!=", "value": " ", "and": {"criteria": "<", "value": 5}}}
+    with pytest.raises(ValueError, match="cannot match date/bool cells"):
+        _write(spec, rows=_dated("records"))
+
+
+def test_nan_in_a_list_means_missing():
+    """A NaN cell is written as na_rep, so NaN picks blanks and that text."""
+    import numpy as np
+
+    rows = [{"n": 1.0}, {"n": float("nan")}, {"n": 3.0}]
+    assert _hidden(_write({"n": [np.nan]}, rows=rows)) == [2, 4]
+    assert _hidden(_write({"n": [float("nan"), 3.0]}, rows=rows, na_rep="-")) == [2]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_condition_value_is_refused(value):
+    with pytest.raises(ValueError, match="use a finite number"):
+        _write({"amount": {"criteria": "<", "value": value}})
+
+
+def test_an_int_past_2_53_is_matched_as_the_text_it_is_written_as():
+    import numpy as np
+
+    big = 2**53 + 1
+    rows = [{"n": big}, {"n": 2}, {"n": 2**70}]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert _hidden(_write({"n": [big]}, rows=rows)) == [3, 4]
+        assert _hidden(_write({"n": [np.uint64(big), 2**70]}, rows=rows)) == [3]
+        assert _hidden(_write({"n": [2]}, rows=rows)) == [2, 4]

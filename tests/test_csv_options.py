@@ -33,9 +33,21 @@ class _Series:
     def to_list(self):
         return self._values
 
+    tolist = to_list
+
+
+class _ILoc:
+    def __init__(self, data):
+        self._cols = list(data.values())
+
+    def __getitem__(self, key):
+        rows, col = key
+        assert rows == slice(None)
+        return _Series(self._cols[col])
+
 
 class _PandasLike:
-    """Reaches the ``.values`` branch: Arrow advertised, Arrow unavailable."""
+    """Reaches the pandas branch: Arrow advertised, Arrow unavailable."""
 
     def __init__(self, data):
         self._data = data
@@ -45,8 +57,11 @@ class _PandasLike:
         raise ImportError("`Import pyarrow` failed.")
 
     @property
-    def values(self):
-        return [list(row) for row in zip(*self._data.values())]
+    def iloc(self):
+        return _ILoc(self._data)
+
+    def __len__(self):
+        return len(next(iter(self._data.values())))
 
 
 class _PolarsLike(_PandasLike):
@@ -55,11 +70,8 @@ class _PolarsLike(_PandasLike):
     def get_column(self, name):
         return _Series(self._data[name])
 
-    def __len__(self):
-        return len(next(iter(self._data.values())))
-
     @property
-    def values(self):  # pragma: no cover - must not be reached
+    def iloc(self):  # pragma: no cover - must not be reached
         raise AssertionError("polars frames must go through get_column")
 
 
@@ -194,11 +206,11 @@ def test_builder_rejects_unknown_column():
 # --- delimiter --------------------------------------------------------------
 
 
-class _NoArrow:
-    """A frame whose Arrow stream fails, so the Pandas `.values` path runs."""
+class _NoArrow(_PandasLike):
+    """A frame whose Arrow stream fails, so the Pandas path runs."""
 
-    columns = ["a;b"]
-    values = [["x;y"]]
+    def __init__(self):
+        super().__init__({"a;b": ["x;y"]})
 
     def __arrow_c_stream__(self, requested_schema=None):
         raise RuntimeError("no arrow")
@@ -317,3 +329,58 @@ def test_na_rep_fills_a_one_column_null():
 
 def test_two_empty_columns_are_left_bare():
     assert _csv([{"a": "", "b": None}]) == b"a,b\n,\n"
+
+
+# --- column types on every path ---------------------------------------------
+
+
+def test_uint64_past_i64_is_written_unsigned_on_arrow():
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    np = pytest.importorskip("numpy")
+    big = [2**64 - 1, 2**63]
+    want = b"x\n18446744073709551615\n9223372036854775808\n"
+    assert _csv(pd.DataFrame({"x": np.array(big, dtype="uint64")})) == want
+    assert _csv(pl.DataFrame({"x": big}, schema={"x": pl.UInt64})) == want
+
+
+def _no_pyarrow(pd):
+    """A real pandas frame whose Arrow export fails as it does without
+    pyarrow installed, so the per-column fallback runs."""
+
+    class NoPyarrow(pd.DataFrame):
+        def __arrow_c_stream__(self, requested_schema=None):
+            raise ImportError("`Import pyarrow` failed.")
+
+    return NoPyarrow
+
+
+def test_pandas_fallback_keeps_each_column_type():
+    """An all-numeric frame's `.values` is one float64 array, which turned
+    ints into floats and lost the precision past 2**53."""
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    frame = _no_pyarrow(pd)(
+        {
+            "i": [1, 2**53 + 1],
+            "f": [0.5, 1.5],
+            "u": np.array([2**64 - 1, 0], dtype="uint64"),
+            "n": [-1, 2],
+        }
+    )
+    want = b"i,f,u,n\n1,0.5,18446744073709551615,-1\n9007199254740993,1.5,0,2\n"
+    assert _csv(frame) == want
+    assert _csv(pd.DataFrame(frame)) == want
+    assert _csv(frame, columns=["n", "i"]) == b"n,i\n-1,1\n2,9007199254740993\n"
+
+
+def test_pandas_fallback_writes_aware_columns_as_utc():
+    """Arrow writes an aware column as UTC; a mixed object column elsewhere
+    in the frame sends it all to the fallback, which must write the same."""
+    pd = pytest.importorskip("pandas")
+    when = pd.to_datetime(["2024-01-01 10:00"]).tz_localize("Asia/Jakarta")
+    arrow = _csv(pd.DataFrame({"t": when}))
+    assert arrow == b"t\n2024-01-01T03:00:00+00:00\n"
+    mixed = pd.DataFrame({"t": when.append(when), "o": [1, "x"]})
+    assert _csv(mixed) == b"t,o\n2024-01-01T03:00:00+00:00,1\n2024-01-01T03:00:00+00:00,x\n"
+    assert _csv(_no_pyarrow(pd)({"t": when})) == arrow

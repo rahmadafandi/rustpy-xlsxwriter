@@ -28,7 +28,8 @@ given to `whole_number` or `text_length` is rejected instead of truncated.
 So are values that would be written wrong: one outside a 32-bit integer for
 `whole_number` (or negative for `text_length`), NaN or infinity, a bool where a
 number goes, an empty `list`, and a `list` value with a comma, which Excel would
-split into two items. A `min` or `max` without `between` or `not_between`, or a
+split into two items. A `min` above `max` raises too, since no entry would
+pass. A `min` or `max` without `between` or `not_between`, or a
 `value` with them, raises rather than being ignored.
 
 ## Records must carry the same keys
@@ -150,8 +151,8 @@ df["at"] = df["at"].dt.tz_convert("UTC")                             # pandas
 ```
 
 An Arrow stream that is not a polars or pandas DataFrame, such as a pyarrow
-`Table`, cannot be converted for you; an aware column there raises
-`ValueError` naming the column and its zone. Drop the zone first with
+`Table`, cannot be converted for you; an aware column there, dictionary-encoded
+or not, raises `ValueError` naming the column and its zone. Drop the zone first with
 `pyarrow.compute.local_timestamp`, or pass a DataFrame.
 
 Before 0.9 a DataFrame's aware column was written as its UTC time, out of
@@ -196,14 +197,16 @@ a guess at the unit would be silently wrong.
 
 The same columns are refused when a frame cannot go through Arrow (pyarrow
 is not installed, or an `object` column mixes types) and is written column by
-column instead. There, earlier versions wrote a list, an `Interval` or a
+column instead. There, earlier versions wrote a list, a set, an `Interval` or a
 `Period` as its `str()`, and an all-`NaT` duration column as empty cells.
 
 A list of records follows the same rules: a `timedelta` (pandas `Timedelta`
 and numpy `timedelta64` included), `bytes` or complex value raises the same
 `ValueError`, naming the record and key, where earlier versions wrote its
 `str()`, or for a numpy complex only its real part. A numpy `datetime64` is
-written as a datetime rather than as text.
+written as a datetime rather than as text. One in nanoseconds, the unit pandas
+uses, was written as its raw count, such as `1.7e18`, as was a nanosecond
+`timedelta64` instead of being refused.
 
 A pandas `Period` was worse: it was written as a number, the count of periods
 since 1970, so January 2026 came out as `672`. It travels as an Arrow extension

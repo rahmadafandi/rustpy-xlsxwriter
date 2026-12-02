@@ -185,16 +185,45 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
             return Ok(ColType::Int);
         }
     }
-    // `float()` of a numpy complex is its real part, with only a warning to
-    // say the rest was dropped. numpy's `complex128` is a `complex`; its
-    // other complex types are told apart by their dtype.
-    if value.cast::<PyComplex>().is_ok() || is_numpy_complex(value) {
-        return Err(unwritable(
-            w.loc(),
-            value,
-            "a complex number",
-            CONVERT_ADVICE,
-        ));
+    // Values numpy gives a `__float__` the f64 fallback must not reach:
+    // `float()` of a complex is its real part, with only a warning, and of an
+    // ns-unit datetime64/timedelta64 is its raw count. numpy's `complex128`
+    // is a `complex` and its datetime scalars are known by type name. Other
+    // complex scalars and 0-d arrays are told apart by their dtype, and only
+    // they have `__complex__`, which keeps that lookup off a numpy float.
+    let kind = if value.cast::<PyComplex>().is_ok() {
+        Some('c')
+    } else if matches!(
+        // The raw `tp_name` costs no string object, unlike `type.__name__`.
+        unsafe { std::ffi::CStr::from_ptr((*pyo3::ffi::Py_TYPE(value.as_ptr())).tp_name) }
+            .to_bytes(),
+        b"numpy.datetime64" | b"numpy.timedelta64"
+    ) {
+        Some('M')
+    } else if value
+        .hasattr(pyo3::intern!(value.py(), "__complex__"))
+        .unwrap_or(false)
+    {
+        numpy_kind(value)
+    } else {
+        None
+    };
+    match kind {
+        Some('c') => {
+            return Err(unwritable(
+                w.loc(),
+                value,
+                "a complex number",
+                CONVERT_ADVICE,
+            ))
+        }
+        // `[()]` turns a 0-d array into the scalar `write_leftover` knows.
+        Some('M' | 'm') => {
+            if let Some(t) = write_leftover(&value.get_item(())?, w)? {
+                return Ok(t);
+            }
+        }
+        _ => {}
     }
     if let Ok(val) = value.extract::<f64>() {
         w.write_float(val)?;
@@ -207,17 +236,14 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
     Ok(ColType::String)
 }
 
-/// A numpy complex scalar or 0-d array: `__complex__` alone also matches a
-/// 0-d float array.
-fn is_numpy_complex(value: &Bound<'_, PyAny>) -> bool {
+/// The `dtype.kind` of a numpy scalar or array; `None` for anything else.
+fn numpy_kind(value: &Bound<'_, PyAny>) -> Option<char> {
     let py = value.py();
-    value
-        .hasattr(pyo3::intern!(py, "__complex__"))
-        .unwrap_or(false)
-        && value
-            .getattr(pyo3::intern!(py, "dtype"))
-            .and_then(|d| d.getattr(pyo3::intern!(py, "kind")))
-            .is_ok_and(|k| k.eq("c").unwrap_or(false))
+    let kind = value
+        .getattr(pyo3::intern!(py, "dtype"))
+        .and_then(|d| d.getattr(pyo3::intern!(py, "kind")))
+        .ok()?;
+    kind.cast::<PyString>().ok()?.to_str().ok()?.chars().next()
 }
 
 /// Fast path using a cached [`ColType`]. Returns `true` if the value matched

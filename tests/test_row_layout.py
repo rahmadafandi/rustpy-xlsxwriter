@@ -7,6 +7,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
 
+from conftest import Positional
+
 BAND = "#F2F2F2"
 BAND_ARGB = "FFF2F2F2"
 NO_FILL = "00000000"
@@ -394,7 +396,7 @@ def test_banding_on_datetime_dataframe_column(tmp_path):
     assert "yyyy" in ws.cell(row=3, column=1).number_format
 
 
-class _FakeFrame:
+class _FakeFrame(Positional):
     """Pandas-shaped object without ``__arrow_c_stream__``.
 
     Modern pandas and Polars both expose the Arrow stream, so the

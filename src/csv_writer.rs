@@ -109,6 +109,18 @@ impl CsvSink {
         Ok(())
     }
 
+    /// Whether [`Self::restart`] can take back what was written. Bytes
+    /// already sent in place to a FIFO or a device have been read by the
+    /// other end and cannot be.
+    fn can_restart(&self) -> bool {
+        match self {
+            CsvSink::Path {
+                open: Some(open), ..
+            } => open.temp.is_some() || open.file.metadata().is_ok_and(|m| m.is_file()),
+            _ => true,
+        }
+    }
+
     /// Discard everything written so far, for the Arrow path's retry.
     fn restart(&mut self, output: &mut Vec<u8>) -> PyResult<()> {
         output.clear();
@@ -175,8 +187,12 @@ impl CsvSink {
                 // one left behind would read as a valid, empty export.
                 None if open.created => {
                     drop(open.file);
-                    let real = std::fs::canonicalize(&path).unwrap_or(path);
-                    let _ = std::fs::remove_file(real);
+                    // Unresolvable now means the destination was moved or
+                    // removed meanwhile; removing `path` itself would take a
+                    // symlink the user made.
+                    if let Ok(real) = std::fs::canonicalize(&path) {
+                        let _ = std::fs::remove_file(real);
+                    }
                 }
                 None => {
                     if open.file.metadata().is_ok_and(|m| m.is_file()) {
@@ -294,6 +310,7 @@ pub fn write_csv(
     // mistake. Non-string column labels (pandas allows them) are left to the
     // paths that know what to do with them.
     let bound = records.bind(py);
+    crate::utils::refuse_unsupported_data(bound)?;
     if let Ok(labels) = bound.getattr("columns") {
         if let Ok(names) = labels.extract::<Vec<String>>() {
             crate::helpers::reject_duplicate_headers(&names)?;
@@ -369,6 +386,15 @@ fn write_csv_rows(
             // The target failed to take the bytes; a retry would only write
             // them again, or hide the error behind one from the restart.
             Err(e) if e.is_instance_of::<pyo3::exceptions::PyOSError>(py) => return Err(e),
+            // Ctrl-C and running out of memory are not quirks of this path
+            // either.
+            Err(e)
+                if !e.is_instance_of::<pyo3::exceptions::PyException>(py)
+                    || e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py) =>
+            {
+                return Err(e)
+            }
+            Err(e) if !target.can_restart() => return Err(e),
             Err(_) => {}
         }
         // Part of the file may already be on disk, so the restart has to
@@ -393,74 +419,53 @@ fn write_csv_rows(
             write_csv_row_strings(output, &columns, delim_byte, sanitize_formulas);
         }
 
-        if bound.hasattr("get_column")? {
-            // Polars
-            let mut col_lists: Vec<Py<PyAny>> = Vec::with_capacity(columns.len());
-            for header in &columns {
-                let col_series = records.call_method1(py, "get_column", (header.as_str(),))?;
-                col_lists.push(col_series.call_method0(py, "to_list")?);
-            }
-            let nrows: usize = records.call_method0(py, "__len__")?.extract(py)?;
-            let bound_lists: Vec<Bound<pyo3::types::PyList>> = col_lists
+        // One Python list per column, so each keeps its own type: a row of
+        // pandas `.values` would upcast an all-numeric frame to float64.
+        let col_lists: Vec<Bound<pyo3::types::PyList>> = if bound.hasattr("get_column")? {
+            columns
                 .iter()
-                .map(|c| c.bind(py).cast::<pyo3::types::PyList>().cloned())
-                .collect::<Result<_, _>>()?;
-
-            for row in 0..nrows {
-                let row_start = output.len();
-                for (i, col_list) in bound_lists.iter().enumerate() {
-                    if i > 0 {
-                        output.push(delim_byte);
-                    }
-                    let item = col_list.get_item(row)?;
-                    let loc = Loc::Column(&columns[i]);
-                    let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
-                    classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
-                }
-                end_csv_row(output, row_start, columns.len());
-                target.row_done(output)?;
-            }
+                .map(|name| bound.call_method1("get_column", (name.as_str(),)))
+                .map(|series| {
+                    series?
+                        .call_method0("to_list")?
+                        .cast_into()
+                        .map_err(Into::into)
+                })
+                .collect::<PyResult<_>>()?
         } else {
-            // Pandas — iterate rows via `.values`
-            let values = records.getattr(py, "values")?;
-            // Propagate rather than skip: silently emitting an empty file is
-            // worse than saying the input could not be iterated.
-            for row_res in values.bind(py).try_iter()? {
-                let row = row_res?;
-                let row_start = output.len();
-                match &indices {
-                    // `.values` rows are positional, so a selection indexes
-                    // into them rather than filtering names.
-                    Some(ix) => {
-                        for (n, &i) in ix.iter().enumerate() {
-                            if n > 0 {
-                                output.push(delim_byte);
-                            }
-                            let item = row.get_item(i)?;
-                            let loc = Loc::Column(&columns[n]);
-                            let mut sink =
-                                CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
-                            classify_and_write(&item, &mut sink)
-                                .map_err(|e| located(e, &item, || loc))?;
-                        }
-                    }
-                    None => {
-                        for (n, item_res) in row.try_iter()?.enumerate() {
-                            let item = item_res?;
-                            if n > 0 {
-                                output.push(delim_byte);
-                            }
-                            let loc = Loc::Column(columns.get(n).map_or("?", String::as_str));
-                            let mut sink =
-                                CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
-                            classify_and_write(&item, &mut sink)
-                                .map_err(|e| located(e, &item, || loc))?;
-                        }
-                    }
+            // Pandas, by position: labels need not be strings.
+            let iloc = bound.getattr("iloc")?;
+            let all = pyo3::types::PySlice::full(py);
+            let positions: Vec<usize> = match &indices {
+                Some(ix) => ix.clone(),
+                None => (0..columns.len()).collect(),
+            };
+            positions
+                .into_iter()
+                .map(|i| iloc.get_item((&all, i)))
+                .map(|series| {
+                    series?
+                        .call_method0("tolist")?
+                        .cast_into()
+                        .map_err(Into::into)
+                })
+                .collect::<PyResult<_>>()?
+        };
+        let nrows: usize = bound.len()?;
+        for row in 0..nrows {
+            let row_start = output.len();
+            for (i, col_list) in col_lists.iter().enumerate() {
+                if i > 0 {
+                    output.push(delim_byte);
                 }
-                end_csv_row(output, row_start, columns.len());
-                target.row_done(output)?;
+                let item = col_list.get_item(row)?;
+                let loc = Loc::Column(&columns[i]);
+                let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                sink.utc = true;
+                classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
             }
+            end_csv_row(output, row_start, columns.len());
+            target.row_done(output)?;
         }
     } else {
         // Records path (list of dicts / generator). First-row type cache
@@ -595,12 +600,23 @@ fn write_csv_via_arrow(
 ) -> PyResult<()> {
     // An export failure (pyarrow raises ArrowInvalid, a ValueError, for a
     // mixed object column) is a quirk of this path: the caller retries the
-    // slower one only for errors that are not ValueError.
-    let reader = crate::arrow_ffi::stream_to_reader(records, py)
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))?;
+    // slower one only for errors that are not ValueError. MemoryError,
+    // OSError and anything that is not an `Exception` pass through as
+    // raised, so the caller does not retry them.
+    let reader = crate::arrow_ffi::stream_to_reader(records, py).map_err(|e| {
+        if e.is_instance_of::<pyo3::exceptions::PyException>(py)
+            && !e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py)
+            && !e.is_instance_of::<pyo3::exceptions::PyOSError>(py)
+        {
+            PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string())
+        } else {
+            e
+        }
+    })?;
     let schema = reader.schema();
     let headers: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
-    let indices = crate::arrow_writer::select_data_columns(py, &schema, columns, &[])?;
+    let indices =
+        crate::arrow_writer::select_data_columns(records.bind(py), &schema, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
     if header {
@@ -744,6 +760,9 @@ struct CsvCell<'a> {
     reps: NumReps<'a>,
     /// Where the value came from, for a refusal's message.
     loc: Loc<'a>,
+    /// Write an aware datetime as UTC, as the Arrow path writes a DataFrame
+    /// column, rather than in its own offset.
+    utc: bool,
 }
 
 impl<'a> CsvCell<'a> {
@@ -760,6 +779,7 @@ impl<'a> CsvCell<'a> {
             sanitize,
             reps,
             loc,
+            utc: false,
         }
     }
 }
@@ -814,6 +834,12 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_datetime(&mut self, dt: &Bound<'_, PyDateTime>) -> PyResult<()> {
+        // A tzinfo whose `utcoffset()` is None leaves the value naive.
+        if self.utc && dt.get_tzinfo().is_some() && !dt.call_method0("utcoffset")?.is_none() {
+            let utc = pyo3::types::PyTzInfo::utc(dt.py())?;
+            let dt = dt.call_method1("astimezone", (utc,))?;
+            return emit_datetime(self.output, dt.cast()?);
+        }
         emit_datetime(self.output, dt)
     }
 

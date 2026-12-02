@@ -172,7 +172,17 @@ fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64
         Ok(v)
     };
     match cmp {
-        Cmp::Between | Cmp::NotBetween => Ok((cmp, num("min")?, num("max")?)),
+        Cmp::Between | Cmp::NotBetween => {
+            let (min, max) = (num("min")?, num("max")?);
+            // Excel refuses such a rule in its own dialog: no value is
+            // between, so it would reject or accept every entry.
+            if min > max {
+                return Err(value_err(format!(
+                    "data_validations: 'min' ({min}) of a '{kind}' rule is above 'max' ({max})"
+                )));
+            }
+            Ok((cmp, min, max))
+        }
         _ => {
             let v = num("value")?;
             Ok((cmp, v, v))

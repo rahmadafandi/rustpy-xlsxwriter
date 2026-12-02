@@ -134,3 +134,40 @@ def test_a_named_index_is_not_written_to_csv():
 def test_a_named_index_cannot_be_selected():
     with pytest.raises(ValueError, match="'k' is not in the data"):
         write_worksheet(_grouped(False), io.BytesIO(), columns=["k"])
+
+
+@pytest.mark.filterwarnings("ignore:The DataFrame has non-str index name")
+def test_a_column_named_like_the_index_is_kept():
+    """Index fields were dropped by name, taking the data column '0' too."""
+    df = pd.DataFrame({"0": [1, 2], "x": [3, 4]}, index=pd.Index([1, 2], name=0))
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf).active
+    assert [[c.value for c in r] for r in ws.iter_rows()] == [["0", "x"], [1, 3], [2, 4]]
+    buf = io.BytesIO()
+    write_csv(df, buf)
+    assert buf.getvalue().decode().splitlines() == ["0,x", "1,3", "2,4"]
+
+
+def test_an_arrow_table_keeps_its_pandas_index_columns():
+    """Only a pandas frame leaves its index out; a pyarrow Table lists it."""
+    pa = pytest.importorskip("pyarrow")
+    table = pa.Table.from_pandas(_grouped(False))
+    buf = io.BytesIO()
+    write_worksheet(table, buf, columns=["k", "v"])
+    buf.seek(0)
+    rows = [[c.value for c in r] for r in openpyxl.load_workbook(buf).active.iter_rows()]
+    assert rows == [["k", "v"], ["a", 3], ["b", 3]]
+    buf = io.BytesIO()
+    write_csv(table, buf)
+    assert buf.getvalue().decode().splitlines() == ["v,k", "3,a", "3,b"]
+
+
+def test_a_dataframe_subclass_still_leaves_its_index_out():
+    class Sub(pd.DataFrame):
+        pass
+
+    buf = io.BytesIO()
+    write_csv(Sub(_grouped(False)), buf)
+    assert buf.getvalue().decode().splitlines() == ["v", "3", "3"]

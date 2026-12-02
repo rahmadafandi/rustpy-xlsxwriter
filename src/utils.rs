@@ -1,27 +1,50 @@
 use pyo3::prelude::*;
 
+/// Why `name` is not a valid Excel sheet name, or `None` when it is. Excel
+/// counts the 31 in UTF-16 units, so an emoji takes two.
+fn sheet_name_error(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("cannot be empty")
+    } else if name.encode_utf16().count() > 31 {
+        Some("must be at most 31 characters (an emoji counts as two)")
+    } else if name.contains(['[', ']', ':', '*', '?', '/', '\\', '\0']) {
+        Some("cannot contain [ ] : * ? / \\")
+    } else if name.starts_with('\'') || name.ends_with('\'') {
+        Some("cannot start or end with an apostrophe")
+    } else {
+        None
+    }
+}
+
 // Not a `///` doc comment: pyo3 turns those into `__doc__`, which then
 // shadows the richer stub entry in `rustpy_xlsxwriter.pyi` — the one
 // mypy, IDEs and the docs site all read. Keep the prose in one place.
-// Validates that the sheet name meets Excel's requirements:
-// - Must be 1..=31 characters
-// - Cannot contain [ ] : * ? / \
 #[pyfunction]
 pub fn validate_sheet_name(name: &str) -> bool {
-    if name.is_empty() || name.chars().count() > 31 {
-        return false;
-    }
-    !name.contains(&['[', ']', ':', '*', '?', '/', '\\'][..])
+    sheet_name_error(name).is_none()
 }
 
 /// Validate a sheet name or return a `PyValueError` with a consistent message.
 pub fn ensure_valid_sheet_name(name: &str) -> PyResult<()> {
-    if validate_sheet_name(name) {
-        Ok(())
-    } else {
-        Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-            "Invalid sheet name '{}'. Sheet names must be <= 31 chars and cannot contain [ ] : * ? / \\",
-            name
-        )))
+    match sheet_name_error(name) {
+        None => Ok(()),
+        Some(reason) => Err(crate::options::value_err(format!(
+            "Invalid sheet name '{name}': a sheet name {reason}"
+        ))),
     }
+}
+
+/// Refuse a pandas or polars object that is not a DataFrame (a `Series`, a
+/// `LazyFrame`) with a `TypeError`; see `_timezones.refuse_unsupported`.
+pub fn refuse_unsupported_data(data: &Bound<'_, PyAny>) -> PyResult<()> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = data.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("refuse_unsupported")?
+            .unbind())
+    })?;
+    helper.call1(py, (data,))?;
+    Ok(())
 }

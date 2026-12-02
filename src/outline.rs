@@ -16,6 +16,10 @@ use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["rows", "columns", "symbols_above", "symbols_to_left"];
 
+/// The crate's default column width in pixels, for the default format this
+/// crate always uses.
+const DEFAULT_COL_WIDTH: u32 = 64;
+
 #[derive(Default)]
 pub struct Outline {
     /// `(first_row, last_row, collapsed)`, by sheet row index.
@@ -63,6 +67,16 @@ fn group_parts<'py>(
     Ok((first, last, collapsed))
 }
 
+/// The list of groups under `rows` or `columns`.
+fn groups<'py>(
+    value: &Bound<'py, PyAny>,
+    what: &str,
+) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
+    value
+        .try_iter()
+        .map_err(|_| value_err(format!("outline: '{what}' must be a list of groups")))
+}
+
 /// The crate's refusal of a group, as a `ValueError` naming the option.
 fn group_err(e: XlsxError) -> PyErr {
     match e {
@@ -90,7 +104,7 @@ impl Outline {
             let name: String = key.extract()?;
             match name.as_str() {
                 "rows" => {
-                    for item in value.try_iter()? {
+                    for item in groups(&value, "rows")? {
                         let (first, last, collapsed) = group_parts(&item?, "rows")?;
                         outline.rows.push((
                             extract_as(&first, "from", "outline")?,
@@ -100,7 +114,7 @@ impl Outline {
                     }
                 }
                 "columns" => {
-                    for item in value.try_iter()? {
+                    for item in groups(&value, "columns")? {
                         let (first, last, collapsed) = group_parts(&item?, "columns")?;
                         outline.columns.push((
                             extract_as(&first, "from", "outline")?,
@@ -141,6 +155,16 @@ impl Outline {
         }
         if let Some(on) = self.symbols_to_left {
             worksheet.group_symbols_to_left(on);
+        }
+        // The crate raises the sheet's outline level, which Excel sizes the
+        // +/- gutter from, only for a row that already has options; a plain
+        // default entry, hidden then unhidden, gets it there with nothing
+        // else changed. Heights and formats come after, so they still win.
+        for row in self.rows.iter().flat_map(|(first, last, _)| *first..=*last) {
+            worksheet
+                .set_row_hidden(row)
+                .and_then(|w| w.set_row_unhidden(row))
+                .map_err(group_err)?;
         }
         for (first, last, collapsed) in &self.rows {
             if *collapsed {
@@ -185,6 +209,12 @@ impl Outline {
                     "outline: column group '{from}' comes after '{to}' in the data"
                 )));
             }
+            // As for rows: a column needs options for the sheet's level to
+            // be raised. The default width the crate's own entry would have
+            // keeps the column as it was; widths are set after this.
+            worksheet
+                .set_column_range_width_pixels(first as u16, last as u16, DEFAULT_COL_WIDTH)
+                .map_err(group_err)?;
             if *collapsed {
                 worksheet.group_columns_collapsed(first as u16, last as u16)
             } else {

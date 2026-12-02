@@ -275,9 +275,10 @@ class Chart(TypedDict, total=False):
 
 
 class Chartsheet(TypedDict, total=False):
-    """A sheet that is only a chart: a :class:`Chart` without ``row`` and
-    ``col``, plus the data sheet it reads and, optionally, its position among
-    all the sheets (0-based; left out, it goes after them)."""
+    """A sheet that is only a chart: a :class:`Chart` without ``row``,
+    ``col``, ``width`` and ``height`` (it fills its tab), plus the data sheet
+    it reads and, optionally, its position among all the sheets (0-based;
+    left out, it goes after them)."""
 
     source: str
     position: int
@@ -288,8 +289,6 @@ class Chartsheet(TypedDict, total=False):
     x_axis: str
     y_axis: str
     y2_axis: str
-    width: int
-    height: int
     style: int
     legend: bool
 
@@ -308,7 +307,7 @@ FilterRule = TypedDict(
 """One autofilter condition, with an optional second under ``and`` or ``or``."""
 
 FilterSpec = Union[List[Union[str, float, None]], FilterRule]
-"""A column's filter: the values to keep (``None`` for blanks), or a condition."""
+"""A column's filter: the values to keep (``None`` or NaN for blanks), or a condition."""
 
 
 Sparkline = TypedDict(

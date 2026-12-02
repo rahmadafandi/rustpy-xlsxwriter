@@ -89,7 +89,7 @@ def test_exported_from_the_package():
         assert getattr(rustpy_xlsxwriter, name) is getattr(_types, name)
 
 
-def test_chartsheet_is_a_chart_without_placement_plus_its_own_keys():
-    chart = _rust_keys("charts.rs", "KEYS") - {"row", "col"}
+def test_chartsheet_is_a_chart_without_placement_or_size_plus_its_own_keys():
+    chart = _rust_keys("charts.rs", "KEYS") - {"row", "col", "width", "height"}
     own = _rust_keys("charts.rs", "CHARTSHEET_KEYS")
     assert set(_types.Chartsheet.__annotations__) == chart | own

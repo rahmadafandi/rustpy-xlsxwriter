@@ -159,35 +159,52 @@ pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> 
 /// index is named or is not a plain range, and lists them in the `pandas`
 /// schema metadata. They are left out, as the column-by-column writer leaves
 /// out the index, so a frame writes the same columns whichever path takes it.
+/// Only a pandas `source` loses them: any other stream carrying the metadata,
+/// such as `pa.Table.from_pandas`, lists them among its own columns.
 pub fn select_data_columns(
-    py: Python,
+    source: &Bound<'_, PyAny>,
     schema: &Schema,
     columns: Option<&Vec<String>>,
     read_only: &[&str],
 ) -> PyResult<Option<Vec<usize>>> {
     let names: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
-    let index = pandas_index_columns(py, schema)?;
-    if index.is_empty() {
+    let index = pandas_index_columns(source, schema)?;
+    // pyarrow appends the index fields last, and a data column may share an
+    // index's name, so they are dropped by position.
+    let n_data = names.len().saturating_sub(index.len());
+    if index.is_empty() || names[n_data..] != index[..] {
         return crate::helpers::select_indices(&names, columns, read_only);
     }
-    let keep: Vec<usize> = (0..names.len())
-        .filter(|&i| !index.contains(&names[i]))
-        .collect();
-    let kept: Vec<String> = keep.iter().map(|&i| names[i].clone()).collect();
     Ok(Some(
-        match crate::helpers::select_indices(&kept, columns, read_only)? {
-            Some(ix) => ix.into_iter().map(|i| keep[i]).collect(),
-            None => keep,
-        },
+        crate::helpers::select_indices(&names[..n_data], columns, read_only)?
+            .unwrap_or_else(|| (0..n_data).collect()),
     ))
+}
+
+/// `true` when `obj` is a pandas object or a subclass of one.
+fn is_pandas(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    for cls in obj.get_type().mro().iter() {
+        let module = cls.getattr(pyo3::intern!(obj.py(), "__module__"))?;
+        if module
+            .extract::<&str>()
+            .is_ok_and(|m| m.starts_with("pandas"))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The index columns pandas listed in the schema's `pandas` metadata. A
 /// `RangeIndex` is listed as a dict and is not a column, so only names count.
-fn pandas_index_columns(py: Python, schema: &Schema) -> PyResult<Vec<String>> {
+fn pandas_index_columns(source: &Bound<'_, PyAny>, schema: &Schema) -> PyResult<Vec<String>> {
     let Some(meta) = schema.metadata().get("pandas") else {
         return Ok(Vec::new());
     };
+    if !is_pandas(source)? {
+        return Ok(Vec::new());
+    }
+    let py = source.py();
     let parsed = py.import("json")?.call_method1("loads", (meta,))?;
     let Ok(index) = parsed.get_item("index_columns") else {
         return Ok(Vec::new());
@@ -207,6 +224,10 @@ pub fn aware_timestamp_columns(
     let fields = schema.fields();
     let aware = |i: usize| match fields[i].data_type() {
         DataType::Timestamp(_, Some(tz)) => Some((fields[i].name().clone(), tz.to_string())),
+        DataType::Dictionary(_, v) => match v.as_ref() {
+            DataType::Timestamp(_, Some(tz)) => Some((fields[i].name().clone(), tz.to_string())),
+            _ => None,
+        },
         _ => None,
     };
     match indices {
@@ -726,7 +747,9 @@ fn emit_arrow_cell_csv(
 
     macro_rules! emit_int {
         ($ty:ty) => {{
-            let val = column.as_primitive::<$ty>().value(i) as i64;
+            // Each type in its own width: a u64 past i64::MAX cast to i64
+            // would print negative.
+            let val = column.as_primitive::<$ty>().value(i);
             let mut buf = itoa::Buffer::new();
             output.extend_from_slice(buf.format(val).as_bytes());
         }};

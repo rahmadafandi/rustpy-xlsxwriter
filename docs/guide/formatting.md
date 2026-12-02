@@ -160,7 +160,7 @@ merge would hide; give the merge that value instead.
 follows `header_row` and needs no manual bounds:
 
 ```python
-FastExcel("report.xlsx").sheet("Data", rows, autofilter=True, freeze_row=1).save()
+FastExcel("report.xlsx").freeze(row=1).sheet("Data", rows, autofilter=True).save()
 ```
 
 ### Filtering rows
@@ -181,12 +181,14 @@ write_worksheet(
 ```
 
 A list keeps the rows holding one of its values, matched the way Excel matches
-them: ignoring case and surrounding spaces, and `None` in the list keeps blank
-cells, and the `na_rep` text too when one is set, since missing values hold it. A condition dict takes `criteria` (`==`, `!=`, `>`, `>=`, `<`, `<=`,
+them: ignoring case and surrounding spaces, and `None` (or NaN, `pd.NA`,
+`pd.NaT`) in the list keeps blank cells, and the `na_rep` text too when one is set, since missing values hold it. A condition dict takes `criteria` (`==`, `!=`, `>`, `>=`, `<`, `<=`,
 `begins_with`, `does_not_begin_with`, `ends_with`, `does_not_end_with`,
 `contains`, `does_not_contain`) and `value`, and Excel allows one more
 condition per column, under `and` or `or`. Filters on several columns all
-apply. Only strings and numbers can be filter values.
+apply. Only strings and numbers can be filter values, and a condition's
+number must be finite. An integer past 2^53, written as text, is matched
+as that text.
 
 Excel does not run a saved filter when it opens the file; it shows whatever
 rows the file left visible. So the rows that do not match are written hidden,
@@ -200,8 +202,10 @@ and clearing the filter in Excel brings them back.
 A condition on a `formula_columns` column raises: its value is not known until
 Excel calculates it, so every row would be written hidden. So does a condition
 on a column holding dates, times or booleans: the rows are hidden by comparing
-each cell with the filter value, and only numbers and text can be compared.
-`autofilter=True` over such a sheet is fine.
+each cell with the filter value, and a date or bool cell cannot be compared.
+Picking only blanks (`[None]`) or non-blanks (`{"criteria": "!=", "value": " "}`,
+Excel's own form) works on any column, and `autofilter=True` over such a sheet
+is fine.
 
 ## Excel tables
 

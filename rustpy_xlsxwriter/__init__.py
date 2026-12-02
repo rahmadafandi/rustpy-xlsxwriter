@@ -464,7 +464,8 @@ class FastExcel:
         """Add a worksheet with data.
 
         Args:
-            name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\``).
+            name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\``, no ``'`` at
+                either end); see :func:`validate_sheet_name`.
             data: List of dicts, generator of dicts, or pandas DataFrame.
             column_width: Uniform width applied to every column of this sheet.
             column_widths: Per-column width — a dict keyed by header name
@@ -503,7 +504,7 @@ class FastExcel:
                 data. The range is computed from the rows actually written, so
                 it follows ``header_row`` and needs no manual bounds. A dict
                 also filters, by column: a list keeps the rows holding one of
-                its values (``None`` for blanks), and a condition dict such as
+                its values (``None`` or NaN for blanks), and a condition dict such as
                 ``{"criteria": ">", "value": 100}`` keeps the rows it matches,
                 with an optional second condition under ``"and"`` or ``"or"``.
                 Rows that do not match are written hidden, so a sheet with
@@ -820,10 +821,11 @@ class FastExcel:
                 .sheet("Sales", rows)
                 .save())
 
-        ``chart`` takes every key of a ``charts`` entry except ``row`` and
-        ``col``. ``source`` may come later in the chain. A column the data
-        sheet lacks raises ``ValueError`` on save: unlike a chart beside the
-        data, a chartsheet without its chart would be an empty tab.
+        ``chart`` takes every key of a ``charts`` entry except ``row``,
+        ``col``, ``width`` and ``height``: it fills its tab. ``source`` may
+        come later in the chain. A column the data sheet lacks raises
+        ``ValueError`` on save: unlike a chart beside the data, a chartsheet
+        without its chart would be an empty tab.
 
         Args:
             name: The tab name.
@@ -923,11 +925,13 @@ class FastExcel:
             sheet_name, data = self._sheets[0]
             ignored = self._excel_only_options()
             if ignored:
+                # Macros only survive in a macro-enabled workbook.
+                target = "an Excel '.xlsm'" if "vba_project" in ignored else "an Excel '.xlsx'"
                 _warnings.warn(
                     "CSV/TSV output ignores Excel-only options: "
                     f"{', '.join(ignored)}. "
-                    "The file will contain unformatted values; write to "
-                    "'.xlsx' if you need them.",
+                    f"The file will contain unformatted values; write to "
+                    f"{target} target if you need them.",
                     stacklevel=2,
                 )
             # Before the write: one that fails part-way has used up some rows.

@@ -119,6 +119,51 @@ def test_row_groups_match_the_buffered_writer(tmp_path, spec, capfd):
     assert capfd.readouterr().err == ""
 
 
+@pytest.mark.parametrize("dedupe", [False, True], ids=["constant", "buffered"])
+def test_one_level_groups_set_the_sheet_outline_level(tmp_path, dedupe):
+    """Excel sizes the +/- gutter from sheetFormatPr, which the crate left out
+    for a one-level group."""
+    spec = {
+        "rows": [{"from": 2, "to": 4, "collapsed": True}],
+        "columns": [{"from": "q1", "to": "q2", "collapsed": True}],
+    }
+    xml = _xml(_write(tmp_path, spec, dedupe_strings=dedupe))
+    fmt = re.search(r"<sheetFormatPr [^>]*>", xml).group(0)
+    assert 'outlineLevelRow="1"' in fmt and 'outlineLevelCol="1"' in fmt
+
+
+def test_row_and_column_options_set_elsewhere_still_win(tmp_path):
+    from rustpy_xlsxwriter import Format
+
+    path = _write(
+        tmp_path,
+        {"rows": [{"from": 2, "to": 5}], "columns": [{"from": "q1", "to": "total"}]},
+        row_heights={3: 30, 4: 0},
+        row_formats={5: Format().set_bold()},
+        column_widths={"q2": 20},
+        column_formats={"total": Format().set_bold()},
+    )
+    # Sheet row numbers are the indices plus one.
+    tags = {int(t["r"]): t for t in _row_tags(path)}
+    assert tags[4]["ht"] == "30" and tags[4]["outlineLevel"] == "1"
+    assert tags[5]["hidden"] == "1" and tags[5]["outlineLevel"] == "1"
+    assert "s" in tags[6] and "ht" not in tags[6]
+    assert tags[3] == {"r": "3", "outlineLevel": "1"}
+    cols = re.findall(r"<col [^>]*>", _xml(path))
+    by_min = {re.search(r'min="(\d+)"', c).group(1): c for c in cols}
+    assert 'width="9.140625"' in by_min["2"] and "customWidth" not in by_min["2"]
+    assert 'width="20.7109375"' in by_min["3"]
+    assert 'style=' in by_min["4"] and 'customWidth' not in by_min["4"]
+    assert all('outlineLevel="1"' in c for c in cols)
+
+
+def test_rows_that_are_not_a_list_raise_naming_the_key(tmp_path):
+    with pytest.raises(ValueError, match="outline: 'rows' must be a list of groups"):
+        _write(tmp_path, {"rows": 5})
+    with pytest.raises(ValueError, match="outline: 'columns' must be a list of groups"):
+        _write(tmp_path, {"columns": 5})
+
+
 def test_reversed_row_bounds_raise(tmp_path):
     with pytest.raises(ValueError, match="row group 'from' \\(4\\) is after 'to' \\(2\\)"):
         _write(tmp_path, {"rows": [{"from": 4, "to": 2}]})

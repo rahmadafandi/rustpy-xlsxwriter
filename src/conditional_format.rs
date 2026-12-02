@@ -390,6 +390,11 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
                 let text: String = value.extract().map_err(wrong_type)?;
                 ConditionalFormatCustomIcon::new().set_rule(value_type, Formula::new(text))
             } else {
+                if value.extract::<bool>().is_ok() {
+                    return Err(value_err(format!(
+                        "conditional_formats: 'thresholds' must be numbers, not {value}"
+                    )));
+                }
                 let n = finite(value.extract().map_err(wrong_type)?, "thresholds")?;
                 let bounded = matches!(
                     value_type,

@@ -7,6 +7,25 @@ from faker import Faker
 XLSX_MAGIC = b"PK\x03\x04"
 
 
+class Positional:
+    """For a stub frame with `columns` and `__getitem__`: the positional reads
+    the column-by-column writer uses, pandas' `iloc[:, i]` and polars'
+    `to_series(i)`."""
+
+    @property
+    def iloc(self):
+        frame = self
+
+        class _ILoc:
+            def __getitem__(self, key):
+                return frame[frame.columns[key[1]]]
+
+        return _ILoc()
+
+    def to_series(self, i):
+        return self.get_column(self.columns[i])
+
+
 def _make_record(fake: Faker) -> Dict[str, Any]:
     return {
         "name": fake.name(),

@@ -6,19 +6,28 @@
 //! criteria is written buffered, like one with a table.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyList, PyString};
+use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyInt, PyList, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
+use crate::helpers::{is_pandas_missing, MAX_EXACT_INT};
 use crate::options::{reject_unknown_keys, value_err};
 
 const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
+
+/// One column's condition. `blanks` is set when it only picks blanks or
+/// non-blanks, which the crate also matches against date and bool cells.
+pub struct Filter {
+    pub column: String,
+    pub condition: FilterCondition,
+    pub blanks: bool,
+}
 
 /// What `autofilter` asked for: whether to add the buttons at all, and the
 /// conditions by column name.
 #[derive(Default)]
 pub struct Autofilter {
     pub on: bool,
-    pub conditions: Vec<(String, FilterCondition)>,
+    pub conditions: Vec<Filter>,
 }
 
 fn criteria(name: &str, column: &str) -> PyResult<FilterCriteria> {
@@ -58,6 +67,17 @@ fn value(item: &Bound<'_, PyAny>, column: &str) -> PyResult<Value> {
     // A bool, Python's or numpy's, would extract as a number. Any other
     // number, numpy's included, extracts as f64.
     if item.extract::<bool>().is_err() {
+        // An int past 2^53 is written as its digits, so it is matched as text.
+        if let Ok(n) = item.extract::<i128>() {
+            return Ok(if n.unsigned_abs() <= MAX_EXACT_INT as u128 {
+                Value::Number(n as f64)
+            } else {
+                Value::Text(n.to_string())
+            });
+        }
+        if item.is_instance_of::<PyInt>() {
+            return Ok(Value::Text(item.str()?.to_string()));
+        }
         if let Ok(n) = item.extract::<f64>() {
             return Ok(Value::Number(n));
         }
@@ -65,6 +85,11 @@ fn value(item: &Bound<'_, PyAny>, column: &str) -> PyResult<Value> {
     Err(value_err(format!(
         "autofilter: '{column}' can filter only strings and numbers, not {item}"
     )))
+}
+
+/// None, NaN, `pd.NA` or `pd.NaT`: a cell written as `na_rep`.
+fn is_missing(item: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(item.is_none() || item.extract::<f64>().is_ok_and(f64::is_nan) || is_pandas_missing(item)?)
 }
 
 fn add_custom(
@@ -81,15 +106,35 @@ fn add_custom(
     let criteria = criteria(&name.extract::<String>()?, column)?;
     Ok(match value(&raw, column)? {
         Value::Text(s) => cond.add_custom_filter(criteria, s.as_str()),
+        Value::Number(n) if !n.is_finite() => {
+            return Err(value_err(format!(
+                "autofilter: the condition for '{column}' compares with {n}, which no cell \
+                 holds; use a finite number, or a list with None to pick blanks"
+            )))
+        }
         Value::Number(n) => cond.add_custom_filter(criteria, n),
     })
 }
 
+/// `{"criteria": "!=", "value": " "}`, Excel's own form of "non-blanks".
+fn is_non_blanks(map: &Bound<'_, PyDict>) -> PyResult<bool> {
+    let get = |k| -> PyResult<Option<String>> {
+        Ok(map.get_item(k)?.and_then(|v| v.extract::<String>().ok()))
+    };
+    Ok(
+        matches!(get("criteria")?.as_deref(), Some("!=" | "not_equal_to"))
+            && get("value")?.as_deref() == Some(" ")
+            && !map.contains("and")?
+            && !map.contains("or")?,
+    )
+}
+
+/// The condition, and whether it only picks blanks or non-blanks.
 fn condition(
     spec: &Bound<'_, PyAny>,
     column: &str,
     na_text: Option<&str>,
-) -> PyResult<FilterCondition> {
+) -> PyResult<(FilterCondition, bool)> {
     if let Ok(list) = spec.cast::<PyList>() {
         if list.is_empty() {
             return Err(value_err(format!(
@@ -97,8 +142,9 @@ fn condition(
             )));
         }
         let mut cond = FilterCondition::new();
+        let mut blanks = true;
         for item in list.iter() {
-            cond = if item.is_none() {
+            cond = if is_missing(&item)? {
                 // A missing value is written as `na_rep`, so that text is
                 // what its cells hold. The crate takes a blank-looking one
                 // as blank already.
@@ -107,13 +153,14 @@ fn condition(
                     None => cond.add_list_blanks_filter(),
                 }
             } else {
+                blanks = false;
                 match value(&item, column)? {
                     Value::Text(s) => cond.add_list_filter(s.as_str()),
                     Value::Number(n) => cond.add_list_filter(n),
                 }
             };
         }
-        return Ok(cond);
+        return Ok((cond, blanks));
     }
 
     let map = spec.cast::<PyDict>().map_err(|_| {
@@ -121,6 +168,7 @@ fn condition(
             "autofilter: '{column}' must be a list of values or a condition dict"
         ))
     })?;
+    let blanks = is_non_blanks(map)?;
     let mut cond = add_custom(FilterCondition::new(), map, column)?;
     let (and, or) = (map.get_item("and")?, map.get_item("or")?);
     let second = match (and, or) {
@@ -134,7 +182,7 @@ fn condition(
             cond = cond.add_custom_boolean_or();
             second
         }
-        (None, None) => return Ok(cond),
+        (None, None) => return Ok((cond, blanks)),
     };
     let second = second.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -146,12 +194,12 @@ fn condition(
             "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
         )));
     }
-    add_custom(cond, second, column)
+    Ok((add_custom(cond, second, column)?, false))
 }
 
 /// Columns that got a date, time or bool cell. The crate's hidden-row pass
 /// compares only numbers, text and blanks, so a condition on such a column
-/// hides every row; [`crate::layout::SheetLayout::check_filters`] refuses it.
+/// hides those rows, unless it only picks blanks or non-blanks; [`crate::layout::SheetLayout::check_filters`] refuses it.
 /// Tracked only when the sheet has conditions.
 #[derive(Default)]
 pub struct Unfilterable {
@@ -202,7 +250,8 @@ impl Unfilterable {
 }
 
 /// Parse `autofilter`: `True`/`False`, or a dict of column name to a list of
-/// values (`None` for blanks, and for `na_text` when set) or a condition.
+/// values (`None` or NaN for blanks, and for `na_text` when set) or a
+/// condition.
 pub fn parse(spec: Option<&Bound<'_, PyAny>>, na_text: Option<&str>) -> PyResult<Autofilter> {
     let Some(spec) = spec else {
         return Ok(Autofilter::default());
@@ -221,7 +270,12 @@ pub fn parse(spec: Option<&Bound<'_, PyAny>>, na_text: Option<&str>) -> PyResult
         let column: String = key
             .extract()
             .map_err(|_| value_err("autofilter keys must be column names".into()))?;
-        conditions.push((column.clone(), condition(&value, &column, na_text)?));
+        let (condition, blanks) = condition(&value, &column, na_text)?;
+        conditions.push(Filter {
+            column,
+            condition,
+            blanks,
+        });
     }
     Ok(Autofilter {
         on: true,

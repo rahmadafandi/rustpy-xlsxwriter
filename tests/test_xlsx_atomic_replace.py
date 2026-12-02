@@ -34,7 +34,14 @@ def _old_workbook(path):
 
 
 @posix_only
-def test_an_io_error_part_way_leaves_the_old_file(tmp_path):
+@pytest.mark.parametrize(
+    "name",
+    # The temporary's name comes from the target's: a long one used to pass
+    # NAME_MAX and a non-UTF-8 one was refused, and both went in place.
+    [b"out.xlsx", b"a" * 245 + b".xlsx", b"caf\xe9.xlsx"],
+    ids=["plain", "250-bytes", "non-utf8"],
+)
+def test_an_io_error_part_way_leaves_the_old_file(tmp_path, name):
     """RLIMIT_FSIZE makes a write past the limit fail with EFBIG once part of
     the zip is out, the way a full disk does. Before, the target had already
     been truncated by then.
@@ -42,7 +49,7 @@ def test_an_io_error_part_way_leaves_the_old_file(tmp_path):
     ``dedupe_strings`` keeps the sheet buffered: in constant-memory mode the
     sheet XML goes to a temporary file of its own first, which would hit the
     limit before the save began."""
-    path = tmp_path / "out.xlsx"
+    path = tmp_path / os.fsdecode(name)
     old = _old_workbook(path)
     script = textwrap.dedent(
         f"""
@@ -61,7 +68,7 @@ def test_an_io_error_part_way_leaves_the_old_file(tmp_path):
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("OSError"), done.stdout + done.stderr
     assert path.read_bytes() == old
-    assert [p.name for p in tmp_path.iterdir()] == ["out.xlsx"]
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
 
 
 def test_a_failed_check_leaves_the_old_file(tmp_path):

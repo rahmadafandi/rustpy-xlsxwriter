@@ -136,3 +136,26 @@ def test_a_read_only_target_is_a_permission_error(tmp_path, write):
             write(str(target))
     finally:
         target.chmod(0o644)
+
+
+def _not_a_frame():
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    return [
+        (pd.Series([1]), r"pandas Series.*\.to_frame\(\)"),
+        (pl.Series("a", [1]), r"polars Series.*\.to_frame\(\)"),
+        (pl.DataFrame({"a": [1]}).lazy(), r"polars LazyFrame.*\.collect\(\)"),
+    ]
+
+
+@pytest.mark.parametrize("index", range(3))
+def test_a_series_or_lazyframe_is_a_type_error(index):
+    from rustpy_xlsxwriter import write_csv, write_worksheets
+
+    data, match = _not_a_frame()[index]
+    with pytest.raises(TypeError, match=match):
+        write_worksheet(data, io.BytesIO())
+    with pytest.raises(TypeError, match=match):
+        write_worksheets([("S", data)], io.BytesIO())
+    with pytest.raises(TypeError, match=match):
+        write_csv(data, io.BytesIO())

@@ -13,6 +13,7 @@ happens after earlier chunks are already on disk.
 """
 
 import io
+import os
 import subprocess
 import sys
 import textwrap
@@ -66,14 +67,17 @@ def test_polars_frame_streams_through_the_arrow_path(tmp_path):
 class _FailingArrowFrame:
     """A pandas frame whose Arrow stream breaks after some batches.
 
-    The writer then starts over on the `.values` path. By then several chunks
+    The writer then starts over on the per-column path. By then several chunks
     of Arrow output are on disk, and the restart has to clear them."""
 
     def __init__(self, df, good_batches):
         self._df = df
         self._good = good_batches
         self.columns = df.columns
-        self.values = df.values
+        self.iloc = df.iloc
+
+    def __len__(self):
+        return len(self._df)
 
     def __arrow_c_stream__(self, requested_schema=None):
         import pyarrow as pa
@@ -101,6 +105,50 @@ def test_arrow_retry_clears_what_already_reached_the_file(tmp_path, bom):
     assert data == _to_bytes(_FailingArrowFrame(df, good_batches=10), bom=bom)
     assert data.decode("utf-8-sig").splitlines()[:2] == ["id,name,score", "0,customer 0,0.0"]
     assert len(data.splitlines()) == ROWS + 1
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+def test_arrow_failure_after_rows_reached_a_fifo_is_not_retried(tmp_path):
+    """Rows already read from a FIFO cannot be taken back, so the retry
+    would only send them twice, and its rewind hid the real error behind
+    EINVAL."""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    fifo = tmp_path / "pipe.csv"
+    os.mkfifo(fifo)
+    # A reader in another process: the write holds the GIL, so a thread
+    # here could not drain the pipe.
+    out = tmp_path / "got.csv"
+    with open(out, "wb") as sink:
+        reader = subprocess.Popen(["cat", str(fifo)], stdout=sink)
+        with pytest.raises(RuntimeError, match="stream broke"):
+            write_csv(_FailingArrowFrame(pd.DataFrame(_records()), good_batches=10), str(fifo))
+        reader.wait(timeout=10)
+    assert out.read_bytes().count(b"id,name,score") == 1
+
+
+class _ExportRaises:
+    """A frame whose Arrow export itself raises `exc`."""
+
+    columns = ["a"]
+
+    def __init__(self, exc):
+        self._exc = exc
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        raise self._exc
+
+    @property
+    def iloc(self):  # pragma: no cover - must not be reached
+        raise AssertionError("retried on the slow path")
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, MemoryError, OSError])
+def test_an_export_interrupted_or_out_of_memory_is_not_retried(exc):
+    """Only an ordinary failure of the export sends the write to the slower
+    path. Ctrl-C, MemoryError and an I/O error propagate as raised."""
+    with pytest.raises(exc):
+        write_csv(_ExportRaises(exc("export")), io.BytesIO())
 
 
 def test_error_after_several_chunks_leaves_no_file(tmp_path):

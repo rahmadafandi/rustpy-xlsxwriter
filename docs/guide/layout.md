@@ -55,6 +55,8 @@ Row and column groups both keep the sheet in constant-memory mode. Earlier
 versions took a sheet with row groups out of it, because the constant-memory
 writer in rust_xlsxwriter dropped the outline level and left collapsed rows
 hidden with no bracket to reopen them; rust_xlsxwriter 0.105 fixed that.
+The sheet's outline level, which Excel sizes the +/- gutter from, is set for
+a single level of groups too.
 
 ## Sheet View and Error Indicators
 

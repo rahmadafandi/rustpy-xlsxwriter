@@ -179,6 +179,18 @@ def test_banded_time_keeps_its_format(tmp_path):
     assert [r[0].value for r in rows] == [T1, T2, T1]
 
 
+@pytest.mark.parametrize("zero_d", [False, True], ids=["scalar", "0-d-array"])
+def test_records_write_an_ns_datetime64_as_a_datetime(tmp_path, zero_d):
+    """numpy gives the ns unit a __float__, so it was written as 1.7e18."""
+    np = pytest.importorskip("numpy")
+    value = np.datetime64("2024-01-02T03:04:05", "ns")
+    if zero_d:
+        value = np.array(value)
+    rows = [{"a": value}]
+    assert _values(tmp_path, rows) == [[dt.datetime(2024, 1, 2, 3, 4, 5)]]
+    assert _csv(rows) == ["a", "2024-01-02T03:04:05"]
+
+
 @pytest.mark.parametrize(
     "make",
     [
@@ -312,14 +324,17 @@ def test_float16_follows_the_float_options(tmp_path):
         (dt.timedelta(days=1), "no duration type"),
         (pd.Timedelta(1, "s"), "no duration type"),
         ("np-timedelta64", "no duration type"),
+        ("np-timedelta64-ns", "no duration type"),
         (b"x", "Convert the column to a string"),
     ],
-    ids=["timedelta", "pd-timedelta", "np-timedelta64", "bytes"],
+    ids=["timedelta", "pd-timedelta", "np-timedelta64", "np-timedelta64-ns", "bytes"],
 )
 def test_records_refuse_what_arrow_refuses(value, wording):
-    """These used to be written as their str()."""
+    """These used to be written as their str(); an ns one as its count."""
     if value == "np-timedelta64":
         value = pytest.importorskip("numpy").timedelta64(5, "s")
+    elif value == "np-timedelta64-ns":
+        value = pytest.importorskip("numpy").timedelta64(5, "ns")
     with pytest.raises(ValueError, match=wording):
         write_worksheet([{"a": value}], io.BytesIO())
     with pytest.raises(ValueError, match=wording):
@@ -363,9 +378,10 @@ MIXED = ["x", 1]
         (pd.Series(pd.period_range("2026-01", periods=2, freq="M")), "to_timestamp"),
         (pd.Series(pd.interval_range(0, 2)), "Convert the column"),
         (pd.Series([[1], [2]]), "is a list or dict"),
+        (pd.Series([{1}, frozenset([2])]), "is a list or dict"),
         (pd.Series([1 + 2j, 3j]), "complex"),
     ],
-    ids=["all-nat-timedelta", "period", "interval", "list", "complex"],
+    ids=["all-nat-timedelta", "period", "interval", "list", "set", "complex"],
 )
 def test_fallback_refuses_what_arrow_refuses(column, wording):
     """These used to be written as their str(), or empty."""
@@ -391,3 +407,17 @@ def test_fallback_names_a_non_string_column():
     buf.seek(0)
     ws = openpyxl.load_workbook(buf).active
     assert [[c.value for c in r] for r in ws.iter_rows()] == [["0", "b"], [1, 2], ["a", 3]]
+
+
+def test_fallback_reads_columns_by_position():
+    """Labels True and 1 are equal, so a lookup by label used to crash."""
+    df = pd.DataFrame([[1, 2, "x"], [3, 4, 5]], columns=[True, 1, "m"])
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf).active
+    assert [[c.value for c in r] for r in ws.iter_rows()] == [
+        ["True", "1", "m"],
+        [1, 2, "x"],
+        [3, 4, 5],
+    ]
