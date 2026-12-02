@@ -30,6 +30,7 @@ MIRRORED = {
     "SheetView": ("sheet_view.rs", "KEYS"),
     "Outline": ("outline.rs", "KEYS"),
     "Note": ("notes.rs", "KEYS"),
+    "CellSpec": ("cells.rs", "KEYS"),
     "Image": ("images.rs", "KEYS"),
     "Chart": ("charts.rs", "KEYS"),
     "Sparkline": ("sparklines.rs", "KEYS"),

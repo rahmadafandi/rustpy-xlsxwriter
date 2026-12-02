@@ -300,6 +300,16 @@ class ConditionalRule(TypedDict, total=False):
     icons_only: bool
 
 
+class CellSpec(TypedDict, total=False):
+    """One cell of ``cells``, for a value that needs a format, a note, or is
+    a formula. A bare value is the short form for ``{"value": ...}``."""
+
+    value: Union[str, float, int, bool, datetime.date, datetime.datetime, None]
+    formula: str
+    format: "Format"
+    note: str
+
+
 # ---------------------------------------------------------------------------
 # Collections, as the options actually arrive
 # ---------------------------------------------------------------------------
@@ -308,6 +318,12 @@ Notes = Dict[str, Union[str, Note]]
 """Notes keyed by column name."""
 
 Images = List[Image]
+"""Images anchored to a cell."""
+
+Cells = Dict[
+    str, Union[str, float, int, bool, datetime.date, datetime.datetime, None, CellSpec]
+]
+"""Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
 """Images anchored to a cell."""
 
 Charts = List[Chart]

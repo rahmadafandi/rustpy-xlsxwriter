@@ -85,6 +85,8 @@ from ._types import (
     Margins,
     Note,
     Notes,
+    CellSpec,
+    Cells,
     Outline,
     OutlineColumnGroup,
     OutlineRowGroup,
@@ -407,6 +409,7 @@ class FastExcel:
         outline: Optional[Outline] = None,
         notes: Optional[Notes] = None,
         note_columns: Optional[Dict[str, str]] = None,
+        cells: Optional[Cells] = None,
         images: Optional[Images] = None,
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
@@ -601,6 +604,17 @@ class FastExcel:
                 means no note. The note column is read, not written, unless
                 ``columns`` names it; in a DataFrame it must be a text column. An
                 unknown target column warns and is skipped.
+            cells: Single cells outside the data, keyed by A1 reference, for a
+                title above the header or a line below the data::
+
+                    cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
+                           "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+
+                A value is text, a number, a bool, a date or ``None``; text is never
+                read as a formula, so a formula goes under ``formula``. The dict form
+                also takes ``format`` and ``note``. Cells on or above the header row
+                keep constant-memory mode; one below it is written after the data and
+                needs the sheet buffered.
             images: Images anchored to cells, as a list of dicts. Each needs
                 ``path`` or ``data`` (raw bytes, for a logo already in memory)
                 and takes ``row``/``col`` (0-based, default 0), ``scale`` or
@@ -698,6 +712,7 @@ class FastExcel:
             "outline": outline,
             "notes": notes,
             "note_columns": note_columns,
+            "cells": cells,
             "images": images,
             "sparklines": sparklines,
             "charts": charts,
@@ -843,6 +858,8 @@ __all__ = [
     "Margins",
     "Note",
     "Notes",
+    "CellSpec",
+    "Cells",
     "Outline",
     "OutlineColumnGroup",
     "OutlineRowGroup",

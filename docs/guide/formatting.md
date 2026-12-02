@@ -102,10 +102,34 @@ under_header = Format().set_border_bottom("thin")
 | `row_formats` | `{row_index: Format}` — borders under headers, above totals |
 | `banded_rows` | Background colour for every other data row |
 | `autofilter` | Filter dropdowns over the header row and its data, and optionally the filter itself |
-
+| `cells` | Single cells outside the data, keyed by A1 reference |
 | `url_columns` | Column names whose text cells become clickable links |
 | `totals_row` | Aggregate formulas in a row below the data |
 | `formula_columns` | Computed columns appended after the data |
+
+### Single cells
+
+A title, a date stamp or a signature line goes in `cells`, keyed by A1
+reference:
+
+```python
+write_worksheet(
+    rows,
+    "report.xlsx",
+    header_row=2,
+    cells={
+        "A1": {"value": "Sales report", "format": Format().set_bold()},
+        "A2": datetime.date.today(),
+        "F1": {"formula": "=SUM(B4:B100)", "note": "all regions"},
+    },
+)
+```
+
+A value is text, a number, a bool, a date or `None`. Text is never read as a
+formula, so a formula goes under `formula`. The dict form also takes `format`
+and `note`. Cells on or above the header row keep constant-memory mode. A cell
+below it, beside or under the data, is written after the data, and the sheet
+is buffered to make that possible.
 
 `autofilter=True` sizes its own range from the rows actually written, so it
 follows `header_row` and needs no manual bounds:

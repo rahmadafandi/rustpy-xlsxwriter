@@ -75,6 +75,8 @@ from ._types import (
     Margins as Margins,
     Note as Note,
     Notes as Notes,
+    CellSpec as CellSpec,
+    Cells as Cells,
     Outline as Outline,
     OutlineColumnGroup as OutlineColumnGroup,
     OutlineRowGroup as OutlineRowGroup,
@@ -209,6 +211,7 @@ def write_worksheet(
     outline: Optional[Outline] = None,
     notes: Optional[Notes] = None,
     note_columns: Optional[Dict[str, str]] = None,
+    cells: Optional[Cells] = None,
     images: Optional[Images] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
@@ -393,6 +396,17 @@ def write_worksheet(
             means no note. The note column is read, not written, unless
             ``columns`` names it; in a DataFrame it must be a text column. An
             unknown target column warns and is skipped.
+        cells: Single cells outside the data, keyed by A1 reference, for a
+            title above the header or a line below the data::
+
+                cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
+                       "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+
+            A value is text, a number, a bool, a date or ``None``; text is never
+            read as a formula, so a formula goes under ``formula``. The dict form
+            also takes ``format`` and ``note``. Cells on or above the header row
+            keep constant-memory mode; one below it is written after the data and
+            needs the sheet buffered.
         images: Images anchored to cells, as a list of dicts. Each needs
             ``path`` or ``data`` (raw bytes, for a logo already in memory),
             and takes ``row`` and ``col`` (0-based, default 0), ``scale`` or
@@ -524,6 +538,7 @@ def write_worksheets(
     outline: Optional[Dict[str, Outline]] = None,
     notes: Optional[Dict[str, Notes]] = None,
     note_columns: Optional[Dict[str, Dict[str, str]]] = None,
+    cells: Optional[Dict[str, Cells]] = None,
     images: Optional[Dict[str, Images]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
@@ -685,6 +700,17 @@ def write_worksheets(
             means no note. The note column is read, not written, unless
             ``columns`` names it; in a DataFrame it must be a text column. An
             unknown target column warns and is skipped.
+        cells: Single cells outside the data, keyed by A1 reference, for a
+            title above the header or a line below the data::
+
+                cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
+                       "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+
+            A value is text, a number, a bool, a date or ``None``; text is never
+            read as a formula, so a formula goes under ``formula``. The dict form
+            also takes ``format`` and ``note``. Cells on or above the header row
+            keep constant-memory mode; one below it is written after the data and
+            needs the sheet buffered.
         images: Images anchored to cells, as a list of dicts. Each needs
             ``path`` or ``data`` (raw bytes, for a logo already in memory),
             and takes ``row`` and ``col`` (0-based, default 0), ``scale`` or

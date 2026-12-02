@@ -1,0 +1,214 @@
+//! Single cells outside the data block, from a `cells` mapping keyed by A1
+//! reference: a title above the header, a note beside a figure, a signature
+//! line below the data.
+//!
+//! Cells on or above the header row go in before it. Any other cell goes in
+//! after the data, and takes the sheet out of constant-memory mode, which
+//! cannot revisit a flushed row; the data's length is not known in advance,
+//! so a cell meant for below it cannot be told from one beside it.
+
+use pyo3::prelude::*;
+use pyo3::types::{PyAnyMethods, PyBool, PyDate, PyDateTime, PyDict, PyString};
+use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
+
+use crate::helpers::{py_date_to_excel, py_datetime_to_excel};
+use crate::options::value_err;
+use crate::worksheet::xlsx_err;
+
+const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
+
+enum Value {
+    Text(String),
+    Number(f64),
+    Bool(bool),
+    /// With `true` for a date without a time of day.
+    DateTime(ExcelDateTime, bool),
+    Formula(String),
+    Blank,
+}
+
+struct Cell {
+    row: u32,
+    col: u16,
+    value: Value,
+    format: Option<Format>,
+    note: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Cells(Vec<Cell>);
+
+/// `"B3"` as `(row, col)`, both 0-based.
+fn parse_ref(reference: &str) -> Option<(u32, u16)> {
+    let split = reference.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = reference.split_at(split);
+    if letters.is_empty() || letters.len() > 3 || !letters.chars().all(|c| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let col = letters
+        .bytes()
+        .fold(0u32, |n, b| n * 26 + u32::from(b - b'A' + 1))
+        - 1;
+    let row: u32 = digits.parse().ok()?;
+    ((1..=1_048_576).contains(&row) && col < 16_384).then(|| (row - 1, col as u16))
+}
+
+fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
+    if v.is_none() {
+        return Ok(Value::Blank);
+    }
+    if let Ok(s) = v.cast::<PyString>() {
+        return Ok(Value::Text(s.to_str()?.to_owned()));
+    }
+    if let Ok(b) = v.cast::<PyBool>() {
+        return Ok(Value::Bool(b.is_true()));
+    }
+    let out_of_range = || value_err(format!("cells: '{at}' is outside Excel's date range"));
+    if let Ok(dt) = v.cast::<PyDateTime>() {
+        let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
+        return Ok(Value::DateTime(dt, false));
+    }
+    if let Ok(d) = v.cast::<PyDate>() {
+        let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
+        return Ok(Value::DateTime(d, true));
+    }
+    if let Ok(n) = v.extract::<f64>() {
+        return Ok(Value::Number(n));
+    }
+    Err(value_err(format!(
+        "cells: '{at}' takes text, a number, a bool, a date or None, not {}",
+        v.get_type().name()?
+    )))
+}
+
+impl Cells {
+    pub fn from_py(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let Some(spec) = spec else {
+            return Ok(Cells::default());
+        };
+        let map = spec
+            .cast::<PyDict>()
+            .map_err(|_| value_err("cells must be a dict keyed by A1 reference".into()))?;
+        let mut out = Vec::with_capacity(map.len());
+        for (key, item) in map.iter() {
+            let at: String = key
+                .extract()
+                .map_err(|_| value_err("cells keys must be A1 references like 'B3'".into()))?;
+            let (row, col) = parse_ref(&at).ok_or_else(|| {
+                value_err(format!("cells: '{at}' is not an A1 reference like 'B3'"))
+            })?;
+            let Ok(opts) = item.cast::<PyDict>() else {
+                out.push(Cell {
+                    row,
+                    col,
+                    value: value(&item, &at)?,
+                    format: None,
+                    note: None,
+                });
+                continue;
+            };
+            for k in opts.keys().iter() {
+                let name: String = k.extract()?;
+                if !KEYS.contains(&name.as_str()) {
+                    return Err(value_err(format!(
+                        "cells: unknown key '{name}' for '{at}' (expected one of {})",
+                        KEYS.join(", ")
+                    )));
+                }
+            }
+            let given = opts.get_item("value")?;
+            let formula = opts.get_item("formula")?;
+            let value = match (given, formula) {
+                (Some(_), Some(_)) => {
+                    return Err(value_err(format!(
+                        "cells: '{at}' takes 'value' or 'formula', not both"
+                    )))
+                }
+                (_, Some(f)) => Value::Formula(f.extract()?),
+                (Some(v), None) => value(&v, &at)?,
+                (None, None) => Value::Blank,
+            };
+            let format = match opts.get_item("format")? {
+                Some(f) => Some(f.extract::<crate::format::Format>()?.inner),
+                None => None,
+            };
+            let note = match opts.get_item("note")? {
+                Some(n) => Some(n.extract()?),
+                None => None,
+            };
+            out.push(Cell {
+                row,
+                col,
+                value,
+                format,
+                note,
+            });
+        }
+        // Constant-memory mode writes rows in order.
+        out.sort_by_key(|c| (c.row, c.col));
+        Ok(Cells(out))
+    }
+
+    /// True when a cell sits below the header row, which constant-memory
+    /// mode could only reach after it had flushed that row.
+    pub fn needs_buffered_rows(&self, header_row: u32) -> bool {
+        self.0.iter().any(|c| c.row > header_row)
+    }
+
+    /// The cells in `rows`.
+    pub fn apply(&self, worksheet: &mut Worksheet, rows: std::ops::Range<u32>) -> PyResult<()> {
+        let date_fmt = Format::new().set_num_format("yyyy-mm-dd");
+        let datetime_fmt = Format::new().set_num_format("yyyy-mm-dd hh:mm:ss");
+        for c in self.0.iter().filter(|c| rows.contains(&c.row)) {
+            let (row, col, fmt) = (c.row, c.col, c.format.as_ref());
+            match &c.value {
+                Value::Text(s) => match fmt {
+                    Some(f) => worksheet.write_string_with_format(row, col, s, f),
+                    None => worksheet.write_string(row, col, s),
+                },
+                Value::Number(n) => match fmt {
+                    Some(f) => worksheet.write_number_with_format(row, col, *n, f),
+                    None => worksheet.write_number(row, col, *n),
+                },
+                Value::Bool(b) => match fmt {
+                    Some(f) => worksheet.write_boolean_with_format(row, col, *b, f),
+                    None => worksheet.write_boolean(row, col, *b),
+                },
+                Value::DateTime(dt, is_date) => {
+                    let default = if *is_date { &date_fmt } else { &datetime_fmt };
+                    worksheet.write_datetime_with_format(row, col, dt, fmt.unwrap_or(default))
+                }
+                Value::Formula(f) => match fmt {
+                    Some(fm) => worksheet.write_formula_with_format(row, col, Formula::new(f), fm),
+                    None => worksheet.write_formula(row, col, Formula::new(f)),
+                },
+                Value::Blank => match fmt {
+                    Some(f) => worksheet.write_blank(row, col, f),
+                    None => Ok(&mut *worksheet),
+                },
+            }
+            .map_err(xlsx_err)?;
+            if let Some(text) = &c.note {
+                worksheet
+                    .insert_note(row, col, &Note::new(text).add_author_prefix(false))
+                    .map_err(xlsx_err)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ref;
+
+    #[test]
+    fn a1_references() {
+        assert_eq!(parse_ref("A1"), Some((0, 0)));
+        assert_eq!(parse_ref("AB12"), Some((11, 27)));
+        assert_eq!(parse_ref("XFD1048576"), Some((1_048_575, 16_383)));
+        for bad in ["", "A", "1", "a1", "A0", "XFE1", "A1048577", "A1B"] {
+            assert_eq!(parse_ref(bad), None, "{bad}");
+        }
+    }
+}

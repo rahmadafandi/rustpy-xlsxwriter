@@ -70,6 +70,8 @@ pub struct SheetLayout {
     pub notes: crate::notes::Notes,
     /// Per-row notes read from other columns; see [`crate::notes::NoteColumns`].
     pub note_columns: crate::notes::NoteColumns,
+    /// Single cells outside the data; see [`crate::cells`].
+    pub cells: crate::cells::Cells,
     /// Images anchored to cells; see [`crate::images`].
     pub images: crate::images::Images,
     /// Per-row trend charts; see [`crate::sparklines`].
@@ -111,12 +113,20 @@ impl SheetLayout {
         self.view.apply(worksheet);
         self.outline.apply_rows(worksheet)?;
         self.images.apply(worksheet)?;
-        for (r1, c1, r2, c2, value, fmt) in &self.merges {
+        // Merges and the cells above the data both write rows, which
+        // constant-memory mode takes only in order, so they go in by row.
+        let mut merges: Vec<_> = self.merges.iter().collect();
+        merges.sort_by_key(|m| m.0);
+        let mut done = 0;
+        for (r1, c1, r2, c2, value, fmt) in merges {
+            self.cells.apply(worksheet, done..*r1)?;
+            done = done.max(*r1);
             let blank = Format::new();
             worksheet
                 .merge_range(*r1, *c1, *r2, *c2, value, fmt.as_ref().unwrap_or(&blank))
                 .map_err(xlsx_err)?;
         }
+        self.cells.apply(worksheet, done..self.first_data_row())?;
         // Height before format: `set_row_format` on a row with no stored
         // options would otherwise reset the height back to the default.
         for (row, height) in &self.row_heights {
@@ -160,11 +170,14 @@ impl SheetLayout {
         Ok(())
     }
 
-    /// True when this sheet cannot be written in constant-memory mode: a table
-    /// and filter criteria both need rows that have already been written. See
-    /// [`crate::table`] and [`crate::filter`].
+    /// True when this sheet cannot be written in constant-memory mode, which
+    /// cannot revisit a flushed row: a table and filter criteria need rows
+    /// already written, and so does a cell below the header row. See
+    /// [`crate::table`], [`crate::filter`] and [`crate::cells`].
     pub fn needs_buffered_rows(&self) -> bool {
-        self.table.is_some() || !self.filters.is_empty()
+        self.table.is_some()
+            || !self.filters.is_empty()
+            || self.cells.needs_buffered_rows(self.header_row)
     }
 
     /// Data rows the sheet's ranges cover. A table needs at least one, so an
@@ -360,6 +373,7 @@ pub fn resolve_layout(
     outline: Option<&Bound<'_, PyAny>>,
     notes: Option<&Bound<'_, PyAny>>,
     note_columns: Option<&Bound<'_, PyAny>>,
+    cells: Option<&Bound<'_, PyAny>>,
     images: Option<&Bound<'_, PyAny>>,
     sparklines: Option<&Bound<'_, PyAny>>,
     charts: Option<&Bound<'_, PyAny>>,
@@ -494,6 +508,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         outline: crate::outline::Outline::from_py(outline)?,
         notes: crate::notes::Notes::from_py(notes)?,
         note_columns: crate::notes::NoteColumns::from_py(note_columns)?,
+        cells: crate::cells::Cells::from_py(cells)?,
         images: crate::images::Images::from_py(images)?,
         sparklines: crate::sparklines::Sparklines::from_py(sparklines)?,
         charts: crate::charts::Charts::from_py(charts)?,
