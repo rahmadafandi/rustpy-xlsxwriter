@@ -118,3 +118,24 @@ An image is placed by `row`/`col` rather than by column name, since it floats
 above the grid. Give it a `path` or raw `data` — the second is what a web
 handler has, a logo already in memory. Identical images are stored once.
 Neither costs constant-memory mode.
+
+## Textboxes
+
+A caption, disclaimer or callout floating above the grid, placed by `row` and
+`col` like an image:
+
+```python
+write_worksheet(
+    rows,
+    "report.xlsx",
+    textboxes=[{
+        "text": "Figures for December are provisional",
+        "row": 1, "col": 6, "width": 240, "height": 60,
+        "fill": "#FFF2CC", "border": "#BF9000", "bold": True, "align": "center",
+    }],
+)
+```
+
+Also takes `font_color`, `font_size`, `italic`, `valign` (`top`, `middle`,
+`bottom`), `url` and `alt_text`. `border` is a colour, or `False` for none. A
+textbox is a drawing, not a cell, so it keeps constant-memory mode.

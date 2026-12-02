@@ -84,6 +84,8 @@ from ._types import (
     DocProperties,
     Image,
     Images,
+    Textbox,
+    Textboxes,
     Margins,
     Note,
     Notes,
@@ -414,6 +416,7 @@ class FastExcel:
         note_columns: Optional[Dict[str, str]] = None,
         cells: Optional[Cells] = None,
         images: Optional[Images] = None,
+        textboxes: Optional[Textboxes] = None,
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
         table: Union[bool, TableOptions, None] = None,
@@ -626,6 +629,16 @@ class FastExcel:
                 index rather than by column name, since an image floats above
                 the grid instead of belonging to a column. Identical images are
                 stored once.
+            textboxes: Textboxes floating above the grid, as a list of dicts,
+                placed by 0-based ``row`` and ``col`` like images::
+
+                    textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
+                                "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+
+                Also takes ``width`` and ``height`` in pixels, ``font_color``,
+                ``font_size``, ``italic``, ``align`` (``left``, ``center``,
+                ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
+                and ``alt_text``. ``border`` is a colour, or ``False`` for none.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
                 ``to`` name the span each row summarises::
@@ -731,6 +744,7 @@ class FastExcel:
             "note_columns": note_columns,
             "cells": cells,
             "images": images,
+            "textboxes": textboxes,
             "sparklines": sparklines,
             "charts": charts,
             "table": True if table == {} else table,
@@ -875,6 +889,8 @@ __all__ = [
     "DocProperties",
     "Image",
     "Images",
+    "Textbox",
+    "Textboxes",
     "Margins",
     "Note",
     "Notes",

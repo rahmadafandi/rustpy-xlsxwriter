@@ -74,6 +74,8 @@ from ._types import (
     DocProperties as DocProperties,
     Image as Image,
     Images as Images,
+    Textbox as Textbox,
+    Textboxes as Textboxes,
     Margins as Margins,
     Note as Note,
     Notes as Notes,
@@ -228,6 +230,7 @@ def write_worksheet(
     note_columns: Optional[Dict[str, str]] = None,
     cells: Optional[Cells] = None,
     images: Optional[Images] = None,
+    textboxes: Optional[Textboxes] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
     columns: Optional[List[str]] = None,
@@ -430,6 +433,16 @@ def write_worksheet(
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
             once.
+        textboxes: Textboxes floating above the grid, as a list of dicts,
+            placed by 0-based ``row`` and ``col`` like images::
+
+                textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
+                            "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+
+            Also takes ``width`` and ``height`` in pixels, ``font_color``,
+            ``font_size``, ``italic``, ``align`` (``left``, ``center``,
+            ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
+            and ``alt_text``. ``border`` is a colour, or ``False`` for none.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::
@@ -569,6 +582,7 @@ def write_worksheets(
     note_columns: Optional[Dict[str, Dict[str, str]]] = None,
     cells: Optional[Dict[str, Cells]] = None,
     images: Optional[Dict[str, Images]] = None,
+    textboxes: Optional[Dict[str, Textboxes]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
     columns: Optional[Dict[str, List[str]]] = None,
@@ -748,6 +762,16 @@ def write_worksheets(
             by index rather than by column name, since they float above the
             grid instead of belonging to a column. Identical images are stored
             once.
+        textboxes: Textboxes floating above the grid, as a list of dicts,
+            placed by 0-based ``row`` and ``col`` like images::
+
+                textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
+                            "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+
+            Also takes ``width`` and ``height`` in pixels, ``font_color``,
+            ``font_size``, ``italic``, ``align`` (``left``, ``center``,
+            ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
+            and ``alt_text``. ``border`` is a colour, or ``False`` for none.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::

@@ -1329,7 +1329,7 @@ fn keyed_get<'py>(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
 pub fn write_worksheets(
     py: Python,
     records_with_sheet_name: Vec<(String, WorksheetData)>,
@@ -1369,6 +1369,7 @@ pub fn write_worksheets(
     note_columns: Option<Bound<'_, pyo3::types::PyDict>>,
     cells: Option<Bound<'_, pyo3::types::PyDict>>,
     images: Option<Bound<'_, pyo3::types::PyDict>>,
+    textboxes: Option<Bound<'_, pyo3::types::PyDict>>,
     sparklines: Option<Bound<'_, pyo3::types::PyDict>>,
     charts: Option<Bound<'_, pyo3::types::PyDict>>,
     columns: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -1413,6 +1414,7 @@ pub fn write_worksheets(
             keyed_get(note_columns.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(cells.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(images.as_ref(), &sheet_name)?.as_ref(),
+            keyed_get(textboxes.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(sparklines.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(charts.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(table.as_ref(), &sheet_name)?.as_ref(),
@@ -1474,7 +1476,7 @@ pub fn write_worksheets(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
 pub fn write_worksheet(
     py: Python,
     records: WorksheetData,
@@ -1516,6 +1518,7 @@ pub fn write_worksheet(
     note_columns: Option<Bound<'_, PyAny>>,
     cells: Option<Bound<'_, PyAny>>,
     images: Option<Bound<'_, PyAny>>,
+    textboxes: Option<Bound<'_, PyAny>>,
     sparklines: Option<Bound<'_, PyAny>>,
     charts: Option<Bound<'_, PyAny>>,
     columns: Option<Vec<String>>,
@@ -1547,6 +1550,7 @@ pub fn write_worksheet(
         note_columns.as_ref(),
         cells.as_ref(),
         images.as_ref(),
+        textboxes.as_ref(),
         sparklines.as_ref(),
         charts.as_ref(),
         table.as_ref(),

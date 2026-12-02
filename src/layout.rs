@@ -74,6 +74,8 @@ pub struct SheetLayout {
     pub cells: crate::cells::Cells,
     /// Images anchored to cells; see [`crate::images`].
     pub images: crate::images::Images,
+    /// Textboxes above the grid; see [`crate::textboxes`].
+    pub textboxes: crate::textboxes::Textboxes,
     /// Per-row trend charts; see [`crate::sparklines`].
     pub sparklines: crate::sparklines::Sparklines,
     /// Charts anchored to a cell; see [`crate::charts`].
@@ -113,6 +115,7 @@ impl SheetLayout {
         self.view.apply(worksheet);
         self.outline.apply_rows(worksheet)?;
         self.images.apply(worksheet)?;
+        self.textboxes.apply(worksheet)?;
         // Merges and the cells above the data both write rows, which
         // constant-memory mode takes only in order, so they go in by row.
         let mut merges: Vec<_> = self.merges.iter().collect();
@@ -375,6 +378,7 @@ pub fn resolve_layout(
     note_columns: Option<&Bound<'_, PyAny>>,
     cells: Option<&Bound<'_, PyAny>>,
     images: Option<&Bound<'_, PyAny>>,
+    textboxes: Option<&Bound<'_, PyAny>>,
     sparklines: Option<&Bound<'_, PyAny>>,
     charts: Option<&Bound<'_, PyAny>>,
     table: Option<&Bound<'_, PyAny>>,
@@ -510,6 +514,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         note_columns: crate::notes::NoteColumns::from_py(note_columns)?,
         cells: crate::cells::Cells::from_py(cells)?,
         images: crate::images::Images::from_py(images)?,
+        textboxes: crate::textboxes::Textboxes::from_py(textboxes)?,
         sparklines: crate::sparklines::Sparklines::from_py(sparklines)?,
         charts: crate::charts::Charts::from_py(charts)?,
         conditional: crate::conditional_format::ConditionalFormats::from_py(conditional_formats)?,

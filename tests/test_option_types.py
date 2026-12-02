@@ -32,6 +32,7 @@ MIRRORED = {
     "Note": ("notes.rs", "KEYS"),
     "CellSpec": ("cells.rs", "KEYS"),
     "Image": ("images.rs", "KEYS"),
+    "Textbox": ("textboxes.rs", "KEYS"),
     "Chart": ("charts.rs", "KEYS"),
     "ChartSeries": ("charts.rs", "SERIES_KEYS"),
     "ChartTrendline": ("charts.rs", "TRENDLINE_KEYS"),

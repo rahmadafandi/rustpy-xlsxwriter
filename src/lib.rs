@@ -23,6 +23,7 @@ mod rich_text;
 mod sheet_view;
 mod sparklines;
 mod table;
+mod textboxes;
 mod utils;
 mod workbook_extras;
 mod worksheet;

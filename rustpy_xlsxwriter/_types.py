@@ -172,6 +172,26 @@ class Note(TypedDict, total=False):
     background_color: str
 
 
+class Textbox(TypedDict, total=False):
+    """One textbox, placed by 0-based ``row`` and ``col``."""
+
+    text: str
+    row: int
+    col: int
+    width: int
+    height: int
+    fill: str
+    border: Union[str, bool]
+    font_color: str
+    font_size: float
+    bold: bool
+    italic: bool
+    align: str
+    valign: str
+    url: str
+    alt_text: str
+
+
 class Image(TypedDict, total=False):
     """One anchored image. Give either ``path`` or ``data``, not both."""
 
@@ -343,6 +363,9 @@ Notes = Dict[str, Union[str, Note]]
 
 Images = List[Image]
 """Images anchored to a cell."""
+
+Textboxes = List[Textbox]
+"""Textboxes floating above the grid."""
 
 Cells = Dict[
     str,

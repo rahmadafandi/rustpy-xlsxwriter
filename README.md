@@ -159,8 +159,9 @@ build is younger — treat it as the newer option it is.
 - Data validation (`data_validations=`): dropdowns, numeric and text-length rules
 - Outline grouping (`outline=`): collapsible row and column groups
 - Header notes (`notes=`), per-row notes (`note_columns=`) and cell-anchored images (`images=`, path or bytes)
+- Textboxes (`textboxes=`): captions and callouts above the grid
 - Sparklines (`sparklines=`): a one-cell trend chart per row
-- Charts (`charts=`): column, bar, line, pie, scatter and more, series by column name
+- Charts (`charts=`): column, bar, line, pie, scatter and more, series by column name, with trendlines, error bars and a secondary axis
 - Sheet view (`sheet_view=`): tab colour, gridlines, zoom, hidden
 - Suppress error triangles (`ignore_errors=`), e.g. numbers stored as text
 
