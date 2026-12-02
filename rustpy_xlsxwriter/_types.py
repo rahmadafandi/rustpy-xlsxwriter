@@ -36,6 +36,7 @@ __all__ = [
     "Protection",
     "SheetView",
     "Sparkline",
+    "FilterRule",
     "TableOptions",
 ]
 
@@ -209,6 +210,23 @@ class Chart(TypedDict, total=False):
     height: int
     style: int
     legend: bool
+
+
+# ``and`` and ``or`` are keywords, so this one has to use the functional form.
+FilterRule = TypedDict(
+    "FilterRule",
+    {
+        "criteria": str,
+        "value": Union[str, float],
+        "and": "FilterRule",
+        "or": "FilterRule",
+    },
+    total=False,
+)
+"""One autofilter condition, with an optional second under ``and`` or ``or``."""
+
+FilterSpec = Union[List[Union[str, float, None]], FilterRule]
+"""A column's filter: the values to keep (``None`` for blanks), or a condition."""
 
 
 Sparkline = TypedDict(

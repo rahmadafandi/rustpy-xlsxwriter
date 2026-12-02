@@ -1,0 +1,167 @@
+//! Autofilter criteria, from `autofilter={column: condition}`.
+//!
+//! Excel does not run a saved filter when it opens a file: the rows that do
+//! not match must already be hidden. The crate does that at save by reading
+//! the cells back, which only a buffered sheet still holds, so a sheet with
+//! criteria is written buffered, like one with a table.
+
+use pyo3::prelude::*;
+use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
+use rust_xlsxwriter::{FilterCondition, FilterCriteria};
+
+use crate::options::{reject_unknown_keys, value_err};
+
+const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
+
+/// What `autofilter` asked for: whether to add the buttons at all, and the
+/// conditions by column name.
+#[derive(Default)]
+pub struct Autofilter {
+    pub on: bool,
+    pub conditions: Vec<(String, FilterCondition)>,
+}
+
+fn criteria(name: &str, column: &str) -> PyResult<FilterCriteria> {
+    Ok(match name {
+        "==" | "equal_to" => FilterCriteria::EqualTo,
+        "!=" | "not_equal_to" => FilterCriteria::NotEqualTo,
+        ">" | "greater_than" => FilterCriteria::GreaterThan,
+        ">=" => FilterCriteria::GreaterThanOrEqualTo,
+        "<" | "less_than" => FilterCriteria::LessThan,
+        "<=" => FilterCriteria::LessThanOrEqualTo,
+        "begins_with" => FilterCriteria::BeginsWith,
+        "does_not_begin_with" => FilterCriteria::DoesNotBeginWith,
+        "ends_with" => FilterCriteria::EndsWith,
+        "does_not_end_with" => FilterCriteria::DoesNotEndWith,
+        "contains" => FilterCriteria::Contains,
+        "does_not_contain" => FilterCriteria::DoesNotContain,
+        other => {
+            return Err(value_err(format!(
+                "autofilter: unknown criteria '{other}' for '{column}' (expected ==, !=, >, \
+                 >=, <, <=, begins_with, does_not_begin_with, ends_with, does_not_end_with, \
+                 contains, does_not_contain)"
+            )))
+        }
+    })
+}
+
+/// A string or a number; a bool or a date has no filter value Excel matches.
+enum Value {
+    Text(String),
+    Number(f64),
+}
+
+fn value(item: &Bound<'_, PyAny>, column: &str) -> PyResult<Value> {
+    if item.is_instance_of::<PyString>() {
+        return Ok(Value::Text(item.extract()?));
+    }
+    // bool before int: a Python bool is an int.
+    if !item.is_instance_of::<PyBool>()
+        && (item.is_instance_of::<PyInt>() || item.is_instance_of::<PyFloat>())
+    {
+        return Ok(Value::Number(item.extract()?));
+    }
+    Err(value_err(format!(
+        "autofilter: '{column}' can filter only strings and numbers, not {item}"
+    )))
+}
+
+fn add_custom(
+    cond: FilterCondition,
+    map: &Bound<'_, PyDict>,
+    column: &str,
+) -> PyResult<FilterCondition> {
+    reject_unknown_keys(map, "autofilter", &KEYS)?;
+    let (Some(name), Some(raw)) = (map.get_item("criteria")?, map.get_item("value")?) else {
+        return Err(value_err(format!(
+            "autofilter: a condition for '{column}' needs 'criteria' and 'value'"
+        )));
+    };
+    let criteria = criteria(&name.extract::<String>()?, column)?;
+    Ok(match value(&raw, column)? {
+        Value::Text(s) => cond.add_custom_filter(criteria, s.as_str()),
+        Value::Number(n) => cond.add_custom_filter(criteria, n),
+    })
+}
+
+fn condition(spec: &Bound<'_, PyAny>, column: &str) -> PyResult<FilterCondition> {
+    if let Ok(list) = spec.cast::<PyList>() {
+        if list.is_empty() {
+            return Err(value_err(format!(
+                "autofilter: '{column}' has an empty list, which would hide every row"
+            )));
+        }
+        let mut cond = FilterCondition::new();
+        for item in list.iter() {
+            cond = if item.is_none() {
+                cond.add_list_blanks_filter()
+            } else {
+                match value(&item, column)? {
+                    Value::Text(s) => cond.add_list_filter(s.as_str()),
+                    Value::Number(n) => cond.add_list_filter(n),
+                }
+            };
+        }
+        return Ok(cond);
+    }
+
+    let map = spec.cast::<PyDict>().map_err(|_| {
+        value_err(format!(
+            "autofilter: '{column}' must be a list of values or a condition dict"
+        ))
+    })?;
+    let mut cond = add_custom(FilterCondition::new(), map, column)?;
+    let (and, or) = (map.get_item("and")?, map.get_item("or")?);
+    let second = match (and, or) {
+        (Some(_), Some(_)) => {
+            return Err(value_err(format!(
+                "autofilter: a condition for '{column}' takes 'and' or 'or', not both"
+            )))
+        }
+        (Some(second), None) => second,
+        (None, Some(second)) => {
+            cond = cond.add_custom_boolean_or();
+            second
+        }
+        (None, None) => return Ok(cond),
+    };
+    let second = second.cast::<PyDict>().map_err(|_| {
+        value_err(format!(
+            "autofilter: the second condition for '{column}' must be a dict"
+        ))
+    })?;
+    if second.contains("and")? || second.contains("or")? {
+        return Err(value_err(format!(
+            "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
+        )));
+    }
+    add_custom(cond, second, column)
+}
+
+/// Parse `autofilter`: `True`/`False`, or a dict of column name to a list of
+/// values (`None` for blanks) or a condition.
+pub fn parse(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Autofilter> {
+    let Some(spec) = spec else {
+        return Ok(Autofilter::default());
+    };
+    if spec.is_instance_of::<PyBool>() {
+        return Ok(Autofilter {
+            on: spec.extract()?,
+            conditions: Vec::new(),
+        });
+    }
+    let map = spec.cast::<PyDict>().map_err(|_| {
+        value_err("autofilter must be True or a dict of {column name: condition}".into())
+    })?;
+    let mut conditions = Vec::new();
+    for (key, value) in map.iter() {
+        let column: String = key
+            .extract()
+            .map_err(|_| value_err("autofilter keys must be column names".into()))?;
+        conditions.push((column.clone(), condition(&value, &column)?));
+    }
+    Ok(Autofilter {
+        on: true,
+        conditions,
+    })
+}

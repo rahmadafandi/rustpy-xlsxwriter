@@ -39,6 +39,9 @@ pub struct SheetLayout {
     /// [`SheetLayout::apply_autofilter`] — the range needs the final row count,
     /// which is only known once the last row has been written.
     pub autofilter: bool,
+    /// Filter conditions by column name; see [`crate::filter`]. Applied with
+    /// the autofilter, and they need the sheet buffered.
+    pub filters: Vec<(String, rust_xlsxwriter::FilterCondition)>,
     /// `(column name, aggregate or raw formula)` for the totals row. Applied
     /// after the data: the row sits below it and the ranges depend on how many
     /// rows there turned out to be.
@@ -127,10 +130,11 @@ impl SheetLayout {
     pub fn apply_autofilter(
         &self,
         worksheet: &mut Worksheet,
+        headers: &[String],
         data_rows: u32,
-        num_columns: usize,
+        py: Python,
     ) -> PyResult<()> {
-        if !self.autofilter || num_columns == 0 {
+        if !self.autofilter || headers.is_empty() {
             return Ok(());
         }
         worksheet
@@ -138,10 +142,26 @@ impl SheetLayout {
                 self.header_row,
                 0,
                 self.header_row + data_rows,
-                (num_columns - 1) as u16,
+                (headers.len() - 1) as u16,
             )
             .map_err(xlsx_err)?;
+        for (column, condition) in &self.filters {
+            let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
+                continue;
+            };
+            worksheet
+                .filter_column(col as u16, condition)
+                .map_err(xlsx_err)?;
+        }
         Ok(())
+    }
+
+    /// True when this sheet cannot be written in constant-memory mode: row
+    /// groups, a table, or filter criteria all need rows that have already
+    /// been written. See [`crate::outline`], [`crate::table`] and
+    /// [`crate::filter`].
+    pub fn needs_buffered_rows(&self) -> bool {
+        self.outline.needs_buffered_rows() || self.table.is_some() || !self.filters.is_empty()
     }
 
     /// Data rows the sheet's ranges cover. A table needs at least one, so an
@@ -323,7 +343,7 @@ pub fn resolve_layout(
     row_heights: Option<&Bound<'_, PyAny>>,
     row_formats: Option<&Bound<'_, PyAny>>,
     banded_rows: Option<String>,
-    autofilter: bool,
+    autofilter: Option<&Bound<'_, PyAny>>,
     totals_row: Option<&Bound<'_, PyAny>>,
     totals_label: Option<String>,
     totals_format: Option<Format>,
@@ -342,6 +362,10 @@ pub fn resolve_layout(
     table: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<SheetLayout> {
     let table = crate::table::parse(table)?;
+    let crate::filter::Autofilter {
+        on: autofilter,
+        conditions: filters,
+    } = crate::filter::parse(autofilter)?;
     if table.is_some() && autofilter {
         return Err(value_err(
             "a table puts its own filter buttons on the header row, so autofilter would \
@@ -453,6 +477,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         row_formats: formats,
         band_color: banded_rows,
         autofilter,
+        filters,
         totals,
         totals_label,
         totals_format,

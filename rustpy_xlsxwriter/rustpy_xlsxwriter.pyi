@@ -83,6 +83,8 @@ from ._types import (
     SheetView as SheetView,
     Sparkline as Sparkline,
     Sparklines as Sparklines,
+    FilterRule as FilterRule,
+    FilterSpec as FilterSpec,
     TableOptions as TableOptions,
 )
 
@@ -191,7 +193,7 @@ def write_worksheet(
     row_heights: Optional[Dict[int, float]] = None,
     row_formats: Optional[Dict[int, Format]] = None,
     banded_rows: Optional[str] = None,
-    autofilter: bool = False,
+    autofilter: Union[bool, Dict[str, FilterSpec]] = False,
     url_columns: Optional[UrlColumns] = None,
     totals_row: Optional[Dict[str, str]] = None,
     totals_label: Optional[str] = None,
@@ -244,6 +246,18 @@ def write_worksheet(
         row_formats: ``{row_index: Format}`` applied to the whole row.
         banded_rows: Background colour shaded onto every other data row.
         autofilter: Add filter dropdowns over the header row and its data.
+            ``True`` adds the buttons alone. A dict also filters, by column:
+            a list keeps the rows holding one of its values (``None`` for
+            blanks), ``{"region": ["North", "South"]}``; a condition dict
+            keeps the rows it matches, ``{"amount": {"criteria": ">",
+            "value": 100}}``, with an optional second condition under
+            ``"and"`` or ``"or"``. Criteria: ``==``, ``!=``, ``>``, ``>=``,
+            ``<``, ``<=``, ``begins_with``, ``does_not_begin_with``,
+            ``ends_with``, ``does_not_end_with``, ``contains``,
+            ``does_not_contain``. The rows that do not match are written
+            hidden, since Excel does not apply a saved filter on open, and so
+            a sheet with filter conditions is written buffered rather than in
+            constant memory.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -490,7 +504,7 @@ def write_worksheets(
     row_heights: Optional[Dict[str, Dict[int, float]]] = None,
     row_formats: Optional[Dict[str, Dict[int, Format]]] = None,
     banded_rows: Optional[Dict[str, str]] = None,
-    autofilter: Optional[Dict[str, bool]] = None,
+    autofilter: Optional[Dict[str, Union[bool, Dict[str, FilterSpec]]]] = None,
     url_columns: Optional[Dict[str, UrlColumns]] = None,
     totals_row: Optional[Dict[str, Dict[str, str]]] = None,
     totals_label: Optional[Dict[str, str]] = None,
@@ -535,7 +549,9 @@ def write_worksheets(
         row_heights: Per-sheet row heights — dict keyed by sheet name.
         row_formats: Per-sheet row formats — dict keyed by sheet name.
         banded_rows: Per-sheet alternating row colour — dict keyed by sheet name.
-        autofilter: Per-sheet filter dropdowns — dict keyed by sheet name.
+        autofilter: Per-sheet filter dropdowns, keyed by sheet name. Each
+            value is ``True`` or a dict of conditions by column, as for
+            ``write_worksheet``.
         url_columns: Per-sheet link columns — dict keyed by sheet name.
         totals_row: Per-sheet totals formulas — dict keyed by sheet name.
         totals_label: Per-sheet totals label — dict keyed by sheet name.
@@ -736,11 +752,11 @@ def write_worksheets(
             Excel table: ``True`` for Excel's defaults, or a dict of
             ``name``, ``style`` (``"medium9"``, ``"Light 1"``, ``"none"``...),
             ``banded_rows``, ``banded_columns``, ``first_column``,
-            ``last_column`` and ``autofilter``. A ``totals_row`` becomes the table's own totals row, where an aggregate
-            is a ``SUBTOTAL`` that skips filtered-out rows. The table brings its
-            own filter buttons, so ``autofilter=True`` alongside it raises. A
-            sheet with a table is written buffered rather than in constant
-            memory.
+            ``last_column`` and ``autofilter``. A ``totals_row`` becomes the
+            table's own totals row, where an aggregate is a ``SUBTOTAL`` that
+            skips filtered-out rows. The table brings its own filter buttons,
+            so ``autofilter`` alongside it raises. A sheet with a table is
+            written buffered rather than in constant memory.
 
     Raises:
         ValueError: Invalid sheet name or unsupported data type.

@@ -1,0 +1,168 @@
+"""Autofilter criteria: ``autofilter`` as a dict of column name to condition.
+
+Excel does not apply a saved filter when it opens a file; it trusts the file
+to have hidden the rows that do not match. So each test checks both halves:
+the filter written into the sheet, and which rows came out hidden.
+"""
+
+import io
+import warnings
+import zipfile
+
+import openpyxl
+import pytest
+
+from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
+
+ROWS = [
+    {"region": "North", "amount": 10, "note": "order"},
+    {"region": "South", "amount": 20, "note": ""},
+    {"region": "East", "amount": 30, "note": "reorder"},
+    {"region": "north ", "amount": 40, "note": "border"},
+]
+
+
+def _write(autofilter, rows=ROWS, **kwargs):
+    buf = io.BytesIO()
+    write_worksheet(rows, buf, sheet_name="Data", autofilter=autofilter, **kwargs)
+    buf.seek(0)
+    return buf
+
+
+def _hidden(buf, sheet="Data"):
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf)[sheet]
+    return [r for r in range(2, ws.max_row + 1) if ws.row_dimensions[r].hidden]
+
+
+def _xml(buf, part="xl/worksheets/sheet1.xml"):
+    buf.seek(0)
+    return zipfile.ZipFile(buf).read(part).decode()
+
+
+def test_a_list_keeps_the_rows_holding_one_of_its_values():
+    buf = _write({"region": ["North", "South"]})
+    xml = _xml(buf)
+    assert '<autoFilter ref="A1:C5">' in xml
+    assert '<filter val="North"/>' in xml and '<filter val="South"/>' in xml
+    # Excel trims and ignores case, so "north " matches "North" and stays.
+    assert _hidden(buf) == [4]
+
+
+def test_none_in_a_list_keeps_blanks():
+    buf = _write({"note": [None, "order"]})
+    assert 'blank="1"' in _xml(buf)
+    assert _hidden(buf) == [4, 5]
+
+
+def test_numbers_in_a_list():
+    assert _hidden(_write({"amount": [20, 40]})) == [2, 4]
+
+
+def test_a_custom_condition():
+    buf = _write({"amount": {"criteria": ">", "value": 15}})
+    assert '<customFilter operator="greaterThan" val="15"/>' in _xml(buf)
+    assert _hidden(buf) == [2]
+
+
+def test_two_conditions_joined_by_and():
+    buf = _write({"amount": {"criteria": ">=", "value": 20, "and": {"criteria": "<", "value": 40}}})
+    assert '<customFilters and="1">' in _xml(buf)
+    assert _hidden(buf) == [2, 5]
+
+
+def test_two_conditions_joined_by_or():
+    buf = _write({"amount": {"criteria": "<", "value": 15, "or": {"criteria": ">", "value": 35}}})
+    assert "<customFilters>" in _xml(buf)
+    assert _hidden(buf) == [3, 4]
+
+
+def test_text_criteria():
+    buf = _write({"note": {"criteria": "contains", "value": "order"}})
+    assert 'val="*order*"' in _xml(buf)
+    assert _hidden(buf) == [3]
+    assert _hidden(_write({"note": {"criteria": "begins_with", "value": "re"}})) == [2, 3, 5]
+
+
+def test_filters_on_two_columns_both_apply():
+    buf = _write({"region": ["North", "East"], "amount": {"criteria": ">", "value": 15}})
+    assert _hidden(buf) == [2, 3]
+
+
+def test_true_still_means_buttons_only():
+    buf = _write(True)
+    assert "<autoFilter" in _xml(buf)
+    assert _hidden(buf) == []
+
+
+def test_an_unknown_column_warns_and_keeps_the_buttons():
+    with pytest.warns(UserWarning, match="ghost"):
+        buf = _write({"ghost": ["x"]})
+    assert "<autoFilter" in _xml(buf)
+    assert _hidden(buf) == []
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        ({"amount": {"criteria": "~", "value": 1}}, "unknown criteria '~'"),
+        ({"amount": {"criteria": ">"}}, "needs 'criteria' and 'value'"),
+        ({"amount": []}, "an empty list"),
+        ({"amount": [True]}, "only strings and numbers"),
+        ({"amount": {"criteria": ">", "value": 1, "and": {"criteria": "<", "value": 9},
+                     "or": {"criteria": "<", "value": 9}}}, "'and' or 'or', not both"),
+        ({"amount": {"criteria": ">", "value": 1, "and": {"criteria": "<", "value": 9,
+                                                          "and": {"criteria": "<", "value": 5}}}},
+         "at most two conditions"),
+        ({"amount": {"criteria": ">", "value": 1, "with": 2}}, "unknown key 'with'"),
+        ({"amount": "big"}, "a list of values or a condition dict"),
+    ],
+)
+def test_bad_filters_are_refused(spec, match):
+    with pytest.raises(ValueError, match=match):
+        _write(spec)
+
+
+@pytest.mark.parametrize("kind", ["pandas", "polars", "generator"])
+def test_every_input_kind(kind):
+    if kind == "generator":
+        data = (row for row in ROWS)
+    else:
+        data = pytest.importorskip(kind).DataFrame(ROWS)
+    assert _hidden(_write({"amount": {"criteria": ">", "value": 15}}, rows=data)) == [2]
+
+
+def test_nothing_is_printed(capfd):
+    _write({"region": ["North"], "amount": {"criteria": ">", "value": 15}})
+    assert capfd.readouterr().err == ""
+
+
+def test_write_worksheets_per_sheet():
+    buf = io.BytesIO()
+    write_worksheets(
+        [("A", ROWS), ("B", ROWS)],
+        buf,
+        autofilter={"A": {"region": ["East"]}, "B": True},
+    )
+    assert _hidden(buf, "A") == [2, 3, 5]
+    assert _hidden(buf, "B") == []
+
+
+def test_fast_excel():
+    buf = io.BytesIO()
+    FastExcel(buf).sheet("S", ROWS, autofilter={"region": ["South"]}).save()
+    assert _hidden(buf, "S") == [2, 4, 5]
+
+
+def test_a_table_with_filter_criteria_is_refused():
+    with pytest.raises(ValueError, match="table.*autofilter"):
+        _write({"region": ["North"]}, table=True)
+
+
+def test_csv_output_warns_that_it_is_dropped():
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        FastExcel(io.BytesIO(), output_format="csv").sheet(
+            "S", ROWS, autofilter={"region": ["North"]}
+        ).save()
+    assert any("autofilter" in str(w.message) for w in caught)

@@ -101,7 +101,7 @@ under_header = Format().set_border_bottom("thin")
 | `row_heights` | `{row_index: height}` in points |
 | `row_formats` | `{row_index: Format}` — borders under headers, above totals |
 | `banded_rows` | Background colour for every other data row |
-| `autofilter` | Filter dropdowns over the header row and its data |
+| `autofilter` | Filter dropdowns over the header row and its data, and optionally the filter itself |
 
 | `url_columns` | Column names whose text cells become clickable links |
 | `totals_row` | Aggregate formulas in a row below the data |
@@ -113,6 +113,40 @@ follows `header_row` and needs no manual bounds:
 ```python
 FastExcel("report.xlsx").sheet("Data", rows, autofilter=True, freeze_row=1).save()
 ```
+
+### Filtering rows
+
+A dict instead of `True` sets the filter too, by column name:
+
+```python
+write_worksheet(
+    rows,
+    "report.xlsx",
+    autofilter={
+        "region": ["North", "South"],                     # one of these values
+        "amount": {"criteria": ">", "value": 1000},       # a condition
+        "note":   {"criteria": "contains", "value": "late",
+                   "or": {"criteria": "contains", "value": "lost"}},
+    },
+)
+```
+
+A list keeps the rows holding one of its values, matched the way Excel matches
+them: ignoring case and surrounding spaces, and `None` in the list keeps blank
+cells. A condition dict takes `criteria` (`==`, `!=`, `>`, `>=`, `<`, `<=`,
+`begins_with`, `does_not_begin_with`, `ends_with`, `does_not_end_with`,
+`contains`, `does_not_contain`) and `value`, and Excel allows one more
+condition per column, under `and` or `or`. Filters on several columns all
+apply. Only strings and numbers can be filter values.
+
+Excel does not run a saved filter when it opens the file; it shows whatever
+rows the file left visible. So the rows that do not match are written hidden,
+and clearing the filter in Excel brings them back.
+
+> **Filter conditions turn off constant-memory mode for that sheet**, like a
+> table or row groups. Deciding which rows to hide needs every row's values,
+> and in constant-memory mode they are gone by the time the filter is applied.
+> `autofilter=True` on its own has no such cost.
 
 ## Excel tables
 

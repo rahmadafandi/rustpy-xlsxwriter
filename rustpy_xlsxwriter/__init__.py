@@ -93,6 +93,8 @@ from ._types import (
     SheetView,
     Sparkline,
     Sparklines,
+    FilterRule,
+    FilterSpec,
     TableOptions,
 )
 from .rustpy_xlsxwriter import (
@@ -391,7 +393,7 @@ class FastExcel:
         row_heights: Optional[Dict[int, float]] = None,
         row_formats: Optional[Dict[int, "Format"]] = None,
         banded_rows: Optional[str] = None,
-        autofilter: bool = False,
+        autofilter: Union[bool, Dict[str, FilterSpec]] = False,
         url_columns: Optional[Union[List[str], Dict[str, str]]] = None,
         totals_row: Optional[Dict[str, str]] = None,
         totals_label: Optional[str] = None,
@@ -450,7 +452,13 @@ class FastExcel:
                 stay shaded too.
             autofilter: Add Excel's filter dropdowns over the header row and its
                 data. The range is computed from the rows actually written, so
-                it follows ``header_row`` and needs no manual bounds.
+                it follows ``header_row`` and needs no manual bounds. A dict
+                also filters, by column: a list keeps the rows holding one of
+                its values (``None`` for blanks), and a condition dict such as
+                ``{"criteria": ">", "value": 100}`` keeps the rows it matches,
+                with an optional second condition under ``"and"`` or ``"or"``.
+                Rows that do not match are written hidden, so a sheet with
+                conditions is written buffered rather than in constant memory.
             url_columns: Columns whose text cells become clickable links.
                 A list names them and each cell shows the URL —
                 ``["homepage"]``. A dict maps a link column to the column
@@ -841,6 +849,8 @@ __all__ = [
     "SheetView",
     "Sparkline",
     "Sparklines",
+    "FilterRule",
+    "FilterSpec",
     "TableOptions",
     # Metadata
     "get_version",

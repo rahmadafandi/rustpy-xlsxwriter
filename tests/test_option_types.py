@@ -38,6 +38,7 @@ MIRRORED = {
     "DocProperties": ("workbook_extras.rs", "PROPERTY_KEYS"),
     "Protection": ("workbook_extras.rs", "PROTECTION_KEYS"),
     "TableOptions": ("table.rs", "KEYS"),
+    "FilterRule": ("filter.rs", "KEYS"),
 }
 
 

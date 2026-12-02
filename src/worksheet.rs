@@ -830,7 +830,7 @@ fn write_worksheet_content(
         }
     }
 
-    layout.apply_autofilter(worksheet, data_rows, final_headers.len())?;
+    layout.apply_autofilter(worksheet, &final_headers, data_rows, py)?;
     layout
         .conditional
         .apply(worksheet, &final_headers, layout.header_row, data_rows, py)?;
@@ -1320,7 +1320,7 @@ pub fn write_worksheets(
             keyed_get(row_heights.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(row_formats.as_ref(), &sheet_name)?.as_ref(),
             sheet_band,
-            keyed_extract::<bool>(autofilter.as_ref(), &sheet_name)?.unwrap_or(false),
+            keyed_get(autofilter.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(totals_row.as_ref(), &sheet_name)?.as_ref(),
             keyed_extract::<String>(totals_label.as_ref(), &sheet_name)?,
             keyed_format(totals_format.as_ref(), &sheet_name)?.map(|f| f.inner),
@@ -1341,10 +1341,9 @@ pub fn write_worksheets(
             keyed_get(table.as_ref(), &sheet_name)?.as_ref(),
         )?;
 
-        // Row groups and tables need the buffered writer; see
-        // `needs_buffered_rows` and `crate::table`.
-        let worksheet = if dedupe || layout.outline.needs_buffered_rows() || layout.table.is_some()
-        {
+        // Row groups, tables and filter criteria need the buffered writer;
+        // see `SheetLayout::needs_buffered_rows`.
+        let worksheet = if dedupe || layout.needs_buffered_rows() {
             workbook.add_worksheet()
         } else {
             workbook
@@ -1398,7 +1397,7 @@ pub fn write_worksheets(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = false, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
+#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, images = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None))]
 pub fn write_worksheet(
     py: Python,
     records: WorksheetData,
@@ -1422,7 +1421,7 @@ pub fn write_worksheet(
     row_heights: Option<Bound<'_, PyAny>>,
     row_formats: Option<Bound<'_, PyAny>>,
     banded_rows: Option<String>,
-    autofilter: bool,
+    autofilter: Option<Bound<'_, PyAny>>,
     url_columns: Option<Bound<'_, PyAny>>,
     totals_row: Option<Bound<'_, PyAny>>,
     totals_label: Option<String>,
@@ -1453,7 +1452,7 @@ pub fn write_worksheet(
         row_heights.as_ref(),
         row_formats.as_ref(),
         banded_rows,
-        autofilter,
+        autofilter.as_ref(),
         totals_row.as_ref(),
         totals_label,
         totals_format.map(|f| f.borrow().inner.clone()),
@@ -1475,16 +1474,15 @@ pub fn write_worksheet(
     crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
-    // Row groups and tables need the buffered writer; see
-    // `needs_buffered_rows` and `crate::table`.
-    let worksheet =
-        if dedupe_strings || layout.outline.needs_buffered_rows() || layout.table.is_some() {
-            workbook.add_worksheet()
-        } else {
-            workbook
-                .add_worksheet_with_constant_memory()
-                .map_err(xlsx_err)?
-        };
+    // Row groups, tables and filter criteria need the buffered writer;
+    // see `SheetLayout::needs_buffered_rows`.
+    let worksheet = if dedupe_strings || layout.needs_buffered_rows() {
+        workbook.add_worksheet()
+    } else {
+        workbook
+            .add_worksheet_with_constant_memory()
+            .map_err(xlsx_err)?
+    };
 
     if let Some(sheet_name) = sheet_name {
         ensure_valid_sheet_name(&sheet_name)?;
