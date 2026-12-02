@@ -188,11 +188,34 @@ class Image(TypedDict, total=False):
     url: str
 
 
+class ChartTrendline(TypedDict, total=False):
+    """A trend line on a series. A plain type name is the short form."""
+
+    type: str
+    order: int
+    period: int
+    name: str
+    equation: bool
+    r_squared: bool
+
+
+class ChartErrorBars(TypedDict, total=False):
+    """Error bars on a series. A plain type name is the short form."""
+
+    type: str
+    value: float
+
+
 class ChartSeries(TypedDict, total=False):
     """One series. A plain column name is the short form for ``{"values": ...}``."""
 
     values: str
     name: str
+    color: str
+    point_colors: List[str]
+    trendline: Union[str, ChartTrendline]
+    error_bars: Union[str, ChartErrorBars]
+    secondary_axis: bool
 
 
 class Chart(TypedDict, total=False):
@@ -206,6 +229,7 @@ class Chart(TypedDict, total=False):
     title: str
     x_axis: str
     y_axis: str
+    y2_axis: str
     width: int
     height: int
     style: int

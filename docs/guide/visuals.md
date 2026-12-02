@@ -22,7 +22,7 @@ write_worksheet(
 Types: `area`, `bar`, `column`, `line` (each with `_stacked` and
 `_percent_stacked` too), `pie`, `doughnut`, `radar`, `radar_with_markers`,
 `radar_filled`, `scatter`, `scatter_smooth`, `stock`. Also takes `row`/`col`,
-`title`, `x_axis`, `y_axis`, `width`, `height`, `style` and `legend`.
+`title`, `x_axis`, `y_axis`, `y2_axis`, `width`, `height`, `style` and `legend`.
 
 A series name links to the column's **header cell**, so the legend follows the
 header if it is ever edited; pass `{"values": "q1", "name": "Quarter 1"}` to
@@ -31,6 +31,34 @@ rather than on top of it.
 
 A scatter chart needs `categories` — they are its x values, not labels — and
 saying so is refused up front rather than after the rows are written.
+
+### Styling a series
+
+A series dict also takes a colour, a colour per point, a trend line, error
+bars, and the secondary axis:
+
+```python
+charts=[{
+    "type": "line",
+    "categories": "month",
+    "y2_axis": "Margin",
+    "series": [
+        {"values": "sales", "color": "#1F4E78",
+         "trendline": {"type": "linear", "equation": True, "r_squared": True},
+         "error_bars": {"type": "percent", "value": 5}},
+        {"values": "margin", "secondary_axis": True},
+    ],
+}]
+```
+
+- `color` fills a bar, column or pie slice, and colours a line.
+- `point_colors` gives each point its own colour, for a pie or one highlighted bar.
+- `trendline`: `linear`, `exponential`, `logarithmic`, `power`, `polynomial`
+  (with `order`) or `moving_average` (with `period`), plus `name`, `equation`
+  and `r_squared`. A bare type name is the short form.
+- `error_bars`: `fixed` (needs `value`), `percent`, `std_dev` or `std_err`.
+- `secondary_axis` draws the series against the right-hand axis, whose title
+  is `y2_axis`.
 
 ## Sparklines
 

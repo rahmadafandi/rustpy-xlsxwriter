@@ -13,12 +13,30 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
-use rust_xlsxwriter::{Chart, ChartType, Worksheet};
+use rust_xlsxwriter::{
+    Chart, ChartErrorBars, ChartErrorBarsType, ChartLine, ChartSolidFill, ChartTrendline,
+    ChartTrendlineType, ChartType, Color, Worksheet,
+};
 
+use crate::format::parse_color;
 use crate::options::{opt, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
-const KEYS: [&str; 12] = [
+const SERIES_KEYS: [&str; 7] = [
+    "values",
+    "name",
+    "color",
+    "point_colors",
+    "trendline",
+    "error_bars",
+    "secondary_axis",
+];
+
+const TRENDLINE_KEYS: [&str; 6] = ["type", "order", "period", "name", "equation", "r_squared"];
+
+const ERROR_BAR_KEYS: [&str; 2] = ["type", "value"];
+
+const KEYS: [&str; 13] = [
     "type",
     "series",
     "categories",
@@ -27,6 +45,7 @@ const KEYS: [&str; 12] = [
     "title",
     "x_axis",
     "y_axis",
+    "y2_axis",
     "width",
     "height",
     "style",
@@ -88,11 +107,111 @@ fn chart_type(name: &str) -> PyResult<ChartType> {
 }
 
 /// One series: the column it reads, and the name to show for it.
+#[derive(Default)]
 struct Series {
     column: String,
     /// `None` links the series name to the column's header cell, so Excel
     /// shows whatever the header says.
     name: Option<String>,
+    color: Option<Color>,
+    point_colors: Vec<Color>,
+    trendline: Option<ChartTrendline>,
+    error_bars: Option<ChartErrorBars>,
+    secondary_axis: bool,
+}
+
+/// `"linear"`, or a dict with `type` and the rest of [`TRENDLINE_KEYS`].
+fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
+    let map = value.cast::<PyDict>().ok();
+    if let Some(map) = map {
+        reject_unknown_keys(map, &format!("{at} trendline"), &TRENDLINE_KEYS)?;
+    }
+    let kind: String = match map {
+        Some(m) => m
+            .get_item("type")?
+            .ok_or_else(|| value_err(format!("{at}: a trendline dict needs 'type'")))?
+            .extract()?,
+        None => value
+            .extract()
+            .map_err(|_| value_err(format!("{at}: 'trendline' must be a type name or a dict")))?,
+    };
+    let get = |key: &str| -> PyResult<Option<Bound<'_, PyAny>>> {
+        match map {
+            Some(m) => m.get_item(key),
+            None => Ok(None),
+        }
+    };
+    let number = |key: &str, default: u8| -> PyResult<u8> {
+        Ok(match get(key)? {
+            Some(v) => v.extract()?,
+            None => default,
+        })
+    };
+    let trend = match kind.as_str() {
+        "linear" => ChartTrendlineType::Linear,
+        "exponential" => ChartTrendlineType::Exponential,
+        "logarithmic" => ChartTrendlineType::Logarithmic,
+        "power" => ChartTrendlineType::Power,
+        "polynomial" => ChartTrendlineType::Polynomial(number("order", 2)?),
+        "moving_average" => ChartTrendlineType::MovingAverage(number("period", 2)?),
+        other => {
+            return Err(value_err(format!(
+                "{at}: unknown trendline '{other}' (expected linear, exponential, \
+                 logarithmic, power, polynomial or moving_average)"
+            )))
+        }
+    };
+    let mut out = ChartTrendline::new();
+    out.set_type(trend);
+    if let Some(v) = get("name")? {
+        out.set_name(v.extract::<String>()?);
+    }
+    if let Some(v) = get("equation")? {
+        out.display_equation(v.extract()?);
+    }
+    if let Some(v) = get("r_squared")? {
+        out.display_r_squared(v.extract()?);
+    }
+    Ok(out)
+}
+
+/// `"std_err"`, or `{"type": ..., "value": ...}` for the kinds with a size.
+fn error_bars(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartErrorBars> {
+    let map = value.cast::<PyDict>().ok();
+    if let Some(map) = map {
+        reject_unknown_keys(map, &format!("{at} error_bars"), &ERROR_BAR_KEYS)?;
+    }
+    let (kind, size): (String, Option<f64>) = match map {
+        Some(m) => (
+            m.get_item("type")?
+                .ok_or_else(|| value_err(format!("{at}: an error_bars dict needs 'type'")))?
+                .extract()?,
+            opt(m, "value")?,
+        ),
+        None => (
+            value.extract().map_err(|_| {
+                value_err(format!("{at}: 'error_bars' must be a type name or a dict"))
+            })?,
+            None,
+        ),
+    };
+    let sized = |default: f64| size.unwrap_or(default);
+    let kind = match kind.as_str() {
+        "fixed" => ChartErrorBarsType::FixedValue(
+            size.ok_or_else(|| value_err(format!("{at}: 'fixed' error bars need a 'value'")))?,
+        ),
+        "percent" => ChartErrorBarsType::Percentage(sized(5.0)),
+        "std_dev" => ChartErrorBarsType::StandardDeviation(sized(1.0)),
+        "std_err" => ChartErrorBarsType::StandardError,
+        other => {
+            return Err(value_err(format!(
+                "{at}: unknown error_bars '{other}' (expected fixed, percent, std_dev or std_err)"
+            )))
+        }
+    };
+    let mut out = ChartErrorBars::new();
+    out.set_type(kind);
+    Ok(out)
 }
 
 /// One chart, still unbuilt: the ranges need the row count.
@@ -105,6 +224,7 @@ struct Spec {
     title: Option<String>,
     x_axis: Option<String>,
     y_axis: Option<String>,
+    y2_axis: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     style: Option<u8>,
@@ -125,7 +245,10 @@ fn parse_series(value: &Bound<'_, PyAny>, index: usize) -> PyResult<Vec<Series>>
         // A bare column name is the short form; the dict form is only needed
         // to override the label.
         if let Ok(column) = item.extract::<String>() {
-            out.push(Series { column, name: None });
+            out.push(Series {
+                column,
+                ..Series::default()
+            });
             continue;
         }
         let map = item.cast::<PyDict>().map_err(|_| {
@@ -133,15 +256,34 @@ fn parse_series(value: &Bound<'_, PyAny>, index: usize) -> PyResult<Vec<Series>>
                 "charts[{index}]: each series must be a column name or a dict with 'values'"
             ))
         })?;
+        let at = format!("charts[{index}] series {}", out.len());
+        reject_unknown_keys(map, &at, &SERIES_KEYS)?;
         let column: String = map
             .get_item("values")?
             .ok_or_else(|| value_err(format!("charts[{index}]: a series dict needs 'values'")))?
             .extract()?;
-        let name = match map.get_item("name")? {
-            Some(v) => Some(v.extract::<String>()?),
-            None => None,
-        };
-        out.push(Series { column, name });
+        let color = |v: Bound<'_, PyAny>| parse_color(&v.extract::<String>()?);
+        out.push(Series {
+            column,
+            name: opt(map, "name")?,
+            color: map.get_item("color")?.map(color).transpose()?,
+            point_colors: match map.get_item("point_colors")? {
+                Some(list) => list
+                    .try_iter()?
+                    .map(|c| color(c?))
+                    .collect::<PyResult<_>>()?,
+                None => Vec::new(),
+            },
+            trendline: map
+                .get_item("trendline")?
+                .map(|v| trendline(&v, &at))
+                .transpose()?,
+            error_bars: map
+                .get_item("error_bars")?
+                .map(|v| error_bars(&v, &at))
+                .transpose()?,
+            secondary_axis: opt(map, "secondary_axis")?.unwrap_or(false),
+        });
     }
     if out.is_empty() {
         return Err(value_err(format!(
@@ -192,6 +334,7 @@ fn parse(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Spec> {
         title: text("title")?,
         x_axis: text("x_axis")?,
         y_axis: text("y_axis")?,
+        y2_axis: text("y2_axis")?,
         width: opt(map, "width")?,
         height: opt(map, "height")?,
         style: opt(map, "style")?,
@@ -245,7 +388,7 @@ impl Charts {
             let mut missing = None;
             for series in &spec.series {
                 match find(&series.column) {
-                    Some(idx) => columns.push((idx as u16, series.name.as_deref())),
+                    Some(idx) => columns.push((idx as u16, series)),
                     None => {
                         missing = Some(series.column.clone());
                         break;
@@ -273,10 +416,40 @@ impl Charts {
             }
 
             let mut chart = Chart::new(spec.kind);
-            for (col, name) in columns {
+            // A line has no fill, so its colour goes on the line itself.
+            let lined = matches!(
+                spec.kind,
+                ChartType::Line
+                    | ChartType::LineStacked
+                    | ChartType::LinePercentStacked
+                    | ChartType::Scatter
+                    | ChartType::ScatterSmooth
+                    | ChartType::Radar
+                    | ChartType::RadarWithMarkers
+            );
+            for (col, given) in columns {
                 let series = chart.add_series();
                 series.set_values((sheet.as_str(), first, col, last, col));
-                match name {
+                if let Some(color) = given.color {
+                    if lined {
+                        series.set_format(ChartLine::new().set_color(color));
+                    } else {
+                        series.set_format(ChartSolidFill::new().set_color(color));
+                    }
+                }
+                if !given.point_colors.is_empty() {
+                    series.set_point_colors(&given.point_colors);
+                }
+                if let Some(t) = &given.trendline {
+                    series.set_trendline(t);
+                }
+                if let Some(e) = &given.error_bars {
+                    series.set_y_error_bars(e);
+                }
+                if given.secondary_axis {
+                    series.set_secondary_axis(true);
+                }
+                match given.name.as_deref() {
                     Some(text) => series.set_name(text),
                     // Linked to the header cell rather than copied, so the
                     // legend follows the header if it is ever edited.
@@ -294,6 +467,9 @@ impl Charts {
             }
             if let Some(name) = &spec.y_axis {
                 chart.y_axis().set_name(name.as_str());
+            }
+            if let Some(name) = &spec.y2_axis {
+                chart.y2_axis().set_name(name.as_str());
             }
             if let Some(w) = spec.width {
                 chart.set_width(w);

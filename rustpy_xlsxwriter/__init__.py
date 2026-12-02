@@ -73,7 +73,9 @@ from importlib.metadata import version as _version
 # type checkers, which read them from ``rustpy_xlsxwriter.pyi``.
 from ._types import (
     Chart,
+    ChartErrorBars,
     ChartSeries,
+    ChartTrendline,
     Charts,
     ConditionalFormats,
     ConditionalRule,
@@ -652,12 +654,26 @@ class FastExcel:
                 links to that column's header cell so the legend follows the
                 header. ``categories`` names the column used for axis labels.
 
+                A series dict also takes ``color``, ``point_colors`` (one colour per
+                point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
+                and ``secondary_axis``::
+
+                    {"values": "sales", "color": "#1F4E78",
+                     "trendline": {"type": "polynomial", "order": 2, "equation": True},
+                     "error_bars": {"type": "percent", "value": 5}}
+
+                Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
+                ``polynomial`` (``order``), ``moving_average`` (``period``), with
+                ``name``, ``equation`` and ``r_squared``. Error bars: ``fixed`` (needs
+                ``value``), ``percent``, ``std_dev``, ``std_err``. A series on the
+                secondary axis is drawn against ``y2_axis``.
+
                 Types: ``area``, ``bar``, ``column``, ``line`` (each also with
                 ``_stacked`` and ``_percent_stacked``), ``pie``, ``doughnut``,
                 ``radar``, ``radar_with_markers``, ``radar_filled``,
                 ``scatter``, ``scatter_smooth``, ``stock``.
 
-                Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``,
+                Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
                 ``width``, ``height``, ``style`` and ``legend``. Left unplaced,
                 a chart lands one column clear of the data and level with the
                 header rather than on top of the table. Series cover the data
@@ -848,7 +864,9 @@ __all__ = [
     "validate_sheet_name",
     # Option shapes, for annotating the dicts you pass in
     "Chart",
+    "ChartErrorBars",
     "ChartSeries",
+    "ChartTrendline",
     "Charts",
     "ConditionalFormats",
     "ConditionalRule",

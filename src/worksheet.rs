@@ -25,7 +25,9 @@ pub fn xlsx_err(e: XlsxError) -> PyErr {
         XlsxError::IoError(_) | XlsxError::TempFileError(..) => {
             PyErr::new::<pyo3::exceptions::PyIOError, _>(message)
         }
-        XlsxError::NameReused(_) => crate::options::value_err(message),
+        // A chart error is always an option value the crate refused, such as
+        // a trendline period longer than the series.
+        XlsxError::NameReused(_) | XlsxError::ChartError(_) => crate::options::value_err(message),
         _ => PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(message),
     }
 }
