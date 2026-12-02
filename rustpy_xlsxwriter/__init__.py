@@ -87,6 +87,8 @@ from ._types import (
     Images,
     Textbox,
     Textboxes,
+    Button,
+    Buttons,
     Margins,
     Note,
     Notes,
@@ -224,6 +226,7 @@ class FastExcel:
         properties: Optional[DocProperties] = None,
         protection: Optional[Protection] = None,
         defined_names: Optional[Dict[str, str]] = None,
+        vba_project: Optional[Union[str, _os.PathLike]] = None,
     ) -> None:
         """Create a new writer.
 
@@ -282,6 +285,11 @@ class FastExcel:
             defined_names: ``.xlsx`` only. Named ranges and formulas,
                 ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
                 scoped to that sheet.
+            vba_project: ``.xlsx`` only. Path to a ``vbaProject.bin`` extracted from an
+                existing ``.xlsm``, so the workbook carries its macros. The
+                ``vba_extract.py`` script that ships with XlsxWriter extracts one.
+                A path target must end in ``.xlsm``, since Excel refuses macros in
+                any other file; a missing file raises ``OSError``.
         """
         if output_format is not None and output_format not in _FORMATS:
             raise ValueError(
@@ -299,6 +307,7 @@ class FastExcel:
         self._properties = properties
         self._protection = protection
         self._defined_names = defined_names
+        self._vba_project = vba_project
         self._sheets: List[Tuple[str, Any]] = []
         self._float_format: Optional[str] = None
         self._datetime_format: Optional[str] = None
@@ -420,6 +429,7 @@ class FastExcel:
         cells: Optional[Cells] = None,
         images: Optional[Images] = None,
         textboxes: Optional[Textboxes] = None,
+        buttons: Optional[Buttons] = None,
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
         table: Union[bool, TableOptions, None] = None,
@@ -642,6 +652,10 @@ class FastExcel:
                 ``font_size``, ``italic``, ``align`` (``left``, ``center``,
                 ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
                 and ``alt_text``. ``border`` is a colour, or ``False`` for none.
+            buttons: Buttons that run a macro, as a list of dicts placed by
+                0-based ``row`` and ``col`` like images. Each needs ``macro``, the
+                name of a macro in ``vba_project``, and takes ``caption``,
+                ``width``, ``height`` and ``alt_text``.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
                 ``to`` name the span each row summarises::
@@ -748,6 +762,7 @@ class FastExcel:
             "cells": cells,
             "images": images,
             "textboxes": textboxes,
+            "buttons": buttons,
             "sparklines": sparklines,
             "charts": charts,
             "table": True if table == {} else table,
@@ -813,6 +828,7 @@ class FastExcel:
                 "protection": self._protection,
                 "defined_names": self._defined_names,
                 "chartsheet": self._chartsheets or None,
+                "vba_project": self._vba_project,
             }.items()
             if value is not None
         ]
@@ -891,6 +907,7 @@ class FastExcel:
             protection=self._protection,
             defined_names=self._defined_names,
             chartsheets=self._chartsheets or None,
+            vba_project=self._vba_project,
             **per_sheet,
         )
 
@@ -927,6 +944,8 @@ __all__ = [
     "Images",
     "Textbox",
     "Textboxes",
+    "Button",
+    "Buttons",
     "Margins",
     "Note",
     "Notes",

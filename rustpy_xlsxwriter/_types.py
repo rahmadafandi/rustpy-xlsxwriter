@@ -192,6 +192,18 @@ class Textbox(TypedDict, total=False):
     alt_text: str
 
 
+class Button(TypedDict, total=False):
+    """A button that runs a macro, placed by 0-based ``row`` and ``col``."""
+
+    macro: str
+    caption: str
+    row: int
+    col: int
+    width: int
+    height: int
+    alt_text: str
+
+
 class Image(TypedDict, total=False):
     """One anchored image. Give either ``path`` or ``data``, not both."""
 
@@ -386,6 +398,9 @@ Images = List[Image]
 
 Textboxes = List[Textbox]
 """Textboxes floating above the grid."""
+
+Buttons = List[Button]
+"""Buttons that run a macro."""
 
 Cells = Dict[
     str,

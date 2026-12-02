@@ -123,3 +123,24 @@ rounded.
 `password`, `protection`, `properties` and `defined_names` are workbook-wide:
 on `write_worksheets` and `FastExcel` they apply to every sheet. CSV output
 drops them with a warning.
+
+## Macros and buttons
+
+A workbook can carry VBA macros, taken from an existing `.xlsm`: extract its
+`vbaProject.bin` (the `vba_extract.py` script that ships with XlsxWriter does
+this) and pass the path. A button runs one of its macros:
+
+```python
+(
+    FastExcel("report.xlsm", vba_project="vbaProject.bin")
+    .sheet("Data", rows, buttons=[
+        {"macro": "refresh", "caption": "Refresh", "row": 1, "col": 6, "width": 100},
+    ])
+    .save()
+)
+```
+
+The file must be named `.xlsm`, since Excel refuses macros in any other, and
+a path that is not is refused before anything is written. A button takes
+`macro`, `caption`, `row`, `col`, `width`, `height` and `alt_text`.
+`write_worksheet` and `write_worksheets` take `vba_project` and `buttons` too.

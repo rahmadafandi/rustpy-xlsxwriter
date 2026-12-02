@@ -36,7 +36,7 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     // The short form is just the text, which is what almost every caller
     // wants; the dict form is there for the rest.
     if let Ok(text) = value.extract::<String>() {
-        return Ok(Note::new(text));
+        return Ok(Note::new(text).add_author_prefix(false));
     }
     let map = value.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -57,7 +57,8 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
         .ok_or_else(|| value_err(format!("notes: '{column}' needs 'text'")))?
         .extract()?;
 
-    let mut note = Note::new(text);
+    // The author stays in the note's metadata, not as a first line of text.
+    let mut note = Note::new(text).add_author_prefix(false);
     if let Some(v) = map.get_item("author")? {
         note = note.set_author(v.extract::<String>()?);
     }

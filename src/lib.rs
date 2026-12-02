@@ -1,6 +1,7 @@
 mod arrow_ffi;
 mod arrow_writer;
 mod atomic_file;
+mod buttons;
 mod cell;
 mod cells;
 mod charts;

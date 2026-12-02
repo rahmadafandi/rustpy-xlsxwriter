@@ -183,3 +183,37 @@ pub fn apply_defined_names(
     }
     Ok(())
 }
+
+/// Embed a `vbaProject.bin`, extracted from an existing `.xlsm`, so the
+/// workbook carries its macros. Excel refuses to open macros in a file named
+/// anything but `.xlsm`, so a path target is checked here rather than leaving
+/// a file Excel will not open.
+pub fn apply_vba_project(
+    py: Python,
+    workbook: &mut Workbook,
+    project: Option<std::path::PathBuf>,
+    target: &Py<PyAny>,
+) -> PyResult<()> {
+    let Some(project) = project else {
+        return Ok(());
+    };
+    if let Ok(path) = target.extract::<std::path::PathBuf>(py) {
+        let xlsm = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("xlsm"));
+        if !xlsm {
+            return Err(value_err(format!(
+                "vba_project: a workbook with macros must be saved as .xlsm, not '{}'",
+                path.display()
+            )));
+        }
+    }
+    // Only a failed read can go wrong here.
+    workbook.add_vba_project(&project).map_err(|e| {
+        PyErr::new::<pyo3::exceptions::PyIOError, _>(format!(
+            "vba_project '{}': {e}",
+            project.display()
+        ))
+    })?;
+    Ok(())
+}

@@ -163,6 +163,7 @@ build is younger — treat it as the newer option it is.
 - Sparklines (`sparklines=`): a one-cell trend chart per row
 - Charts (`charts=`): column, bar, line, pie, scatter and more, series by column name, with trendlines, error bars and a secondary axis
 - Chartsheets (`FastExcel.chartsheet()`): a tab that is only a chart
+- VBA macros (`vba_project=`) and macro buttons (`buttons=`), saved as `.xlsm`
 - Sheet view (`sheet_view=`): tab colour, gridlines, zoom, hidden
 - Suppress error triangles (`ignore_errors=`), e.g. numbers stored as text
 

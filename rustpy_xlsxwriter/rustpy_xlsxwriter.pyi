@@ -77,6 +77,8 @@ from ._types import (
     Images as Images,
     Textbox as Textbox,
     Textboxes as Textboxes,
+    Button as Button,
+    Buttons as Buttons,
     Margins as Margins,
     Note as Note,
     Notes as Notes,
@@ -232,6 +234,7 @@ def write_worksheet(
     cells: Optional[Cells] = None,
     images: Optional[Images] = None,
     textboxes: Optional[Textboxes] = None,
+    buttons: Optional[Buttons] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
     columns: Optional[List[str]] = None,
@@ -240,6 +243,7 @@ def write_worksheet(
     protection: Optional[Protection] = None,
     defined_names: Optional[Dict[str, str]] = None,
     table: Union[bool, TableOptions, None] = None,
+    vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
     """Write data to a **single** worksheet in an Excel file.
 
@@ -444,6 +448,10 @@ def write_worksheet(
             ``font_size``, ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
+        buttons: Buttons that run a macro, as a list of dicts placed by
+            0-based ``row`` and ``col`` like images. Each needs ``macro``, the
+            name of a macro in ``vba_project``, and takes ``caption``,
+            ``width``, ``height`` and ``alt_text``.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::
@@ -526,6 +534,11 @@ def write_worksheet(
         defined_names: Named ranges and formulas,
             ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
             scoped to that sheet. An invalid name raises ``ValueError``.
+        vba_project: Path to a ``vbaProject.bin`` extracted from an
+            existing ``.xlsm``, so the workbook carries its macros. The
+            ``vba_extract.py`` script that ships with XlsxWriter extracts one.
+            A path target must end in ``.xlsm``, since Excel refuses macros in
+            any other file; a missing file raises ``OSError``.
         table: Turn the header and data into an Excel table: ``True`` for
             Excel's defaults, or a dict of ``name``, ``style`` (``"medium9"``,
             ``"Light 1"``, ``"none"``...), ``banded_rows``, ``banded_columns``,
@@ -584,6 +597,7 @@ def write_worksheets(
     cells: Optional[Dict[str, Cells]] = None,
     images: Optional[Dict[str, Images]] = None,
     textboxes: Optional[Dict[str, Textboxes]] = None,
+    buttons: Optional[Dict[str, Buttons]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
     columns: Optional[Dict[str, List[str]]] = None,
@@ -593,6 +607,7 @@ def write_worksheets(
     defined_names: Optional[Dict[str, str]] = None,
     table: Optional[Dict[str, Union[bool, TableOptions]]] = None,
     chartsheets: Optional[Dict[str, Chartsheet]] = None,
+    vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.
 
@@ -774,6 +789,10 @@ def write_worksheets(
             ``font_size``, ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
+        buttons: Buttons that run a macro, as a list of dicts placed by
+            0-based ``row`` and ``col`` like images. Each needs ``macro``, the
+            name of a macro in ``vba_project``, and takes ``caption``,
+            ``width``, ``height`` and ``alt_text``.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::
@@ -850,6 +869,11 @@ def write_worksheets(
         defined_names: Named ranges and formulas,
             ``{"Rates": "=Data!$A$2:$A$9"}``. A ``"Sheet!name"`` key is
             scoped to that sheet. An invalid name raises ``ValueError``.
+        vba_project: Path to a ``vbaProject.bin`` extracted from an
+            existing ``.xlsm``, so the workbook carries its macros. The
+            ``vba_extract.py`` script that ships with XlsxWriter extracts one.
+            A path target must end in ``.xlsm``, since Excel refuses macros in
+            any other file; a missing file raises ``OSError``.
         table: Per-sheet, keyed by sheet name (``"general"`` for every
             sheet). Each value turns that sheet's header and data into an
             Excel table: ``True`` for Excel's defaults, or a dict of

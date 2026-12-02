@@ -73,6 +73,15 @@ def test_note_dict_form_sets_the_author(tmp_path):
     assert ws["A1"].comment.author == "ops"
 
 
+@pytest.mark.parametrize(
+    "note", ["hi", {"text": "hi"}, {"text": "hi", "author": "ops"}], ids=["str", "dict", "author"]
+)
+def test_note_text_is_only_what_was_given(tmp_path, note):
+    """No "Author:" first line; the author is metadata, as with note_columns."""
+    ws = openpyxl.load_workbook(_write(tmp_path, notes={"revenue": note})).active
+    assert ws["A1"].comment.text == "hi"
+
+
 def test_note_survives_constant_memory(tmp_path):
     """It is stored beside the cell data, but the default writer keeps it."""
     assert _parts(_write(tmp_path, notes={"revenue": "hi"}), "comments")
