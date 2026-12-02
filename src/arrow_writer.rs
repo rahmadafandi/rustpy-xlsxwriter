@@ -405,6 +405,20 @@ pub fn write_arrow_batch(
                     write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
                 }};
             }
+            // Only the 64-bit kinds can pass 2^53.
+            macro_rules! write_wide_int {
+                ($ty:ty) => {{
+                    let val = column.as_primitive::<$ty>().value(i);
+                    layout.big_ints.write(
+                        worksheet,
+                        row_u32,
+                        col_u16,
+                        i64::try_from(val).ok(),
+                        || Ok(val.to_string()),
+                        col_override,
+                    )?;
+                }};
+            }
             // A url_columns entry turns text cells into links; anything that
             // is not a valid URL falls back to plain text.
             let url_col = url_cols.get(col_idx).copied().unwrap_or_default();
@@ -437,11 +451,11 @@ pub fn write_arrow_batch(
                 ColKind::Int8 => write_int!(Int8Type),
                 ColKind::Int16 => write_int!(Int16Type),
                 ColKind::Int32 => write_int!(Int32Type),
-                ColKind::Int64 => write_int!(Int64Type),
+                ColKind::Int64 => write_wide_int!(Int64Type),
                 ColKind::UInt8 => write_int!(UInt8Type),
                 ColKind::UInt16 => write_int!(UInt16Type),
                 ColKind::UInt32 => write_int!(UInt32Type),
-                ColKind::UInt64 => write_int!(UInt64Type),
+                ColKind::UInt64 => write_wide_int!(UInt64Type),
                 ColKind::Float16 => {
                     let val = column.as_primitive::<Float16Type>().value(i).to_f64();
                     write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;

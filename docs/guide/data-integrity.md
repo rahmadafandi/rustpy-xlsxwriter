@@ -51,21 +51,26 @@ schema and has no first-record problem.
 
 ## Whole numbers above 2^53
 
-Excel stores every number as a 64-bit float, so an integer larger than
-9,007,199,254,740,992 loses its last digits, and nothing reports it: the file
-is valid either way:
+Excel stores every number as a 64-bit float, which holds each integer only up
+to 9,007,199,254,740,992 (2^53). An integer past that, either sign, is written
+to xlsx as text, so its digits survive, with one warning per column:
 
 ```python
 write_worksheet([{"id": 9007199254740993}], "out.xlsx")
-# reads back as 9007199254740992
+# UserWarning: sheet 'Sheet1', column 'id': 1 integer beyond 2^53 written as text, …
+# the cell holds the text 9007199254740993
 ```
 
-This is the file format, not this library; `xlsxwriter` and Excel itself
-behave the same. Long identifiers, account numbers and phone numbers belong in
-a text column, where they also keep any leading zeros:
+This covers Python ints of any size, numpy integers, and 64-bit DataFrame
+columns. CSV is text already and writes every integer's exact digits.
+
+Excel itself shows only 15 significant digits, so a 16-digit number below 2^53,
+such as a national ID, is exact in the file but displays with a trailing zero,
+and saving it again from Excel keeps the rounded value. Identifiers like these
+belong in a text column, where they also keep any leading zeros:
 
 ```python
-write_worksheet([{"id": str(9007199254740993)}], "out.xlsx")
+write_worksheet([{"id": str(3201234567890123)}], "out.xlsx")
 ```
 
 ## Decimals: exact in CSV, floats in xlsx

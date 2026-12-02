@@ -729,9 +729,14 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_int(&mut self, i: &Bound<'_, PyInt>) -> PyResult<()> {
-        let val: i64 = i.extract()?;
-        let mut buf = itoa::Buffer::new();
-        self.output.extend_from_slice(buf.format(val).as_bytes());
+        match i.extract::<i64>() {
+            Ok(val) => {
+                let mut buf = itoa::Buffer::new();
+                self.output.extend_from_slice(buf.format(val).as_bytes());
+            }
+            // Past i64: Python's own digits, which are exact at any size.
+            Err(_) => self.output.extend_from_slice(i.str()?.to_str()?.as_bytes()),
+        }
         Ok(())
     }
 

@@ -75,29 +75,6 @@ def test_narrow_integers_keep_their_value(tmp_path):
     assert ws.cell(2, 2).value == 2**53
 
 
-def test_integers_lose_precision_above_two_to_the_53(tmp_path):
-    """Excel's own limit, pinned here because nothing else states it.
-
-    xlsx stores every number as an IEEE 754 double, so an integer past the
-    53-bit mantissa cannot round-trip. A 64-bit id written to a spreadsheet
-    comes back as a different number, silently, on every path — this is not
-    something the library chooses, but it is something a caller needs to know.
-    """
-    exact, lost = 2**53, 2**53 + 1
-    path = tmp_path / "precision.xlsx"
-    write_worksheet(
-        pl.DataFrame({"v": [exact, lost]}, schema={"v": pl.Int64}), str(path)
-    )
-    ws = openpyxl.load_workbook(path).active
-    assert ws.cell(2, 1).value == exact
-    assert ws.cell(3, 1).value == exact  # lost + 1 rounds back down
-
-    # The records path stores the same way, so it rounds the same way.
-    records = tmp_path / "precision_records.xlsx"
-    write_worksheet([{"v": lost}], str(records))
-    assert openpyxl.load_workbook(records).active.cell(2, 1).value == exact
-
-
 def test_float32_precision_is_not_promoted_wrongly(tmp_path):
     """0.1 as f32 widens to a longer f64; the cell must hold what Excel got."""
     path = tmp_path / "f32.xlsx"

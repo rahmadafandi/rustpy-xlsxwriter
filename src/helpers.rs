@@ -464,6 +464,70 @@ pub fn write_string_opt(
     Ok(())
 }
 
+/// Largest integer magnitude an f64 holds for every value up to it. Past it
+/// a number cell would change the value, so such integers go in as text.
+const MAX_EXACT_INT: u64 = 1 << 53;
+
+/// Integers written as text because they are past 2^53, counted per column
+/// for one warning each once the sheet is written. A `RefCell` since every
+/// write path already carries the layout, but only by shared reference.
+#[derive(Default)]
+pub struct BigInts(std::cell::RefCell<std::collections::BTreeMap<u16, usize>>);
+
+impl BigInts {
+    /// Write an integer, as a number when an f64 holds it exactly and as its
+    /// digits otherwise. `int` is the magnitude test, `digits` only runs when
+    /// it fails.
+    pub fn write(
+        &self,
+        worksheet: &mut Worksheet,
+        row: u32,
+        col: u16,
+        int: Option<i64>,
+        digits: impl FnOnce() -> PyResult<String>,
+        fmt: Option<&Format>,
+    ) -> PyResult<()> {
+        match int {
+            Some(v) if v.unsigned_abs() <= MAX_EXACT_INT => {
+                write_number_opt(worksheet, row, col, v as f64, fmt)
+            }
+            _ => {
+                *self.0.borrow_mut().entry(col).or_default() += 1;
+                write_string_opt(worksheet, row, col, &digits()?, fmt)
+            }
+        }
+    }
+
+    /// A Python int, which can be any size.
+    pub fn write_py(
+        &self,
+        worksheet: &mut Worksheet,
+        row: u32,
+        col: u16,
+        value: &Bound<'_, PyAny>,
+        fmt: Option<&Format>,
+    ) -> PyResult<()> {
+        let int = value.extract::<i64>().ok();
+        let digits = || Ok(value.str()?.to_str()?.to_owned());
+        self.write(worksheet, row, col, int, digits, fmt)
+    }
+
+    pub fn warn(&self, sheet: &str, headers: &[String], py: Python) -> PyResult<()> {
+        for (&col, &n) in self.0.borrow().iter() {
+            let name = headers.get(col as usize).map_or("?", String::as_str);
+            let what = if n == 1 { "integer" } else { "integers" };
+            warn_py(
+                py,
+                &format!(
+                    "sheet '{sheet}', column '{name}': {n} {what} beyond 2^53 written as text, since Excel \
+                     stores numbers as 64-bit floats and would change their digits"
+                ),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// Write a string as a clickable link, falling back to plain text when it is
 /// not one.
 ///

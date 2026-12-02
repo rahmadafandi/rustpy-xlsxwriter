@@ -8,8 +8,8 @@ use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::data_types::{FreezePanesConfig, WorksheetData};
 use crate::helpers::{
     py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel, save_workbook,
-    write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_number_opt,
-    write_string_opt, write_url_or_text, ColType, Loc,
+    write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
+    write_url_or_text, ColType, Loc,
 };
 use crate::utils::ensure_valid_sheet_name;
 
@@ -135,6 +135,7 @@ struct ExcelCell<'a> {
     /// does not outlive the lookup. One allocation per link cell, and link
     /// columns are few.
     url_text: Option<String>,
+    big_ints: &'a crate::helpers::BigInts,
 }
 
 impl ExcelCell<'_> {
@@ -239,14 +240,13 @@ impl CellWriter for ExcelCell<'_> {
     }
 
     fn write_int(&mut self, i: &Bound<'_, PyInt>) -> PyResult<()> {
-        let val: f64 = i.extract()?;
         // On a band row `text_fmt` carries the fill, so an unformatted integer
         // column still gets shaded.
-        write_number_opt(
+        self.big_ints.write_py(
             self.worksheet,
             self.row,
             self.col,
-            val,
+            i.as_any(),
             self.col_override.or(self.text_fmt),
         )
     }
@@ -704,6 +704,7 @@ fn write_worksheet_content(
                     reps: layout.reps(),
                     per_cell_datetime: banding,
                     is_url: false,
+                    big_ints: &layout.big_ints,
                 };
 
                 // Iterate the dict directly (insertion order == header order)
@@ -830,6 +831,9 @@ fn write_worksheet_content(
         }
     }
 
+    layout
+        .big_ints
+        .warn(&worksheet.name(), &final_headers, py)?;
     layout.apply_autofilter(worksheet, &final_headers, data_rows, py)?;
     layout
         .conditional
@@ -1008,8 +1012,13 @@ where
 
             match kind_at(col_idx) {
                 ScalarKind::Int => {
-                    let val: f64 = item.extract()?;
-                    write_number_opt(worksheet, row_u32, col_u16, val, col_override.or(text_fmt))?;
+                    layout.big_ints.write_py(
+                        worksheet,
+                        row_u32,
+                        col_u16,
+                        &item,
+                        col_override.or(text_fmt),
+                    )?;
                 }
                 ScalarKind::Float => {
                     let val: f64 = item.extract()?;
@@ -1067,6 +1076,7 @@ where
                         per_cell_datetime: banding,
                         is_url: url_col.link,
                         url_text: url_text.clone(),
+                        big_ints: &layout.big_ints,
                     };
                     classify_and_write(&item, &mut sink)?;
                 }

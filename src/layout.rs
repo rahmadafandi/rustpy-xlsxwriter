@@ -77,6 +77,8 @@ pub struct SheetLayout {
     /// An Excel table over the header and data; see [`crate::table`]. Applied
     /// after the data, since its range depends on the final row count.
     pub table: Option<rust_xlsxwriter::Table>,
+    /// Integers past 2^53 written as text; see [`crate::helpers::BigInts`].
+    pub big_ints: crate::helpers::BigInts,
 }
 
 impl SheetLayout {
@@ -493,5 +495,6 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         charts: crate::charts::Charts::from_py(charts)?,
         conditional: crate::conditional_format::ConditionalFormats::from_py(conditional_formats)?,
         table,
+        big_ints: Default::default(),
     })
 }
