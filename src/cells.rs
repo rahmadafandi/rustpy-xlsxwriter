@@ -24,6 +24,7 @@ enum Value {
     /// With `true` for a date without a time of day.
     DateTime(ExcelDateTime, bool),
     Formula(String),
+    Rich(Py<crate::rich_text::RichText>),
     Blank,
 }
 
@@ -72,11 +73,14 @@ fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
         let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
         return Ok(Value::DateTime(d, true));
     }
+    if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
+        return Ok(Value::Rich(r.clone().unbind()));
+    }
     if let Ok(n) = v.extract::<f64>() {
         return Ok(Value::Number(n));
     }
     Err(value_err(format!(
-        "cells: '{at}' takes text, a number, a bool, a date or None, not {}",
+        "cells: '{at}' takes text, RichText, a number, a bool, a date or None, not {}",
         v.get_type().name()?
     )))
 }
@@ -182,6 +186,10 @@ impl Cells {
                     Some(fm) => worksheet.write_formula_with_format(row, col, Formula::new(f), fm),
                     None => worksheet.write_formula(row, col, Formula::new(f)),
                 },
+                Value::Rich(r) => {
+                    r.get().write(worksheet, row, col, fmt)?;
+                    Ok(&mut *worksheet)
+                }
                 Value::Blank => match fmt {
                     Some(f) => worksheet.write_blank(row, col, f),
                     None => Ok(&mut *worksheet),

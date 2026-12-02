@@ -93,7 +93,7 @@ def test_works_on_a_dataframe():
         ({"XFE1": 1}, "not an A1 reference"),
         ({"A1": {"valeu": 1}}, "unknown key 'valeu'"),
         ({"A1": {"value": 1, "formula": "=1"}}, "not both"),
-        ({"A1": [1]}, "takes text, a number"),
+        ({"A1": [1]}, "takes text, RichText, a number"),
     ],
 )
 def test_bad_input_is_refused(cells, match):

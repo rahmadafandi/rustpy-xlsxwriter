@@ -149,6 +149,8 @@ build is younger — treat it as the newer option it is.
 
 **Formatting & Styling**
 - Float number format (e.g. `"0.00"`)
+- Rich text (`RichText`): more than one style in one cell
+- Single cells outside the data (`cells=`): titles, dates, signature lines
 - Custom datetime format (e.g. `"dd/mm/yyyy"`)
 - Bold headers and bold index columns
 - Freeze panes (rows, columns, per-sheet overrides)

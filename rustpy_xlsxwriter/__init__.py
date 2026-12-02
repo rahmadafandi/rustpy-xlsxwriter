@@ -101,6 +101,7 @@ from ._types import (
 )
 from .rustpy_xlsxwriter import (
     Format,
+    RichText,
     validate_sheet_name,
     write_csv,
     write_worksheet,
@@ -610,7 +611,7 @@ class FastExcel:
                     cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                            "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
 
-                A value is text, a number, a bool, a date or ``None``; text is never
+                A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
                 read as a formula, so a formula goes under ``formula``. The dict form
                 also takes ``format`` and ``note``. Cells on or above the header row
                 keep constant-memory mode; one below it is written after the data and
@@ -838,6 +839,7 @@ __all__ = [
     "FastExcel",
     # Format API
     "Format",
+    "RichText",
     # Functional API
     "write_csv",
     "write_worksheet",

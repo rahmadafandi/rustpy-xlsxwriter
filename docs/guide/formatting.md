@@ -28,6 +28,24 @@ accept `"#RRGGBB"` or names (`"red"`); enum-valued setters take lowercase string
 > show the raw Excel serial number — chain `.set_num_format("yyyy-mm-dd")` (or
 > similar) to keep a date display.
 
+### Rich text
+
+`RichText` puts more than one style in one cell. It is a value, so it goes
+wherever a value does: in records, in a DataFrame object column, or in
+`cells`:
+
+```python
+from rustpy_xlsxwriter import Format, RichText
+
+bold = Format().set_bold()
+rows = [{"summary": RichText(("Total: ", bold), "5 items")}]
+write_worksheet(rows, "report.xlsx")
+```
+
+Each segment is plain text or a `(text, Format)` pair. A column format or the
+band fill still applies to the cell as a whole. CSV has no styles and writes
+the plain text, `Total: 5 items`.
+
 ## Column widths
 
 Columns use Excel's default width unless you ask for something else. Pass
@@ -125,8 +143,8 @@ write_worksheet(
 )
 ```
 
-A value is text, a number, a bool, a date or `None`. Text is never read as a
-formula, so a formula goes under `formula`. The dict form also takes `format`
+A value is text, `RichText`, a number, a bool, a date or `None`. Text is never
+read as a formula, so a formula goes under `formula`. The dict form also takes `format`
 and `note`. Cells on or above the header row keep constant-memory mode. A cell
 below it, beside or under the data, is written after the data, and the sheet
 is buffered to make that possible.

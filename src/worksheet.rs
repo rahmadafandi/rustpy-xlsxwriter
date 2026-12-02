@@ -272,6 +272,15 @@ impl CellWriter for ExcelCell<'_> {
         self.write_float(d.extract().unwrap_or(f64::NAN))
     }
 
+    fn write_rich(&mut self, r: &crate::rich_text::RichText) -> PyResult<()> {
+        r.write(
+            self.worksheet,
+            self.row,
+            self.col,
+            self.col_override.or(self.text_fmt),
+        )
+    }
+
     fn write_time(&mut self, t: &Bound<'_, PyTime>) -> PyResult<()> {
         let excel_time = py_time_to_excel(t)?;
         let fmt = self.col_override.unwrap_or(self.time_fmt);

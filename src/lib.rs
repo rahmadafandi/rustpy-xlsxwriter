@@ -19,6 +19,7 @@ mod notes;
 mod options;
 mod outline;
 mod page_setup;
+mod rich_text;
 mod sheet_view;
 mod sparklines;
 mod table;
@@ -35,5 +36,6 @@ fn rustpy_xlsxwriter(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(utils::validate_sheet_name, m)?)?;
     m.add_function(wrap_pyfunction!(csv_writer::write_csv, m)?)?;
     m.add_class::<format::Format>()?;
+    m.add_class::<rich_text::RichText>()?;
     Ok(())
 }

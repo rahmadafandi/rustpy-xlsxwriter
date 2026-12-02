@@ -169,6 +169,19 @@ class Format:
     def set_checkbox(self) -> Format: ...
     def set_hyperlink(self) -> Format: ...
 
+class RichText:
+    """Text with more than one style in one cell, such as a bold label::
+
+        RichText(("Total: ", Format().set_bold()), "5 items")
+
+    Each segment is plain text or a ``(text, Format)`` pair, and none may be
+    empty. Use it as a value in records, an object column or ``cells``. The
+    column format, or the band fill, still applies to the cell as a whole.
+    CSV has no styles and writes the plain text, which ``str()`` also gives.
+    """
+
+    def __init__(self, *segments: Union[str, Tuple[str, Format]]) -> None: ...
+
 # ---------------------------------------------------------------------------
 # Core write functions
 # ---------------------------------------------------------------------------
@@ -402,7 +415,7 @@ def write_worksheet(
                 cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                        "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
 
-            A value is text, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
@@ -706,7 +719,7 @@ def write_worksheets(
                 cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                        "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
 
-            A value is text, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and

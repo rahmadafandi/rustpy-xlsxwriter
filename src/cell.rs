@@ -26,6 +26,11 @@ pub trait CellWriter {
     /// A `decimal.Decimal`. Excel can only hold its nearest float; CSV can
     /// carry the exact digits.
     fn write_decimal(&mut self, d: &Bound<'_, PyAny>) -> PyResult<()>;
+    /// Styled text. Only a sheet can show the styles; elsewhere it is its
+    /// plain text.
+    fn write_rich(&mut self, r: &crate::rich_text::RichText) -> PyResult<()> {
+        self.write_str(&r.plain())
+    }
 }
 
 /// `true` for a `decimal.Decimal`. The type is looked up once per process.
@@ -82,6 +87,12 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
     if is_decimal(value)? {
         w.write_decimal(value)?;
         return Ok(ColType::Decimal);
+    }
+    // Unknown rather than String: the cached fast path for a text column
+    // would miss on every RichText anyway.
+    if let Ok(r) = value.cast::<crate::rich_text::RichText>() {
+        w.write_rich(r.get())?;
+        return Ok(ColType::Unknown);
     }
     // numpy scalar fallback: bool before f64 (numpy.bool_ extracts as f64 too).
     if let Ok(val) = value.extract::<bool>() {
