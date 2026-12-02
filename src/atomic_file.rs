@@ -10,7 +10,17 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 pub fn io_err(e: std::io::Error) -> PyErr {
-    PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to write file: {e}"))
+    os_err(&e, format!("Failed to write file: {e}"))
+}
+
+/// An `OSError` carrying `e`'s errno, which Python's `OSError(errno, msg)`
+/// turns into the matching subclass: `PermissionError`, `FileNotFoundError`
+/// and so on.
+pub fn os_err(e: &std::io::Error, message: String) -> PyErr {
+    match e.raw_os_error() {
+        Some(code) => PyErr::new::<pyo3::exceptions::PyOSError, _>((code, message)),
+        None => PyErr::new::<pyo3::exceptions::PyOSError, _>(message),
+    }
 }
 
 /// What is already at the target, in one `stat`.

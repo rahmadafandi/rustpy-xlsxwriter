@@ -67,6 +67,35 @@ def test_scale_and_fit_to_pages_together_raise(tmp_path):
         _sheet(tmp_path, scale=80, fit_to_pages=(1, 0))
 
 
+@pytest.mark.parametrize(
+    "setup, message",
+    [
+        ({"scale": 5}, "'scale' must be 10 to 400"),
+        ({"scale": 401}, "'scale' must be 10 to 400"),
+        ({"header": "x" * 256}, "'header' is 256 characters"),
+        # &[Page] counts as the two characters it stands for, &P.
+        ({"footer": "&[Page]" * 128}, "'footer' is 256 characters"),
+        ({"margins": {"left": -0.5}}, "margin 'left'"),
+        ({"margins": {"top": float("nan")}}, "margin 'top'"),
+        ({"print_area": (5, 0, 2, 3)}, "'print_area' is inverted"),
+        ({"print_area": (0, 3, 2, 1)}, "'print_area' is inverted"),
+        ({"repeat_rows": (3, 1)}, "'repeat_rows' is inverted"),
+        ({"repeat_rows": (0, 1_048_576)}, "past Excel's last row"),
+        ({"repeat_columns": (2, 0)}, "'repeat_columns' is inverted"),
+    ],
+)
+def test_values_the_crate_would_drop_or_reject_raise_value_error(tmp_path, setup, message):
+    """Each was dropped with a line on stderr, or raised RuntimeError at write."""
+    with pytest.raises(ValueError, match=message):
+        _sheet(tmp_path, **setup)
+
+
+def test_header_at_excels_limit_is_kept(tmp_path):
+    path, _ = _sheet(tmp_path, header="&[Page]" + "x" * 253)
+    xml = zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
+    assert "&amp;P" + "x" * 253 in xml
+
+
 def test_first_page_number(tmp_path):
     path, _ = _sheet(tmp_path, first_page_number=3)
     assert 'useFirstPageNumber="3"' in _page_setup_xml(path)

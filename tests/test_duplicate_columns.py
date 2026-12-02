@@ -81,3 +81,11 @@ def test_a_repeat_in_columns_keeps_its_own_message(tmp_path):
             str(tmp_path / "out.csv"),
             columns=["a", "a"],
         )
+
+
+def test_a_repeated_timezone_aware_column(tmp_path):
+    """The aware-column rewrite used to fail first, with an AttributeError."""
+    stamp = pd.Timestamp("2024-01-01", tz="UTC")
+    df = pd.DataFrame([[stamp, stamp, 1]], columns=["a", "a", "b"])
+    with pytest.raises(ValueError, match=MESSAGE):
+        write_worksheet(df, str(tmp_path / "out.xlsx"))

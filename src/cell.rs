@@ -7,9 +7,13 @@
 
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString, PyTime, PyType};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDate, PyDateAccess, PyDateTime, PyDelta, PyFloat, PyInt,
+    PyString, PyTime, PyType,
+};
 
-use crate::helpers::ColType;
+use crate::arrow_writer::{CONVERT_ADVICE, DURATION_ADVICE};
+use crate::helpers::{is_builtin_date, is_pandas_missing, ColType, Loc};
 
 /// A sink for one Python scalar. Implementors encode the per-target action for
 /// each detected type (formatting, escaping, etc.); the cascade itself only
@@ -30,6 +34,66 @@ pub trait CellWriter {
     /// plain text.
     fn write_rich(&mut self, r: &crate::rich_text::RichText) -> PyResult<()> {
         self.write_str(&r.plain())
+    }
+    /// Where the value came from, for an error. Only a sink that knows says.
+    fn loc(&self) -> Loc<'_> {
+        Loc::Unknown
+    }
+}
+
+/// `pd.NaT` passes as a `datetime` but has no date to write. It is built as
+/// `datetime(1, 1, 1)`, so only a subclass value in year 1 pays for the type
+/// lookup. The cast comes first: it loads the datetime C API that
+/// [`is_builtin_date`] reads.
+#[inline]
+pub fn is_nat(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(value.cast::<PyDate>().is_ok_and(|d| d.get_year() == 1)
+        && !is_builtin_date(value)
+        && is_pandas_missing(value)?)
+}
+
+/// The values no other check claimed, before they would become their `str()`:
+/// `pd.NA`, numpy's datetimes, and the types the Arrow writer refuses as a
+/// column. `Ok(None)` leaves the value to the `str()` fallback.
+#[cold]
+fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResult<Option<ColType>> {
+    let refuse = |w: &W, what: &str, advice: &str| {
+        crate::options::value_err(format!(
+            "{}: {} is {what}, which cannot be written. {advice}",
+            w.loc(),
+            value.repr().map_or_else(|_| "?".into(), |r| r.to_string()),
+        ))
+    };
+    if value.cast::<PyDelta>().is_ok() {
+        return Err(refuse(w, "a duration", DURATION_ADVICE));
+    }
+    if value.cast::<PyBytes>().is_ok() || value.cast::<PyByteArray>().is_ok() {
+        return Err(refuse(w, "binary data", CONVERT_ADVICE));
+    }
+    let ty = value.get_type();
+    match &*ty.name()?.to_cow()? {
+        "NAType" => {
+            w.write_none()?;
+            Ok(Some(ColType::Unknown))
+        }
+        "timedelta64" => Err(refuse(w, "a duration", DURATION_ADVICE)),
+        // Microseconds is all a `datetime` holds; `item()` gives `None` for
+        // NaT and an int for a year it cannot hold.
+        "datetime64" => {
+            let item = value
+                .call_method1("astype", ("datetime64[us]",))?
+                .call_method0("item")?;
+            if item.is_none() || item.cast::<PyDateTime>().is_ok() {
+                classify_and_write(&item, w).map(Some)
+            } else {
+                Err(crate::options::value_err(format!(
+                    "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
+                     Convert the column to text to keep it.",
+                    w.loc()
+                )))
+            }
+        }
+        _ => Ok(None),
     }
 }
 
@@ -67,6 +131,10 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         return Ok(ColType::Int);
     }
     if let Ok(dt) = value.cast::<PyDateTime>() {
+        if is_nat(value)? {
+            w.write_none()?;
+            return Ok(ColType::Unknown);
+        }
         w.write_datetime(dt)?;
         return Ok(ColType::DateTime);
     }
@@ -117,6 +185,9 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         w.write_float(val)?;
         return Ok(ColType::Float);
     }
+    if let Some(t) = write_leftover(value, w)? {
+        return Ok(t);
+    }
     w.write_str(&value.to_string())?;
     Ok(ColType::String)
 }
@@ -165,12 +236,18 @@ pub fn try_cached<W: CellWriter>(
         }
         ColType::DateTime => {
             if let Ok(dt) = value.cast::<PyDateTime>() {
+                if is_nat(value)? {
+                    return Ok(false);
+                }
                 w.write_datetime(dt)?;
                 return Ok(true);
             }
         }
         ColType::Date => {
             if let Ok(d) = value.cast::<PyDate>() {
+                if is_nat(value)? {
+                    return Ok(false);
+                }
                 w.write_date(d)?;
                 return Ok(true);
             }

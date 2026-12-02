@@ -7,6 +7,7 @@ a column of blanks indistinguishable from missing data. That default is kept
 be overridden, on every write path.
 """
 
+import datetime
 import io
 
 import openpyxl
@@ -157,3 +158,41 @@ def test_na_rep_covers_arrow_nulls(tmp_path):
     buf = io.BytesIO()
     write_csv(pl.DataFrame({"a": [None, 1]}), buf, na_rep="NA")
     assert buf.getvalue().decode() == "a\nNA\n1\n"
+
+
+@pytest.mark.parametrize("marker", ["NaT", "NA"])
+def test_pandas_missing_markers_in_records_take_na_rep(tmp_path, marker):
+    """``pd.NaT`` passes as a datetime, and ``pd.NA`` used to become "<NA>".
+
+    The middle row caches the column as datetime, so the third NaT takes the
+    cached path rather than the full cascade.
+    """
+    pd = pytest.importorskip("pandas")
+    value = getattr(pd, marker)
+    rows = [{"a": value}, {"a": datetime.datetime(2026, 1, 2)}, {"a": value}]
+    path = tmp_path / "out.xlsx"
+    write_worksheet(rows, str(path), na_rep="NA")
+    ws = openpyxl.load_workbook(path).active
+    assert [ws.cell(r, 1).value for r in (2, 4)] == ["NA", "NA"]
+    buf = io.BytesIO()
+    write_csv(rows, buf, na_rep="NA")
+    assert buf.getvalue().decode().splitlines()[1::2] == ["NA", "NA"]
+
+
+def test_na_rep_keeps_the_column_format_on_a_banded_row_on_every_path(tmp_path):
+    import pandas as pd
+
+    from rustpy_xlsxwriter import Format
+
+    rows = [{"x": 1.0}, {"x": None}, {"x": None}]
+    for data in (rows, pd.DataFrame(rows)):
+        path = tmp_path / "b.xlsx"
+        write_worksheet(
+            data,
+            str(path),
+            na_rep="N/A",
+            banded_rows="#EEEEEE",
+            column_formats={"x": Format().set_bold()},
+        )
+        cell = openpyxl.load_workbook(path).active["A3"]
+        assert cell.value == "N/A" and cell.font.bold, type(data)

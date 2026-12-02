@@ -29,7 +29,7 @@ pub struct SheetLayout {
     /// Row index the header is written on. Data starts at `header_row + 1`.
     pub header_row: u32,
     /// `(first_row, first_col, last_row, last_col, value, format)`.
-    pub merges: Vec<(u32, u16, u32, u16, String, Option<Format>)>,
+    pub merges: Vec<(u32, u16, u32, u16, crate::cells::Value, Option<Format>)>,
     pub row_heights: Vec<(u32, f64)>,
     pub row_formats: Vec<(u32, Format)>,
     /// Background colour for alternating data rows, as given by the caller.
@@ -138,12 +138,43 @@ impl SheetLayout {
             self.cells.apply(worksheet, done..*r1, self.reps())?;
             done = done.max(*r1);
             let blank = Format::new();
+            let given = fmt.as_ref();
+            let fmt = given.unwrap_or(&blank);
+            // The crate merges only with a string; any other value replaces
+            // it in the first cell, which its row still being open allows in
+            // constant-memory mode too.
+            let text = match value {
+                crate::cells::Value::Text(s) => s.as_str(),
+                _ => "",
+            };
             worksheet
-                .merge_range(*r1, *c1, *r2, *c2, value, fmt.as_ref().unwrap_or(&blank))
+                .merge_range(*r1, *c1, *r2, *c2, text, fmt)
                 .map_err(xlsx_err)?;
+            if !matches!(
+                value,
+                crate::cells::Value::Text(_) | crate::cells::Value::Blank
+            ) {
+                crate::cells::write(worksheet, *r1, *c1, value, given, self.reps())?;
+            }
         }
         self.cells
             .apply(worksheet, done..self.first_data_row(), self.reps())?;
+        Ok(())
+    }
+
+    /// Refuse a filter condition on a formula column. The crate hides the
+    /// rows that do not match by reading each cell's cached result, and a
+    /// formula's is blank until Excel recalculates, so every row would hide.
+    pub fn check_filters(&self, formula_cols: &[crate::formula::FormulaColumn]) -> PyResult<()> {
+        for (column, _) in &self.filters {
+            if formula_cols.iter().any(|fc| &fc.header == column) {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' is a formula column, whose value is not known until \
+                     Excel calculates it, so a condition on it would hide every row; filter on \
+                     a data column, or use autofilter=True"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -476,7 +507,10 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
                     r2 + 1
                 )));
             }
-            let value = parts[4].str()?.to_string();
+            let value = crate::cells::value_or_text(
+                &parts[4],
+                &format!("merge range ({r1}, {c1}, {r2}, {c2})"),
+            )?;
             let fmt = match parts.get(5) {
                 Some(f) if !f.is_none() => Some(
                     f.extract::<crate::format::Format>()
@@ -489,6 +523,20 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
             };
             merges.push((r1, c1, r2, c2, value, fmt));
         }
+    }
+
+    let cells = crate::cells::Cells::from_py(cells)?;
+    let spans: Vec<_> = merges.iter().map(|m| (m.0, m.1, m.2, m.3)).collect();
+    cells.check_merges(&spans)?;
+    // Parsed again per palette; checked here so a bad colour raises with no
+    // rows too, not only once there is a row to band.
+    if let Some(color) = &banded_rows {
+        crate::format::parse_color(color).map_err(|e| {
+            value_err(format!(
+                "banded_rows: {}",
+                crate::data_validation::message(&e)
+            ))
+        })?;
     }
 
     let heights = row_keyed(row_heights, "row_heights", |v| {
@@ -527,7 +575,7 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         outline: crate::outline::Outline::from_py(outline)?,
         notes: crate::notes::Notes::from_py(notes)?,
         note_columns: crate::notes::NoteColumns::from_py(note_columns)?,
-        cells: crate::cells::Cells::from_py(cells)?,
+        cells,
         images: crate::images::Images::from_py(images)?,
         textboxes: crate::textboxes::Textboxes::from_py(textboxes)?,
         buttons: crate::buttons::Buttons::from_py(buttons)?,

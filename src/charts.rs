@@ -11,6 +11,8 @@
 //! By default the chart lands just to the right of the data rather than on top
 //! of it, which is the only placement that is right more often than not.
 
+use std::collections::HashMap;
+
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{
@@ -205,13 +207,33 @@ fn error_bars(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartErrorBars> {
             None,
         ),
     };
-    let sized = |default: f64| size.unwrap_or(default);
+    // Excel's limits: a fixed size above 0, the others 0 or more. The crate
+    // only prints to stderr past them and falls back to standard error.
+    let sized = |default: f64, min_exclusive: bool| -> PyResult<f64> {
+        let v = size.unwrap_or(default);
+        if !v.is_finite() || v < 0.0 || (min_exclusive && v == 0.0) {
+            let bound = if min_exclusive {
+                "above 0"
+            } else {
+                "0 or more"
+            };
+            return Err(value_err(format!(
+                "{at}: error_bars 'value' must be a finite number {bound}, not {v}"
+            )));
+        }
+        Ok(v)
+    };
     let kind = match kind.as_str() {
-        "fixed" => ChartErrorBarsType::FixedValue(
-            size.ok_or_else(|| value_err(format!("{at}: 'fixed' error bars need a 'value'")))?,
-        ),
-        "percent" => ChartErrorBarsType::Percentage(sized(5.0)),
-        "std_dev" => ChartErrorBarsType::StandardDeviation(sized(1.0)),
+        "fixed" => {
+            if size.is_none() {
+                return Err(value_err(format!(
+                    "{at}: 'fixed' error bars need a 'value'"
+                )));
+            }
+            ChartErrorBarsType::FixedValue(sized(0.0, true)?)
+        }
+        "percent" => ChartErrorBarsType::Percentage(sized(5.0, false)?),
+        "std_dev" => ChartErrorBarsType::StandardDeviation(sized(1.0, false)?),
         "std_err" => ChartErrorBarsType::StandardError,
         other => {
             return Err(value_err(format!(
@@ -353,6 +375,33 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         )));
     }
 
+    // CT_StockChart holds 3 or 4 series (high-low-close, or open first), and
+    // the crate writes each axis as its own stock chart.
+    if kind == ChartType::Stock {
+        let secondary = series.iter().filter(|s| s.secondary_axis).count();
+        let primary = series.len() - secondary;
+        if !(3..=4).contains(&primary) || !matches!(secondary, 0 | 3 | 4) {
+            return Err(value_err(format!(
+                "{chart}: a stock chart takes 3 or 4 series per axis (high, low, close, \
+                 or open, high, low, close), not {primary} on the primary axis{}",
+                if secondary > 0 {
+                    format!(" and {secondary} on the secondary")
+                } else {
+                    String::new()
+                }
+            )));
+        }
+    }
+
+    let style: Option<u8> = opt(map, "style")?;
+    if let Some(s) = style {
+        if !(1..=48).contains(&s) {
+            return Err(value_err(format!(
+                "{chart}: 'style' must be 1 to 48, not {s}"
+            )));
+        }
+    }
+
     Ok(Spec {
         kind,
         series,
@@ -365,7 +414,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         y2_axis: text("y2_axis")?,
         width: opt(map, "width")?,
         height: opt(map, "height")?,
-        style: opt(map, "style")?,
+        style,
         legend: opt(map, "legend")?,
     })
 }
@@ -386,6 +435,16 @@ impl Charts {
                 .cast::<PyDict>()
                 .map_err(|_| value_err(format!("charts[{index}]: each chart must be a dict")))?;
             out.push(parse(map, &format!("charts[{index}]"))?);
+        }
+        // The crate keys charts by anchor cell, so a second one there would
+        // silently replace the first.
+        let mut seen = HashMap::new();
+        for (index, spec) in out.iter().enumerate() {
+            if let (Some(row), Some(col)) = (spec.row, spec.col) {
+                if let Some(first) = seen.insert((row, col), index) {
+                    return Err(same_cell("charts", first, index, row, col));
+                }
+            }
         }
         Ok(Charts(out))
     }
@@ -412,6 +471,26 @@ impl Charts {
             header_row,
             data_rows,
         };
+        // Next free row per column, for charts not given a row: each lands
+        // below the one before rather than on top of it.
+        let mut next_row: HashMap<u16, u32> = HashMap::new();
+        let mut placed: HashMap<(u32, u16), usize> = HashMap::new();
+        // Default placement: one column clear of the data, level with the
+        // header, so a chart never lands on top of the table.
+        let col_of = |spec: &Spec| spec.col.unwrap_or_else(|| headers.len() as u16 + 1);
+        // Counted in default 20 px rows; taller rows only widen the gap.
+        let rows_of = |spec: &Spec| spec.height.unwrap_or(288).div_ceil(20);
+        // The rows each column's explicitly placed charts take, which a
+        // stacked chart steps past.
+        let mut taken: HashMap<u16, Vec<(u32, u32)>> = HashMap::new();
+        for spec in &self.0 {
+            if let Some(row) = spec.row {
+                taken
+                    .entry(col_of(spec))
+                    .or_default()
+                    .push((row, row.saturating_add(rows_of(spec))));
+            }
+        }
         for (index, spec) in self.0.iter().enumerate() {
             let chart = match spec.build(&source) {
                 Ok(chart) => chart,
@@ -425,14 +504,38 @@ impl Charts {
                     continue;
                 }
             };
-            // Default placement: one column clear of the data, level with the
-            // header, so a chart never lands on top of the table.
-            let row = spec.row.unwrap_or(header_row);
-            let col = spec.col.unwrap_or_else(|| headers.len() as u16 + 1);
+            let col = col_of(spec);
+            let row = match spec.row {
+                Some(row) => row,
+                None => {
+                    let rows = rows_of(spec);
+                    let mut row = *next_row.get(&col).unwrap_or(&header_row);
+                    while let Some(&(_, end)) = taken.get(&col).and_then(|spans| {
+                        spans
+                            .iter()
+                            .find(|&&(start, end)| start <= row.saturating_add(rows) && row <= end)
+                    }) {
+                        row = end.saturating_add(1);
+                    }
+                    next_row.insert(col, row.saturating_add(rows + 1));
+                    row
+                }
+            };
+            if let Some(first) = placed.insert((row, col), index) {
+                return Err(same_cell("charts", first, index, row, col));
+            }
             worksheet.insert_chart(row, col, &chart).map_err(xlsx_err)?;
         }
         Ok(())
     }
+}
+
+/// Two drawings of one kind at one anchor cell: the crate keeps only the last.
+pub fn same_cell(what: &str, first: usize, second: usize, row: u32, col: u16) -> PyErr {
+    value_err(format!(
+        "{what}[{first}] and {what}[{second}] are both at row {row}, col {col}; \
+         only one can be anchored to a cell, so the other would be lost"
+    ))
 }
 
 /// The sheet a chart reads: its name, headers, and where the data sits.
@@ -476,6 +579,7 @@ impl Spec {
                 | ChartType::ScatterSmooth
                 | ChartType::Radar
                 | ChartType::RadarWithMarkers
+                | ChartType::Stock
         );
         // A scatter's line is hidden and a marked radar has both, so the
         // colour also goes on the markers. A marker given a colour needs a

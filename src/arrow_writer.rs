@@ -47,6 +47,12 @@ enum ColKind {
     Null,
 }
 
+/// Shared with the records writers, so a value they refuse is explained the
+/// same way as the Arrow column type.
+pub const DURATION_ADVICE: &str = "Excel and CSV have no duration type, and a guess at the unit \
+     would be silently wrong. Cast the column to a string, or to a number of seconds, first.";
+pub const CONVERT_ADVICE: &str = "Convert the column to a string or a number first.";
+
 /// The error for a column this writer cannot represent.
 ///
 /// These columns used to be written as empty cells with no error, so the
@@ -97,21 +103,8 @@ fn classify(name: &str, dt: &DataType) -> PyResult<ColKind> {
         DataType::Dictionary(_, value) if !matches!(**value, DataType::Dictionary(..)) => {
             classify(name, value)?
         }
-        DataType::Duration(_) => {
-            return Err(unsupported(
-                name,
-                dt,
-                "Excel and CSV have no duration type, and a guess at the unit would be \
-                 silently wrong. Cast the column to a string, or to a number of seconds, first.",
-            ))
-        }
-        other => {
-            return Err(unsupported(
-                name,
-                other,
-                "Convert the column to a string or a number first.",
-            ))
-        }
+        DataType::Duration(_) => return Err(unsupported(name, dt, DURATION_ADVICE)),
+        other => return Err(unsupported(name, other, CONVERT_ADVICE)),
     })
 }
 
@@ -219,6 +212,11 @@ impl Col {
     /// Where row `row`'s value sits in `values`, or `None` for a null.
     #[inline]
     fn at(&self, row: usize) -> Option<usize> {
+        // A Null array has no validity buffer, so `is_null` says false for
+        // every row of it.
+        if matches!(self.kind, ColKind::Null) {
+            return None;
+        }
         let idx = match &self.keys {
             None => row,
             Some(keys) => {
@@ -419,13 +417,14 @@ pub fn write_arrow_batch(
             let column = &col.values;
             let col_override = overrides[col_idx].or(text_fmt);
 
+            // The column's format too, as the records path does.
             let Some(i) = col.at(row) else {
                 write_string_opt(
                     worksheet,
                     row_u32,
                     col_u16,
                     layout.reps().na_text(),
-                    text_fmt,
+                    col_override,
                 )?;
                 continue;
             };
@@ -487,12 +486,12 @@ pub fn write_arrow_batch(
                 ColKind::UInt16 => write_int!(UInt16Type),
                 ColKind::UInt32 => write_int!(UInt32Type),
                 ColKind::UInt64 => write_wide_int!(UInt64Type),
-                ColKind::Float16 => {
-                    let val = column.as_primitive::<Float16Type>().value(i).to_f64();
-                    write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
-                }
-                ColKind::Float32 => {
-                    let val = column.as_primitive::<Float32Type>().value(i) as f64;
+                ColKind::Float16 | ColKind::Float32 => {
+                    let val = if matches!(col.kind, ColKind::Float16) {
+                        column.as_primitive::<Float16Type>().value(i).to_f64()
+                    } else {
+                        column.as_primitive::<Float32Type>().value(i) as f64
+                    };
                     write_num(
                         worksheet,
                         row_u32,
@@ -532,7 +531,7 @@ pub fn write_arrow_batch(
                         .as_any()
                         .downcast_ref::<BooleanArray>()
                         .expect("Boolean dtype guarantees downcast");
-                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), text_fmt)?;
+                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
                 }
                 ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
                     write_str!(col.str_at(i).expect("string kind"))
@@ -593,9 +592,7 @@ pub fn write_arrow_batch(
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
-                ColKind::Null => {
-                    write_string_opt(worksheet, row_u32, col_u16, "", text_fmt)?;
-                }
+                ColKind::Null => unreachable!("`Col::at` is None for every Null row"),
             }
         }
         // Written inside the row loop: constant-memory mode flushes each row as
@@ -640,12 +637,14 @@ where
                 output.push(delim);
             }
             let Some(i) = col.at(row) else {
+                // The representations are the caller's own text, not data,
+                // so the formula guard does not apply to them.
                 if let Some(text) = reps.na {
-                    crate::helpers::write_csv_escaped_guarded(output, text, sanitize);
+                    crate::helpers::write_csv_escaped_guarded(output, text, delim, false);
                 }
                 continue;
             };
-            if !emit_arrow_cell_csv(output, col, i, sanitize, reps)? {
+            if !emit_arrow_cell_csv(output, col, i, delim, sanitize, reps)? {
                 let value = expanded_iso(col, i).unwrap_or_else(|| "the value".to_string());
                 return Err(crate::helpers::iso_range_err(
                     crate::helpers::Loc::Column(schema.field(col_idx).name()),
@@ -666,6 +665,7 @@ fn emit_arrow_cell_csv(
     output: &mut Vec<u8>,
     col: &Col,
     i: usize,
+    delim: u8,
     sanitize: bool,
     reps: crate::helpers::NumReps<'_>,
 ) -> PyResult<bool> {
@@ -686,7 +686,7 @@ fn emit_arrow_cell_csv(
                 // Without a representation the field stays empty, as it always
                 // has — matching the Records path exactly.
                 if let Some(text) = reps.text_for(v) {
-                    crate::helpers::write_csv_escaped_guarded(output, &text, sanitize);
+                    crate::helpers::write_csv_escaped_guarded(output, &text, delim, false);
                 }
             } else {
                 let mut buf = ryu::Buffer::new();
@@ -732,7 +732,7 @@ fn emit_arrow_cell_csv(
             output.extend_from_slice(if arr.value(i) { b"true" } else { b"false" });
         }
         ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
-            write_csv_escaped_guarded(output, col.str_at(i).expect("string kind"), sanitize)
+            write_csv_escaped_guarded(output, col.str_at(i).expect("string kind"), delim, sanitize)
         }
         ColKind::Date32 => {
             let days = column.as_primitive::<Date32Type>().value(i);
@@ -753,7 +753,7 @@ fn emit_arrow_cell_csv(
             let (h, m, s, ns) = time_parts(column, unit, i);
             crate::helpers::write_iso_time(output, h, m, s, ns);
         }
-        ColKind::Null => {}
+        ColKind::Null => unreachable!("`Col::at` is None for every Null row"),
     }
     Ok(true)
 }

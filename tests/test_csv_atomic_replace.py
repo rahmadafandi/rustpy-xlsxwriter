@@ -109,3 +109,43 @@ def test_a_fifo_receives_the_rows(tmp_path):
 def test_dev_stdout_is_written_through(capfd):
     write_csv([{"a": 1}, {"a": 2}], "/dev/stdout")
     assert capfd.readouterr().out.endswith("a\n1\n2\n")
+
+
+def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    real.write_text("old\n")
+    link.symlink_to(real)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
+
+    assert link.is_symlink()
+    # Emptied, not left holding a truncated export.
+    assert real.read_text() == ""
+
+
+def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
+    first, second = tmp_path / "first.csv", tmp_path / "second.csv"
+    first.write_text("old\n")
+    os.link(first, second)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(first))
+
+    assert first.exists() and second.exists()
+    assert os.stat(first).st_ino == os.stat(second).st_ino
+    assert first.read_text() == ""
+
+
+def test_a_failed_write_to_a_new_path_written_in_place_leaves_no_file(tmp_path):
+    # So long a name that the sibling temporary would pass NAME_MAX, which
+    # sends the write in place.
+    target = tmp_path / ("x" * 240 + ".csv")
+
+    def rows():
+        yield {"a": 1}
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        write_csv(rows(), str(target))
+    assert not target.exists()

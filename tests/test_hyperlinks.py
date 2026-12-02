@@ -237,6 +237,36 @@ class TestDisplayText:
         assert ws.cell(2, 1).value == "Product A"
         assert ws.cell(2, 1).hyperlink.target == "https://example.com/a"
 
+    @pytest.mark.parametrize("path_kind", ["records", "fallback", "arrow"])
+    def test_non_text_label_shows_the_url_on_every_path(self, tmp_path, path_kind):
+        """Records and the DataFrame fallback used to show "None", "nan" or
+        "5", where the Arrow path showed the URL."""
+        import contextlib
+        from unittest import mock
+
+        pd = pytest.importorskip("pandas")
+        pytest.importorskip("pyarrow")
+        rows = [
+            {"url": "https://example.com/a", "name": None},
+            {"url": "https://example.com/b", "name": float("nan")},
+            {"url": "https://example.com/c", "name": 5},
+        ]
+        patch = contextlib.nullcontext()
+        if path_kind == "records":
+            data = rows
+        elif path_kind == "fallback":
+            data = pd.DataFrame(rows, dtype=object)
+            patch = mock.patch.object(
+                pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("x"), create=True
+            )
+        else:
+            # pyarrow cannot hold a mixed object column; leave only the gaps.
+            data = pd.DataFrame(rows[:2])
+        with patch:
+            ws = self._sheet(tmp_path, data, url_columns={"url": "name"})
+        for r in range(2, ws.max_row + 1):
+            assert ws.cell(r, 1).value == ws.cell(r, 1).hyperlink.target, (path_kind, r)
+
     def test_via_the_builder(self, tmp_path):
         path = tmp_path / "b.xlsx"
         FastExcel(path).sheet("S", self.ROWS, url_columns={"url": "name"}).save()

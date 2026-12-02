@@ -228,3 +228,14 @@ def test_builder(tmp_path):
     ).save()
     assert _parts(path, "media")
     assert openpyxl.load_workbook(path).active["A1"].comment is not None
+
+
+def test_two_images_at_one_cell_are_refused(tmp_path):
+    with pytest.raises(ValueError, match=r"images\[0\] and images\[1\] are both at row 2, col 1"):
+        _write(tmp_path, images=[{"data": _png(), "row": 2, "col": 1}, {"data": _png(), "row": 2, "col": 1}])
+
+
+@pytest.mark.parametrize("key", ["width", "height"])
+def test_a_negative_note_size_is_a_value_error(tmp_path, key):
+    with pytest.raises(ValueError, match=f"'{key}' is out of range: -5"):
+        _write(tmp_path, notes={"revenue": {"text": "x", key: -5}})

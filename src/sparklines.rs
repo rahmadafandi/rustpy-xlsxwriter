@@ -22,7 +22,7 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
 
 use crate::format::parse_color;
-use crate::options::value_err;
+use crate::options::{opt, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 13] = [
@@ -89,8 +89,14 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
     if let Some(v) = map.get_item("color")? {
         sparkline = sparkline.set_sparkline_color(parse_color(&v.extract::<String>()?)?);
     }
-    if let Some(v) = map.get_item("style")? {
-        sparkline = sparkline.set_style(v.extract()?);
+    // The crate drops any other style with only a print to stderr.
+    if let Some(v) = opt::<u8>(map, "style")? {
+        if !(1..=36).contains(&v) {
+            return Err(value_err(format!(
+                "sparklines: '{column}' style must be 1 to 36, not {v}"
+            )));
+        }
+        sparkline = sparkline.set_style(v);
     }
     for (key, on) in [
         ("high_point", 0),

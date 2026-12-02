@@ -27,7 +27,10 @@ Keys: `landscape`, `paper_size`, `margins`, `print_area`, `repeat_rows`,
 `repeat_rows` and `repeat_columns` take an index or a `(first, last)` pair —
 the first is what stops a long report losing its header after page one. An
 unknown key raises, and so does `scale` together with `fit_to_pages`, which
-Excel cannot honour at once.
+Excel cannot honour at once. Values Excel would refuse raise `ValueError` too,
+rather than being dropped: `scale` outside 10 to 400, a `header` or `footer`
+over 255 characters, a negative margin, an inverted `print_area` or repeat
+range.
 
 ## Outline Grouping
 
@@ -66,7 +69,9 @@ write_worksheet(
 
 `sheet_view` covers the screen — `tab_color`, `gridlines`, `zoom`,
 `right_to_left`, `hidden`, `selected` — and is kept apart from `page_setup`,
-which covers paper.
+which covers paper. `zoom` is 10 to 400. Hiding the first sheet makes the
+first visible one active; hiding every sheet raises, since Excel needs one to
+show.
 
 `ignore_errors` removes Excel's green triangles. A list of column names means
 `number_stored_as_text`, which is why anyone wants it: an ID, SKU or postcode
@@ -118,7 +123,9 @@ These are what Excel shows under File > Info: `title`, `subject`, `author`,
 `hyperlink_base`. `custom` adds named properties, each a `str`, `float`,
 `bool`, `date`, `datetime`, or an `int` that fits in 32 bits, which is all a
 custom property holds; a larger one raises `ValueError` rather than being
-rounded.
+rounded, as do a NaN or infinite float and an empty name. A `datetime` is
+stored to the second in UTC: an aware one is converted, a naive one is taken
+as UTC.
 
 `password`, `protection`, `properties` and `defined_names` are workbook-wide:
 on `write_worksheets` and `FastExcel` they apply to every sheet. CSV output
@@ -142,5 +149,7 @@ this) and pass the path. A button runs one of its macros:
 
 The file must be named `.xlsm`, since Excel refuses macros in any other, and
 a path that is not is refused before anything is written. A button takes
-`macro`, `caption`, `row`, `col`, `width`, `height` and `alt_text`.
+`macro`, `caption`, `row`, `col`, `width`, `height` and `alt_text`; two at one
+cell raise `ValueError`. Buttons without a `vba_project` warn, since they would
+have no macro to run.
 `write_worksheet` and `write_worksheets` take `vba_project` and `buttons` too.

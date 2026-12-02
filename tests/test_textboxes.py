@@ -58,3 +58,8 @@ def test_several_and_fast_excel():
 def test_bad_input_is_refused(box, match):
     with pytest.raises(ValueError, match=match):
         write_worksheet(ROWS, io.BytesIO(), textboxes=[box])
+
+
+def test_two_at_one_cell_are_refused():
+    with pytest.raises(ValueError, match=r"textboxes\[0\] and textboxes\[1\] are both at row 0, col 0"):
+        write_worksheet(ROWS, io.BytesIO(), textboxes=[{"text": "one"}, {"text": "two"}])

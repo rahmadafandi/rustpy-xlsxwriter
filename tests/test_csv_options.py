@@ -189,3 +189,83 @@ def test_builder_rejects_unknown_column():
         FastExcel(io.BytesIO(), output_format="csv", columns=["nope"]).sheet(
             "S", ROWS
         ).save()
+
+
+# --- delimiter --------------------------------------------------------------
+
+
+class _NoArrow:
+    """A frame whose Arrow stream fails, so the Pandas `.values` path runs."""
+
+    columns = ["a;b"]
+    values = [["x;y"]]
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        raise RuntimeError("no arrow")
+
+
+@pytest.mark.parametrize("delimiter", [";", "\t", "|"])
+def test_a_field_holding_the_delimiter_is_quoted(delimiter):
+    buf = io.BytesIO()
+    write_csv([{f"h{delimiter}1": f"x{delimiter}y", "b": 1}], buf, delimiter=delimiter)
+    d = delimiter.encode()
+    assert buf.getvalue() == b'"h' + d + b'1"' + d + b"b\n" + b'"x' + d + b'y"' + d + b"1\n"
+
+
+def test_the_delimiter_is_quoted_on_the_arrow_and_pandas_paths():
+    pl = pytest.importorskip("polars")
+    buf = io.BytesIO()
+    write_csv(pl.DataFrame({"a;b": ["x;y"]}), buf, delimiter=";")
+    assert buf.getvalue() == b'"a;b"\n"x;y"\n'
+    buf = io.BytesIO()
+    write_csv(_NoArrow(), buf, delimiter=";")
+    assert buf.getvalue() == b'"a;b"\n"x;y"\n'
+
+
+def test_a_tsv_target_quotes_tabs():
+    buf = io.BytesIO()
+    FastExcel(buf, output_format="tsv").sheet("S", [{"a": "x\ty"}]).save()
+    assert buf.getvalue() == b'a\n"x\ty"\n'
+
+
+@pytest.mark.parametrize("delimiter", ['"', "\n", "\r", "a", "Z", "7"])
+def test_an_unusable_delimiter_is_refused(delimiter):
+    with pytest.raises(ValueError, match="delimiter"):
+        write_csv([{"a": 1}], io.BytesIO(), delimiter=delimiter)
+
+
+# --- formula guard ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["\tcmd", "\r=1"])
+def test_a_leading_tab_or_carriage_return_is_guarded(value):
+    buf = io.BytesIO()
+    write_csv([{"a": value}], buf, sanitize_formulas=True)
+    assert buf.getvalue().split(b"\n", 1)[1].lstrip(b'"').startswith(b"'")
+
+
+def test_the_representations_are_not_guarded():
+    pl = pytest.importorskip("polars")
+    rows = [{"a": float("-inf"), "b": None}]
+    buf = io.BytesIO()
+    write_csv(rows, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
+    assert buf.getvalue() == b"a,b\n-INF,-\n"
+    buf = io.BytesIO()
+    frame = pl.DataFrame({"a": [float("-inf")], "b": [None]}, schema={"a": pl.Float64, "b": pl.Float64})
+    write_csv(frame, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
+    assert buf.getvalue() == b"a,b\n-INF,-\n"
+
+
+def test_a_refused_value_names_its_record_and_key():
+    import datetime
+
+    with pytest.raises(ValueError, match="record 0, key 'd'"):
+        _csv([{"a": 1, "d": datetime.timedelta(days=1)}])
+
+
+def test_a_guarded_field_is_quoted_when_the_quote_mark_is_the_delimiter():
+    import csv
+
+    out = _csv([{"a": "=1+1", "b": "x"}], delimiter="'", sanitize_formulas=True).decode()
+    rows = list(csv.reader(io.StringIO(out), delimiter="'"))
+    assert rows == [["a", "b"], ["'=1+1", "x"]]

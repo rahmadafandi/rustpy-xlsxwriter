@@ -41,3 +41,38 @@ class TestWriteMultiSheet:
                 .sheet("Invalid*Name", [{"a": 1}])
                 .save()
             )
+
+    def test_a_sheet_named_general_keeps_its_options_to_itself(self, tmp_path):
+        # write_worksheets reads the key "general" as "every sheet".
+        path = str(tmp_path / "general.xlsx")
+        (
+            FastExcel(path, columns=["a"])
+            .sheet("general", [{"a": 1, "b": 2}], column_width=40, cells={"D1": "LEAK"})
+            .sheet("Other", [{"a": 1, "b": 2}], columns=["a", "b"])
+            .freeze(row=1, sheet="general")
+            .save()
+        )
+        wb = openpyxl.load_workbook(path)
+        general, other = wb["general"], wb["Other"]
+        # Read the headers first: indexing "D1" creates the cell in openpyxl.
+        assert [c.value for c in other[1]] == ["a", "b"]
+        assert general["A1"].value == "a" and general["B1"].value is None
+        assert general["D1"].value == "LEAK"
+        assert general.freeze_panes == "A2"
+        assert other["D1"].value is None
+        assert other.freeze_panes is None
+        assert other.column_dimensions["A"].width != general.column_dimensions["A"].width
+        wb.close()
+
+    def test_constructor_columns_reach_a_sheet_named_general(self, tmp_path):
+        path = str(tmp_path / "general_cols.xlsx")
+        (
+            FastExcel(path, columns=["a"])
+            .sheet("general", [{"a": 1, "b": 2}], columns=["a", "b"])
+            .sheet("Other", [{"a": 1, "b": 2}])
+            .save()
+        )
+        wb = openpyxl.load_workbook(path)
+        assert [c.value for c in wb["general"][1]] == ["a", "b"]
+        assert [c.value for c in wb["Other"][1]] == ["a"]
+        wb.close()

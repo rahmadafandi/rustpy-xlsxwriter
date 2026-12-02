@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Image, Worksheet};
 
-use crate::options::{reject_unknown_keys, value_err};
+use crate::options::{opt, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 11] = [
@@ -95,14 +95,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     }
 
     Ok(Placed {
-        row: match map.get_item("row")? {
-            Some(v) => v.extract()?,
-            None => 0,
-        },
-        col: match map.get_item("col")? {
-            Some(v) => v.extract()?,
-            None => 0,
-        },
+        row: opt(map, "row")?.unwrap_or(0),
+        col: opt(map, "col")?.unwrap_or(0),
         image,
         fit_to_cell,
         keep_aspect_ratio,
@@ -125,6 +119,16 @@ impl Images {
                 .cast::<PyDict>()
                 .map_err(|_| value_err(format!("images[{index}]: each image must be a dict")))?;
             out.push(build(map, index)?);
+        }
+        // The crate keys images by anchor cell, so a second one there would
+        // silently replace the first.
+        let mut seen = std::collections::HashMap::new();
+        for (index, p) in out.iter().enumerate() {
+            if let Some(first) = seen.insert((p.row, p.col), index) {
+                return Err(crate::charts::same_cell(
+                    "images", first, index, p.row, p.col,
+                ));
+            }
         }
         Ok(Images(out))
     }

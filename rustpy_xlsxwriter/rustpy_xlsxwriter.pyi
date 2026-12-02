@@ -270,7 +270,8 @@ def write_worksheet(
             mode). Off by default.
         header_row: 0-based row the header is written on; data follows it.
         merge_ranges: ``(first_row, first_col, last_row, last_col, value[, format])``
-            tuples. Must sit strictly above ``header_row``.
+            tuples. Must sit strictly above ``header_row``. ``value`` takes
+            what a ``cells`` value does; ``None`` leaves the merge blank.
         row_heights: ``{row_index: height}`` in points.
         row_formats: ``{row_index: Format}`` applied to the whole row.
         banded_rows: Background colour shaded onto every other data row.
@@ -286,11 +287,13 @@ def write_worksheet(
             ``does_not_contain``. The rows that do not match are written
             hidden, since Excel does not apply a saved filter on open, and so
             a sheet with filter conditions is written buffered rather than in
-            constant memory.
+            constant memory. A condition on a ``formula_columns`` column
+            raises: its value is unknown until Excel calculates it.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
-            (``{"url": "product_name"}``). Values Excel rejects fall back to
+            (``{"url": "product_name"}``); a display value that is not text
+            shows the URL. Values Excel rejects fall back to
             plain text.
         totals_row: ``{column_name: aggregate}`` written as formulas below the
             data. Valid: sum, average, count, min, max, product, stdev.
@@ -319,7 +322,8 @@ def write_worksheet(
             ``header`` and ``footer`` (Excel's ``&``-codes, e.g.
             ``"&RPage &P of &N"``). An unknown key raises, and so does setting
             ``scale`` together with ``fit_to_pages``, which Excel cannot honour
-            at once.
+            at once, ``scale`` outside 10 to 400, a ``header``/``footer`` over
+            255 characters, a negative margin and an inverted range.
         conditional_formats: Per-column conditional formatting, as
             ``{column: rule}`` or ``{column: [rule, rule]}``. A rule is a dict
             with a ``type``:
@@ -358,13 +362,16 @@ def write_worksheet(
 
             Rules cover the column's data rows only, never the header, and the
             range follows the rows actually written. An unknown column warns
-            and is skipped; an unknown type or criteria raises.
+            and is skipped; an unknown type or criteria raises, as do a key
+            the rule's type does not use and a NaN or infinite value.
         sheet_view: How the sheet presents on screen, as one mapping:
             ``tab_color``, ``gridlines`` (show them on screen), ``zoom``,
             ``right_to_left``, ``hidden``, ``selected``. Kept apart from
             ``page_setup``, which is about paper. An unknown key raises, as
             does ``hidden`` together with ``selected`` — Excel rejects a
-            workbook whose active sheet is hidden.
+            workbook whose active sheet is hidden — a ``zoom`` outside 10 to
+            400, and hiding every sheet. A hidden first sheet makes the first
+            visible one active.
         ignore_errors: Suppress Excel's green error triangles on a column.
             A list of column names means ``number_stored_as_text``, which is
             the reason anyone reaches for this: an ID, SKU or postcode column
@@ -382,12 +389,15 @@ def write_worksheet(
             - ``list`` — ``values``, a list of strings; this is the dropdown,
               and the reason most people want the feature. Excel caps the
               inline list at 255 characters including separators, and a longer
-              one raises rather than producing a file Excel refuses to open
+              one raises rather than producing a file Excel refuses to open,
+              as does a value with a comma, which Excel would split in two
             - ``whole_number`` / ``decimal`` / ``text_length`` — ``criteria``
               (``==``, ``!=``, ``>``, ``>=``, ``<``, ``<=``, ``between``,
               ``not_between``) with ``value``, or ``min`` and ``max`` for the
               two range criteria. A fraction given to ``whole_number`` or
-              ``text_length`` raises instead of being truncated
+              ``text_length`` raises instead of being truncated, and so does a
+              value past a 32-bit integer (negative for ``text_length``), NaN
+              or infinity
             - ``custom`` — ``formula``
             - ``any`` — accepts anything, useful only to carry a message
 
@@ -451,7 +461,8 @@ def write_worksheet(
         buttons: Buttons that run a macro, as a list of dicts placed by
             0-based ``row`` and ``col`` like images. Each needs ``macro``, the
             name of a macro in ``vba_project``, and takes ``caption``,
-            ``width``, ``height`` and ``alt_text``.
+            ``width``, ``height`` and ``alt_text``. Without a ``vba_project``
+            they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::
@@ -501,7 +512,8 @@ def write_worksheet(
             Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
             ``width``, ``height``, ``style`` and ``legend``. Left unplaced, a
             chart lands one column clear of the data and level with the header
-            rather than on top of the table. Series cover the data rows only.
+            rather than on top of the table; further unplaced charts stack
+            below it. Two charts at one cell raise. Series cover the data rows only.
             An unknown column warns and skips that chart, since a chart missing
             a series draws a misleading picture. A scatter chart is refused
             without ``categories`` — they are its x values rather than labels,
@@ -526,7 +538,9 @@ def write_worksheet(
             ``title``, ``subject``, ``author``, ``manager``, ``company``,
             ``category``, ``keywords``, ``comment``, ``status``,
             ``hyperlink_base``, and ``custom``, a dict of name to ``str``,
-            ``int`` (32-bit), ``float``, ``bool``, ``date`` or ``datetime``.
+            ``int`` (32-bit), finite ``float``, ``bool``, ``date`` or
+            ``datetime`` (stored to the second in UTC, so an aware value is
+            converted).
         protection: Protect every sheet, naming what a user may still do:
             ``{"sort": True, "use_autofilter": True}``. Keys left out keep
             Excel's defaults, so ``{}`` protects with those. Combines with
@@ -660,7 +674,8 @@ def write_worksheets(
             ``header`` and ``footer`` (Excel's ``&``-codes, e.g.
             ``"&RPage &P of &N"``). An unknown key raises, and so does setting
             ``scale`` together with ``fit_to_pages``, which Excel cannot honour
-            at once.
+            at once, ``scale`` outside 10 to 400, a ``header``/``footer`` over
+            255 characters, a negative margin and an inverted range.
         conditional_formats: Per-column conditional formatting, as
             ``{column: rule}`` or ``{column: [rule, rule]}``. A rule is a dict
             with a ``type``:
@@ -699,13 +714,16 @@ def write_worksheets(
 
             Rules cover the column's data rows only, never the header, and the
             range follows the rows actually written. An unknown column warns
-            and is skipped; an unknown type or criteria raises.
+            and is skipped; an unknown type or criteria raises, as do a key
+            the rule's type does not use and a NaN or infinite value.
         sheet_view: How the sheet presents on screen, as one mapping:
             ``tab_color``, ``gridlines`` (show them on screen), ``zoom``,
             ``right_to_left``, ``hidden``, ``selected``. Kept apart from
             ``page_setup``, which is about paper. An unknown key raises, as
             does ``hidden`` together with ``selected`` — Excel rejects a
-            workbook whose active sheet is hidden.
+            workbook whose active sheet is hidden — a ``zoom`` outside 10 to
+            400, and hiding every sheet. A hidden first sheet makes the first
+            visible one active.
         ignore_errors: Suppress Excel's green error triangles on a column.
             A list of column names means ``number_stored_as_text``, which is
             the reason anyone reaches for this: an ID, SKU or postcode column
@@ -723,12 +741,15 @@ def write_worksheets(
             - ``list`` — ``values``, a list of strings; this is the dropdown,
               and the reason most people want the feature. Excel caps the
               inline list at 255 characters including separators, and a longer
-              one raises rather than producing a file Excel refuses to open
+              one raises rather than producing a file Excel refuses to open,
+              as does a value with a comma, which Excel would split in two
             - ``whole_number`` / ``decimal`` / ``text_length`` — ``criteria``
               (``==``, ``!=``, ``>``, ``>=``, ``<``, ``<=``, ``between``,
               ``not_between``) with ``value``, or ``min`` and ``max`` for the
               two range criteria. A fraction given to ``whole_number`` or
-              ``text_length`` raises instead of being truncated
+              ``text_length`` raises instead of being truncated, and so does a
+              value past a 32-bit integer (negative for ``text_length``), NaN
+              or infinity
             - ``custom`` — ``formula``
             - ``any`` — accepts anything, useful only to carry a message
 
@@ -792,7 +813,8 @@ def write_worksheets(
         buttons: Buttons that run a macro, as a list of dicts placed by
             0-based ``row`` and ``col`` like images. Each needs ``macro``, the
             name of a macro in ``vba_project``, and takes ``caption``,
-            ``width``, ``height`` and ``alt_text``.
+            ``width``, ``height`` and ``alt_text``. Without a ``vba_project``
+            they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
             ``to`` name the span each row summarises::
@@ -842,7 +864,8 @@ def write_worksheets(
             Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
             ``width``, ``height``, ``style`` and ``legend``. Left unplaced, a
             chart lands one column clear of the data and level with the header
-            rather than on top of the table. Series cover the data rows only.
+            rather than on top of the table; further unplaced charts stack
+            below it. Two charts at one cell raise. Series cover the data rows only.
             An unknown column warns and skips that chart, since a chart missing
             a series draws a misleading picture. A scatter chart is refused
             without ``categories`` — they are its x values rather than labels,
@@ -861,7 +884,9 @@ def write_worksheets(
             ``title``, ``subject``, ``author``, ``manager``, ``company``,
             ``category``, ``keywords``, ``comment``, ``status``,
             ``hyperlink_base``, and ``custom``, a dict of name to ``str``,
-            ``int`` (32-bit), ``float``, ``bool``, ``date`` or ``datetime``.
+            ``int`` (32-bit), finite ``float``, ``bool``, ``date`` or
+            ``datetime`` (stored to the second in UTC, so an aware value is
+            converted).
         protection: Protect every sheet, naming what a user may still do:
             ``{"sort": True, "use_autofilter": True}``. Keys left out keep
             Excel's defaults, so ``{}`` protects with those. Combines with
@@ -932,14 +957,18 @@ def write_csv(
             written as the rows are produced, so memory stays flat however
             large the file, and replaced by a rename at the end — so a failed
             write leaves whatever was there untouched, and no reader sees a
-            half-written export. A symlink, FIFO or device is written through
-            directly instead, and a failure there removes the partial file. A
+            half-written export. A symlink, hard-linked or another user's
+            file, FIFO or device is written through directly instead; a
+            failure there empties a regular file and never unlinks the name. A
             buffer receives the whole file in a single ``write()`` call, so it
             is held in memory first.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
+            A field holding it is quoted. A quote, a line break, a letter or a
+            digit raises ``ValueError``.
         sanitize_formulas: When ``True``, string fields starting with
-            ``= + - @`` are prefixed with ``'`` to neutralize CSV formula
-            injection. Off by default (output stays byte-identical).
+            ``= + - @``, a tab or a carriage return are prefixed with ``'`` to
+            neutralize CSV formula injection. Off by default (output stays
+            byte-identical).
         bom: Prefix the UTF-8 byte order mark. Excel on Windows reads a BOM-less
             UTF-8 file as the system code page, which turns non-ASCII text into
             mojibake; this is the fix. Off by default so output stays

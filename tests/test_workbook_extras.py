@@ -220,3 +220,27 @@ def test_an_explicit_none_for_one_sheet_turns_the_option_off():
     z = zipfile.ZipFile(buf)
     assert "autoFilter" not in z.read("xl/worksheets/sheet1.xml").decode()
     assert "autoFilter" in z.read("xl/worksheets/sheet2.xml").decode()
+
+
+def test_a_custom_datetime_with_microseconds_keeps_its_date():
+    buf = _write(properties={"custom": {"At": dt.datetime(2024, 1, 2, 3, 4, 5, 678)}})
+    custom = _part(buf, "docProps/custom.xml")
+    assert "<vt:filetime>2024-01-02T03:04:05Z</vt:filetime>" in custom
+
+
+def test_an_aware_custom_datetime_is_converted_to_utc():
+    jakarta = dt.timezone(dt.timedelta(hours=7))
+    buf = _write(properties={"custom": {"At": dt.datetime(2024, 1, 2, 12, 0, tzinfo=jakarta)}})
+    custom = _part(buf, "docProps/custom.xml")
+    assert "<vt:filetime>2024-01-02T05:00:00Z</vt:filetime>" in custom
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_custom_float_is_refused(value):
+    with pytest.raises(ValueError, match="'Ratio'.*finite"):
+        _write(properties={"custom": {"Ratio": value}})
+
+
+def test_an_empty_custom_property_name_is_refused():
+    with pytest.raises(ValueError, match="needs a name"):
+        _write(properties={"custom": {"": 1}})

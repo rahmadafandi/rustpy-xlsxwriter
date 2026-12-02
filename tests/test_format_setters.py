@@ -160,6 +160,18 @@ def test_parsed_setter_rejects_an_unknown_value(name):
         getattr(Format(), name)(BAD_VALUES[name])
 
 
+@pytest.mark.parametrize("degrees", [91, -91, 180, 269])
+def test_rotation_outside_excels_range_raises(degrees):
+    """The crate ignores it with only a line on stderr."""
+    with pytest.raises(ValueError, match="rotation must be -90 to 90"):
+        Format().set_rotation(degrees)
+
+
+def test_rotation_270_stacks_the_text(tmp_path):
+    _, cell = _cell(tmp_path, "set_rotation", (270,))
+    assert cell.alignment.textRotation == 255
+
+
 def test_setters_are_positional_only():
     """pyo3 names every macro-generated argument `value`; see test_type_stubs."""
     with pytest.raises(TypeError, match="unexpected keyword argument"):

@@ -160,6 +160,29 @@ class TestWriteSingleSheet:
 
         assert not os.path.exists(path)
 
+    def test_context_manager_does_not_save_twice(self, tmp_path):
+        """A save() in the block used to be followed by a second save on exit,
+        which re-read a spent generator and wrote only the header."""
+        path = str(tmp_path / "ctx_saved.xlsx")
+        with FastExcel(path) as f:
+            f.sheet("Sheet1", (row for row in [{"A": 1}, {"A": 2}]))
+            f.save()
+
+        wb = openpyxl.load_workbook(path)
+        assert [c.value for c in wb.active["A"]] == ["A", 1, 2]
+        wb.close()
+
+    def test_context_manager_saves_a_sheet_added_after_save(self, tmp_path):
+        path = str(tmp_path / "ctx_resave.xlsx")
+        with FastExcel(path) as f:
+            f.sheet("One", [{"A": 1}])
+            f.save()
+            f.sheet("Two", [{"B": 2}])
+
+        wb = openpyxl.load_workbook(path)
+        assert wb.sheetnames == ["One", "Two"]
+        wb.close()
+
     def test_autofit_disabled(self, tmp_path):
         """autofit=False should still produce a valid file."""
         path = str(tmp_path / "no_autofit.xlsx")
@@ -190,3 +213,22 @@ class TestWriteSingleSheet:
         with zipfile.ZipFile(path) as zf:
             sheet = zf.read("xl/worksheets/sheet1.xml").decode()
         assert ("<cols>" in sheet) is expect_cols
+
+
+def test_a_change_after_save_in_a_with_block_is_saved_on_exit(tmp_path):
+    path = tmp_path / "f.xlsx"
+    with FastExcel(str(path)) as fx:
+        fx.sheet("S", [{"a": 1}, {"a": 2}]).save()
+        fx.freeze(row=1)
+    ws = openpyxl.load_workbook(path).active
+    assert ws.freeze_panes == "A2" and ws["A3"].value == 2
+
+
+def test_a_change_after_a_save_that_consumed_an_iterator_warns_and_keeps_the_file(tmp_path):
+    path = tmp_path / "f.xlsx"
+    with pytest.warns(UserWarning, match="consumed a sheet's iterator"):
+        with FastExcel(str(path)) as fx:
+            fx.sheet("S", iter([{"a": 1}, {"a": 2}])).save()
+            fx.freeze(row=1)
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A3"].value == 2

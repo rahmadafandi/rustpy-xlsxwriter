@@ -76,6 +76,14 @@ def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
         names = [name for name, dtype in frame.dtypes.items() if _is_aware_dtype(dtype)]
         if not names:
             return frame
+    # ``frame[name]`` of a repeated name is a DataFrame, not a column. The
+    # writer refuses repeats anyway, so refuse them here with its message.
+    repeated = frame.columns[frame.columns.duplicated()]
+    if len(repeated):
+        raise ValueError(
+            f"the data has two columns named '{repeated[0]}'. Two columns with one header make "
+            "every option keyed by column name ambiguous; rename one before writing."
+        )
     # A shallow copy: the caller's frame is left alone, and the columns not
     # rewritten are shared rather than copied.
     out = frame.copy(deep=False)

@@ -59,6 +59,7 @@ def test_header_row_moves_the_ranges():
         ({"source": "Sales", "type": "line", "series": ["zz"]}, "no column 'zz'"),
         ({"source": "Sales", "type": "line", "series": ["q1"], "row": 3}, "'row' places a chart"),
         ({"source": "Sales", "type": "line", "series": ["q1"], "colour": 1}, "unknown key 'colour'"),
+        ({"source": "Sales", "type": "line", "series": ["q1"], "position": -1}, "'position' is out of range: -1"),
     ],
 )
 def test_bad_chartsheets_are_refused(spec, match):

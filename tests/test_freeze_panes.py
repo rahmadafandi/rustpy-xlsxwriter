@@ -1,6 +1,7 @@
 import openpyxl
+import pytest
 
-from rustpy_xlsxwriter import FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheets
 
 
 class TestFreezePanesSingleSheet:
@@ -63,3 +64,50 @@ class TestFreezePanesMultiSheet:
         assert wb["Sheet1"].freeze_panes == "A2"
         assert wb["Sheet2"].freeze_panes == "C4"
         wb.close()
+
+
+class TestFreezePanesMerge:
+    def test_repeated_workbook_wide_calls_merge(self, tmp_path, small_records):
+        path = str(tmp_path / "merge.xlsx")
+        FastExcel(path).freeze(row=1).freeze(col=1).sheet("S", small_records).save()
+        wb = openpyxl.load_workbook(path)
+        assert wb["S"].freeze_panes == "B2"
+        wb.close()
+
+    def test_sheet_inherits_the_field_it_leaves_out(self, tmp_path, small_records):
+        path = str(tmp_path / "inherit.xlsx")
+        (
+            FastExcel(path)
+            .freeze(row=1)
+            .freeze(col=2, sheet="S")
+            .sheet("S", small_records)
+            .sheet("T", small_records)
+            .save()
+        )
+        wb = openpyxl.load_workbook(path)
+        assert wb["S"].freeze_panes == "C2"
+        assert wb["T"].freeze_panes == "A2"
+        wb.close()
+
+
+class TestFreezePanesValidation:
+    def test_out_of_range_col_raises_instead_of_wrapping(self, tmp_path, small_records):
+        # 65538 used to wrap through u16 to 2 and freeze at column C.
+        with pytest.raises(ValueError, match=r"freeze_panes\['.*'\]: 'col' is out of range"):
+            FastExcel(str(tmp_path / "f.xlsx")).freeze(col=65538).sheet("S", small_records).save()
+
+    def test_negative_row_raises(self, tmp_path, small_records):
+        with pytest.raises(ValueError, match=r"freeze_panes\['S'\]: 'row' is out of range"):
+            write_worksheets(
+                [("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": {"row": -1}}
+            )
+
+    def test_unknown_key_raises(self, tmp_path, small_records):
+        with pytest.raises(ValueError, match="unknown key 'rows'"):
+            write_worksheets(
+                [("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": {"rows": 1}}
+            )
+
+    def test_non_dict_value_raises(self, tmp_path, small_records):
+        with pytest.raises(ValueError, match="must be a dict"):
+            write_worksheets([("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": 1})

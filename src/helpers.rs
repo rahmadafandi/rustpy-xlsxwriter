@@ -428,7 +428,7 @@ pub fn write_num(
 
 /// Write a numeric cell, with an optional explicit format. Unlike [`write_num`]
 /// this does NOT guard NaN/Inf — callers use it for integer values (and Arrow
-/// integral/float16 columns) that can never be NaN/Inf.
+/// integral columns) that can never be NaN/Inf.
 pub fn write_number_opt(
     worksheet: &mut Worksheet,
     row: u32,
@@ -673,18 +673,28 @@ pub fn write_datetime_opt(
 }
 
 /// `true` if `val` begins with a character a spreadsheet may interpret as a
-/// formula (`=`, `+`, `-`, `@`) — the classic CSV-injection vector.
+/// formula: `= + - @`, or a tab or carriage return, which OWASP lists because
+/// some apps strip them and read what follows.
 fn needs_formula_guard(val: &str) -> bool {
-    matches!(val.as_bytes().first(), Some(b'=' | b'+' | b'-' | b'@'))
+    matches!(
+        val.as_bytes().first(),
+        Some(b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+    )
 }
 
-/// RFC-4180 escape with optional formula-injection guard. When `guard` is set
-/// and `val` starts with `= + - @`, a leading `'` is emitted so spreadsheet
+/// RFC-4180 escape with optional formula-injection guard. A field holding
+/// `delim`, a quote or a line break is quoted. When `guard` is set and `val`
+/// starts with a formula trigger, a leading `'` is emitted so spreadsheet
 /// apps treat the cell as text instead of a formula. The guard byte is placed
 /// inside the quotes when the field is quoted.
-pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, guard: bool) {
+pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, delim: u8, guard: bool) {
     let prefix = guard && needs_formula_guard(val);
-    if val.contains(',') || val.contains('\n') || val.contains('\r') || val.contains('"') {
+    // The guard's `'` counts too, should it be the delimiter.
+    if (prefix && delim == b'\'')
+        || val
+            .bytes()
+            .any(|b| b == delim || b == b'\n' || b == b'\r' || b == b'"')
+    {
         output.push(b'"');
         if prefix {
             output.push(b'\'');
@@ -879,15 +889,9 @@ pub fn apply_selection(headers: Vec<String>, indices: Option<&Vec<usize>>) -> Ve
     }
 }
 
-/// Write raw bytes to a file path or writable buffer.
+/// Write raw bytes to a writable buffer. A path never gets here:
+/// [`save_workbook`] writes those itself.
 pub fn write_bytes_to_target(py: Python, bytes: &[u8], file_or_buffer: Py<PyAny>) -> PyResult<()> {
-    if let Ok(path) = file_or_buffer.extract::<PathBuf>(py) {
-        std::fs::write(&path, bytes).map_err(|e| {
-            PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to write file: {}", e))
-        })?;
-        return Ok(());
-    }
-
     if let Ok(write_method) = file_or_buffer.getattr(py, "write") {
         let py_bytes = pyo3::types::PyBytes::new(py, bytes);
         write_method.call1(py, (py_bytes,))?;

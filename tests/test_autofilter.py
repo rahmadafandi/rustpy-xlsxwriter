@@ -122,6 +122,28 @@ def test_fastexcel_builder(tmp_path):
     assert _ref(path, "S") == "A1:C7"
 
 
+def test_condition_on_a_formula_column_raises(tmp_path):
+    """Its cached result is blank until Excel recalculates, so every row hid."""
+    with pytest.raises(ValueError, match="'c' is a formula column"):
+        write_worksheet(
+            [{"a": 1}, {"a": 5}],
+            str(tmp_path / "f.xlsx"),
+            formula_columns={"c": "=A{row}*2"},
+            autofilter={"c": [2]},
+        )
+
+
+def test_plain_autofilter_over_a_formula_column_is_fine(tmp_path):
+    path = tmp_path / "f.xlsx"
+    write_worksheet(
+        [{"a": 1}, {"a": 5}],
+        str(path),
+        formula_columns={"c": "=A{row}*2"},
+        autofilter=True,
+    )
+    assert _ref(path) == "A1:B3"
+
+
 def test_csv_warns_that_autofilter_is_dropped(tmp_path):
     path = tmp_path / "o.csv"
     with pytest.warns(UserWarning, match="autofilter"):

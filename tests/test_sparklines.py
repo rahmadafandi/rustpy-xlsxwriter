@@ -171,3 +171,9 @@ def test_builder(tmp_path):
         "S", ROWS, sparklines={"trend": {"from": "q1", "to": "q4"}}
     ).save()
     assert len(_lines(path)) == 2
+
+
+@pytest.mark.parametrize("style, match", [(0, "1 to 36"), (37, "1 to 36"), (300, "out of range")])
+def test_a_style_out_of_range_is_refused(tmp_path, style, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "style": style}})

@@ -277,3 +277,34 @@ def test_fallback_writes_pandas_na_in_an_integer_column_as_missing(tmp_path):
         write_worksheet(_BrokenArrowFrame({"v": [1, pd.NA, 3]}, ["i"]), str(path), na_rep="-")
     ws = openpyxl.load_workbook(path).active
     assert [ws.cell(r, 1).value for r in (2, 3, 4)] == [1, "-", 3]
+
+
+def test_real_pandas_without_pyarrow_writes_every_missing_marker_as_na_rep(tmp_path):
+    """Only an integer column used to check for pd.NA: a nullable boolean or
+    Float64 NA and a datetime NaT raised TypeError, and string NA became "<NA>"."""
+    from unittest import mock
+
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame(
+        {
+            "b": pd.array([True, None], dtype="boolean"),
+            "f": pd.array([1.5, None], dtype="Float64"),
+            "d": pd.to_datetime(["2020-01-01", None]),
+            "s": pd.array(["x", None], dtype="string"),
+        }
+    )
+    path = tmp_path / "missing.xlsx"
+    with mock.patch.object(
+        pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("no pyarrow"), create=True
+    ):
+        write_worksheet(df, str(path), na_rep="NA")
+    ws = openpyxl.load_workbook(path).active
+    assert [c.value for c in ws[2]] == [True, 1.5, datetime.datetime(2020, 1, 1), "x"]
+    assert [c.value for c in ws[3]] == ["NA"] * 4
+
+
+def test_fallback_refuses_a_polars_duration_like_arrow(tmp_path):
+    """It used to be written as str(timedelta)."""
+    frame = _BrokenArrowPolarsFrame({"d": [datetime.timedelta(days=1)]}, ["M"])
+    with pytest.raises(ValueError, match="column 'd'.*no duration type"):
+        write_worksheet(frame, str(tmp_path / "dur.xlsx"))

@@ -172,8 +172,8 @@ class Note(TypedDict, total=False):
 
     text: str
     author: str
-    width: float
-    height: float
+    width: int
+    height: int
     visible: bool
     background_color: str
 

@@ -197,3 +197,12 @@ def test_fastexcel_sheet_columns_override_the_constructor_for_csv(tmp_path):
     path = tmp_path / "out.csv"
     FastExcel(str(path), columns=["id"]).sheet("S", RECORDS, columns=["name"]).save()
     assert path.read_text() == "name\na\nb\n"
+
+
+def test_fastexcel_sheet_columns_accept_a_pandas_index(tmp_path):
+    # An Index has no truth value; sheet() used to test it with ``if value``.
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame(RECORDS)
+    path = str(tmp_path / "c.xlsx")
+    FastExcel(path).sheet("S", df, columns=df.columns[:2]).save()
+    assert _rows(path)[0] == ["id", "name"]

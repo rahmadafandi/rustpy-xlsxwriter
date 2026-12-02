@@ -147,6 +147,20 @@ impl Textboxes {
             })?;
             out.push(build(map, index)?);
         }
+        // Keyed by anchor cell in the crate: a second one there replaces the
+        // first.
+        let mut seen = std::collections::HashMap::new();
+        for (index, (row, col, _)) in out.iter().enumerate() {
+            if let Some(first) = seen.insert((*row, *col), index) {
+                return Err(crate::charts::same_cell(
+                    "textboxes",
+                    first,
+                    index,
+                    *row,
+                    *col,
+                ));
+            }
+        }
         Ok(Textboxes(out))
     }
 

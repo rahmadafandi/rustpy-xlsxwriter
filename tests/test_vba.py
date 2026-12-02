@@ -69,3 +69,24 @@ def test_bad_buttons_are_refused(button, match):
 def test_csv_warns_that_it_is_dropped(project):
     with pytest.warns(UserWarning, match="vba_project"):
         FastExcel(io.BytesIO(), output_format="csv", vba_project=project).sheet("S", ROWS).save()
+
+
+def test_two_buttons_at_one_cell_are_refused():
+    with pytest.raises(ValueError, match=r"buttons\[0\] and buttons\[1\]"):
+        write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "a"}, {"macro": "b", "row": 0, "col": 0}])
+
+
+def test_buttons_without_a_project_warn():
+    with pytest.warns(UserWarning, match="no vba_project"):
+        write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "m"}])
+    with pytest.warns(UserWarning, match="no vba_project"):
+        FastExcel(io.BytesIO()).sheet("S", ROWS, buttons=[{"macro": "m"}]).save()
+
+
+def test_an_empty_buttons_list_does_not_warn(tmp_path):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FastExcel(str(tmp_path / "out.xlsx")).sheet("S", ROWS, buttons=[]).save()
+        write_worksheets([("S", ROWS)], str(tmp_path / "o2.xlsx"), buttons={"S": []})

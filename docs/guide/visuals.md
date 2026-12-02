@@ -22,12 +22,16 @@ write_worksheet(
 Types: `area`, `bar`, `column`, `line` (each with `_stacked` and
 `_percent_stacked` too), `pie`, `doughnut`, `radar`, `radar_with_markers`,
 `radar_filled`, `scatter`, `scatter_smooth`, `stock`. Also takes `row`/`col`,
-`title`, `x_axis`, `y_axis`, `y2_axis`, `width`, `height`, `style` and `legend`.
+`title`, `x_axis`, `y_axis`, `y2_axis`, `width`, `height`, `style` (1 to 48)
+and `legend`. A `stock` chart takes 3 or 4 series: high, low, close, with open
+first for the fourth.
 
 A series name links to the column's **header cell**, so the legend follows the
 header if it is ever edited; pass `{"values": "q1", "name": "Quarter 1"}` to
 set it outright. Left unplaced, a chart lands one column clear of the data
-rather than on top of it.
+rather than on top of it, and each further unplaced chart goes below the one
+before. Two charts anchored to the same cell raise `ValueError`, since only one
+of them could be kept.
 
 A scatter chart needs `categories` — they are its x values, not labels — and
 saying so is refused up front rather than after the rows are written.
@@ -51,14 +55,16 @@ charts=[{
 }]
 ```
 
-- `color` fills a bar, column or pie slice, and colours a line.
+- `color` fills a bar, column or pie slice, and colours a line (a stock
+  chart's too).
 - `point_colors` gives each point its own colour, for a pie or one highlighted bar.
 - `trendline`: `linear`, `exponential`, `logarithmic`, `power`, `polynomial`
   (with `order`, 2 to 5) or `moving_average` (with `period`, 2 to 3), plus
   `name`, `equation` and `r_squared`. A bare type name is the short form. The
   limits are rust_xlsxwriter's, narrower than Excel's. Pie, doughnut and radar
   charts take no trendline or error bars.
-- `error_bars`: `fixed` (needs `value`), `percent`, `std_dev` or `std_err`.
+- `error_bars`: `fixed` (needs `value`, above 0), `percent` or `std_dev`
+  (`value` 0 or more), or `std_err`. A value outside that raises `ValueError`.
 - `secondary_axis` draws the series against the right-hand axis, whose title
   is `y2_axis`.
 
@@ -99,7 +105,8 @@ write_worksheet(
 )
 ```
 
-Types: `line` (default), `column`, `win_lose`. Also takes `color`, `style` and
+Types: `line` (default), `column`, `win_lose`. Also takes `color`, `style` (1 to
+36) and
 the toggles `high_point`, `low_point`, `first_point`, `last_point`, `markers`,
 `negative_points`, `axis`, `right_to_left`.
 
@@ -121,7 +128,8 @@ write_worksheet(
 
 A note lands on the column's **header** cell — where you say what a column
 means without widening it or adding a legend sheet. Pass a dict instead of a
-string for `author`, `width`, `height`, `visible` or `background_color`.
+string for `author`, `width` and `height` (whole pixels), `visible` or
+`background_color`.
 
 For a note on each data row, name the column that holds the text:
 
@@ -140,7 +148,8 @@ means no note. In a DataFrame the note column must be a text column.
 An image is placed by `row`/`col` rather than by column name, since it floats
 above the grid. Give it a `path` or raw `data` — the second is what a web
 handler has, a logo already in memory. Identical images are stored once.
-Neither costs constant-memory mode.
+Neither costs constant-memory mode. Two images at the same `row`/`col` raise
+`ValueError`; so do two textboxes, or two buttons.
 
 ## Textboxes
 

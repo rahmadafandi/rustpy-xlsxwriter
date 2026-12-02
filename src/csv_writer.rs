@@ -43,6 +43,9 @@ struct OpenFile {
     /// A sibling temporary file to rename onto the target when the write
     /// finishes, or `None` when writing straight to the target.
     temp: Option<std::path::PathBuf>,
+    /// Written in place to a path where nothing was before, so a failure
+    /// may remove it again.
+    created: bool,
 }
 
 impl CsvSink {
@@ -69,11 +72,14 @@ impl CsvSink {
             return Ok(OpenFile {
                 file,
                 temp: Some(temp),
+                created: false,
             });
         }
+        let created = std::fs::symlink_metadata(path).is_err();
         Ok(OpenFile {
             file: std::fs::File::create(path).map_err(io_err)?,
             temp: None,
+            created,
         })
     }
 
@@ -146,18 +152,34 @@ impl CsvSink {
     /// After an error, leave nothing half-written behind.
     ///
     /// With a temporary file the target is never touched, so only the
-    /// temporary goes. Writing in place has no such luxury: the partial file
-    /// is removed, because a truncated CSV reads as a complete one with fewer
-    /// rows.
+    /// temporary goes. Written in place, the target is a symlink, a hard link,
+    /// someone else's file or a FIFO, so unlinking the name would destroy more
+    /// than this write made. A regular file is emptied through the handle
+    /// instead, because a truncated CSV reads as a complete one with fewer
+    /// rows; a FIFO or device is left alone.
     fn abandon(self) {
         if let CsvSink::Path {
             path,
             open: Some(open),
         } = self
         {
-            let OpenFile { file, temp } = open;
-            drop(file);
-            let _ = std::fs::remove_file(temp.as_deref().unwrap_or(&path));
+            match open.temp {
+                Some(temp) => {
+                    drop(open.file);
+                    let _ = std::fs::remove_file(temp);
+                }
+                // A file this write created is its own to remove: an empty
+                // one left behind would read as a valid, empty export.
+                None if open.created => {
+                    drop(open.file);
+                    let _ = std::fs::remove_file(path);
+                }
+                None => {
+                    if open.file.metadata().is_ok_and(|m| m.is_file()) {
+                        let _ = open.file.set_len(0);
+                    }
+                }
+            }
         }
     }
 }
@@ -210,9 +232,10 @@ fn unknown_column(row: &Bound<'_, pyo3::types::PyDict>, headers: &[String], inde
 // Write data to CSV (file path or buffer).
 //
 // When `sanitize_formulas` is `true`, string fields that begin with
-// `= + - @` are prefixed with a single quote so spreadsheet apps treat them
-// as text rather than executable formulas (CSV-injection mitigation). It is
-// off by default to keep output byte-identical for existing callers.
+// `= + - @`, a tab or a carriage return are prefixed with a single quote so
+// spreadsheet apps treat them as text rather than executable formulas
+// (CSV-injection mitigation). It is off by default to keep output
+// byte-identical for existing callers.
 //
 // `bom` prefixes the UTF-8 byte order mark, which is what makes Excel on
 // Windows read the file as UTF-8 instead of the system code page.
@@ -252,6 +275,14 @@ pub fn write_csv(
         ));
     }
     let delim_byte = delim_bytes[0];
+    // A quote or line break as the separator, or a letter or digit that turns
+    // up inside values, makes a file no reader can split back into fields.
+    if matches!(delim_byte, b'"' | b'\r' | b'\n') || delim_byte.is_ascii_alphanumeric() {
+        return Err(value_err(format!(
+            "CSV delimiter cannot be {delim:?}: a quote, a line break, a letter or a digit \
+             makes the fields impossible to tell apart"
+        )));
+    }
 
     // Refuse a repeated column name with the same sentence the Excel writer
     // uses. Checked here because the Arrow attempt below reaches pyarrow
@@ -368,9 +399,9 @@ fn write_csv_rows(
                         output.push(delim_byte);
                     }
                     let item = col_list.get_item(row)?;
-                    let mut sink = CsvCell::new(output, sanitize_formulas, reps);
-                    classify_and_write(&item, &mut sink)
-                        .map_err(|e| located(e, &item, || Loc::Column(&columns[i])))?;
+                    let loc = Loc::Column(&columns[i]);
+                    let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                    classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
                 }
                 output.push(b'\n');
                 target.row_done(output)?;
@@ -391,9 +422,11 @@ fn write_csv_rows(
                                 output.push(delim_byte);
                             }
                             let item = row.get_item(i)?;
-                            let mut sink = CsvCell::new(output, sanitize_formulas, reps);
+                            let loc = Loc::Column(&columns[n]);
+                            let mut sink =
+                                CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                             classify_and_write(&item, &mut sink)
-                                .map_err(|e| located(e, &item, || Loc::Column(&columns[n])))?;
+                                .map_err(|e| located(e, &item, || loc))?;
                         }
                     }
                     None => {
@@ -402,12 +435,11 @@ fn write_csv_rows(
                             if n > 0 {
                                 output.push(delim_byte);
                             }
-                            let mut sink = CsvCell::new(output, sanitize_formulas, reps);
-                            classify_and_write(&item, &mut sink).map_err(|e| {
-                                located(e, &item, || {
-                                    Loc::Column(columns.get(n).map_or("?", String::as_str))
-                                })
-                            })?;
+                            let loc = Loc::Column(columns.get(n).map_or("?", String::as_str));
+                            let mut sink =
+                                CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                            classify_and_write(&item, &mut sink)
+                                .map_err(|e| located(e, &item, || loc))?;
                         }
                     }
                 }
@@ -474,13 +506,13 @@ fn write_csv_rows(
                         output.push(delim_byte);
                     }
                     let cached = col_types[col];
-                    let mut sink = CsvCell::new(output, sanitize_formulas, reps);
-                    let detected = write_cell(&value, cached, &mut sink).map_err(|e| {
-                        located(e, &value, || Loc::Record {
-                            index,
-                            key: &headers[col],
-                        })
-                    })?;
+                    let loc = Loc::Record {
+                        index,
+                        key: &headers[col],
+                    };
+                    let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                    let detected = write_cell(&value, cached, &mut sink)
+                        .map_err(|e| located(e, &value, || loc))?;
                     if let Some(detected) = detected {
                         if col_types[col] == ColType::Unknown {
                             col_types[col] = detected;
@@ -504,18 +536,21 @@ fn write_csv_rows(
                 if col > 0 {
                     output.push(delim_byte);
                 }
-                let mut sink = CsvCell::new(output, sanitize_formulas, reps);
-                // A missing key writes an empty field, keeping the field count.
+                let loc = Loc::Record { index, key: name };
+                let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
+                // A missing key is a missing value, keeping the field count.
                 if let Some(value) = row_dict.get_item(name)? {
                     matched += 1;
                     let cached = col_types.get(col).copied().unwrap_or(ColType::Unknown);
                     let detected = write_cell(&value, cached, &mut sink)
-                        .map_err(|e| located(e, &value, || Loc::Record { index, key: name }))?;
+                        .map_err(|e| located(e, &value, || loc))?;
                     if let Some(detected) = detected {
                         if col_types[col] == ColType::Unknown {
                             col_types[col] = detected;
                         }
                     }
+                } else {
+                    sink.write_none()?;
                 }
             }
             // Header names are unique, so more keys than matches means one has
@@ -584,7 +619,7 @@ fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, san
         if i > 0 {
             output.push(delim);
         }
-        write_csv_escaped_guarded(output, val, sanitize);
+        write_csv_escaped_guarded(output, val, delim, sanitize);
     }
     output.push(b'\n');
 }
@@ -684,31 +719,46 @@ fn emit_date(output: &mut Vec<u8>, d: &Bound<PyDate>) {
 /// caller adds that with [`crate::helpers::located`], on the error path only.
 struct CsvCell<'a> {
     output: &'a mut Vec<u8>,
+    delim: u8,
     sanitize: bool,
     reps: NumReps<'a>,
+    /// Where the value came from, for a refusal's message.
+    loc: Loc<'a>,
 }
 
 impl<'a> CsvCell<'a> {
-    fn new(output: &'a mut Vec<u8>, sanitize: bool, reps: NumReps<'a>) -> Self {
+    fn new(
+        output: &'a mut Vec<u8>,
+        delim: u8,
+        sanitize: bool,
+        reps: NumReps<'a>,
+        loc: Loc<'a>,
+    ) -> Self {
         CsvCell {
             output,
+            delim,
             sanitize,
             reps,
+            loc,
         }
     }
 }
 
 impl CellWriter for CsvCell<'_> {
+    fn loc(&self) -> Loc<'_> {
+        self.loc
+    }
     fn write_none(&mut self) -> PyResult<()> {
         // A null is an empty field unless the caller named a representation.
+        // That text is the caller's own, not data, so it is not guarded.
         if let Some(text) = self.reps.na {
-            write_csv_escaped_guarded(self.output, text, self.sanitize);
+            write_csv_escaped_guarded(self.output, text, self.delim, false);
         }
         Ok(())
     }
 
     fn write_str(&mut self, s: &str) -> PyResult<()> {
-        write_csv_escaped_guarded(self.output, s, self.sanitize);
+        write_csv_escaped_guarded(self.output, s, self.delim, self.sanitize);
         Ok(())
     }
 
@@ -722,7 +772,7 @@ impl CellWriter for CsvCell<'_> {
         if f.is_nan() || f.is_infinite() {
             // Without a representation the field stays empty, as it always has.
             if let Some(text) = self.reps.text_for(f) {
-                write_csv_escaped_guarded(self.output, &text, self.sanitize);
+                write_csv_escaped_guarded(self.output, &text, self.delim, false);
             }
             return Ok(());
         }

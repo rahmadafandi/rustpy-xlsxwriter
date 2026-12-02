@@ -27,7 +27,16 @@ where
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
     match map.get_item(key)? {
-        Some(v) => Ok(Some(v.extract().map_err(Into::into)?)),
+        Some(v) => Ok(Some(v.extract::<T>().map_err(|e| {
+            let e: PyErr = e.into();
+            // A negative or oversized int is a bad value, not an arithmetic
+            // fault, and the bare OverflowError does not say which key.
+            if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(map.py()) {
+                value_err(format!("'{key}' is out of range: {v}"))
+            } else {
+                e
+            }
+        })?)),
         None => Ok(None),
     }
 }

@@ -12,6 +12,37 @@ const KEYS: [&str; 7] = [
     "caption", "macro", "row", "col", "width", "height", "alt_text",
 ];
 
+/// A button's macro lives in the `vba_project`; without one the file opens
+/// with buttons that do nothing.
+pub fn warn_without_vba(
+    py: Python,
+    buttons: Option<&Bound<'_, PyAny>>,
+    has_vba: bool,
+) -> PyResult<()> {
+    // A list, or write_worksheets' dict of lists by sheet: warn only when
+    // some list holds a button.
+    let any = |b: &Bound<'_, PyAny>| -> PyResult<bool> {
+        match b.cast::<PyDict>() {
+            Ok(by_sheet) => {
+                for (_, list) in by_sheet.iter() {
+                    if !list.is_none() && list.is_truthy()? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Err(_) => b.is_truthy(),
+        }
+    };
+    if !has_vba && buttons.map(any).transpose()?.unwrap_or(false) {
+        crate::helpers::warn_py(
+            py,
+            "buttons: no vba_project given, so the buttons have no macro to run",
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Buttons(Vec<(u32, u16, Button)>);
 
@@ -52,6 +83,16 @@ impl Buttons {
                 opt(map, "col")?.unwrap_or(0),
                 button,
             ));
+        }
+        // Keyed by anchor cell in the crate: a second one there replaces the
+        // first.
+        let mut seen = std::collections::HashMap::new();
+        for (index, (row, col, _)) in out.iter().enumerate() {
+            if let Some(first) = seen.insert((*row, *col), index) {
+                return Err(crate::charts::same_cell(
+                    "buttons", first, index, *row, *col,
+                ));
+            }
         }
         Ok(Buttons(out))
     }

@@ -79,6 +79,13 @@ def test_cells_and_merges_above_the_header_both_survive_constant_memory():
     assert sheet["C2"].value == "beside"
 
 
+@pytest.mark.parametrize("at", ["A2", "B2", "A1"])
+def test_a_cell_inside_a_merge_raises(at):
+    """The merge covers it, so it would be written where nobody can see it."""
+    with pytest.raises(ValueError, match=f"cells: '{at}' is inside the merged range A1:B2"):
+        _write(header_row=3, merge_ranges=[(0, 0, 1, 1, "merged")], cells={at: "hidden"})
+
+
 def test_works_on_a_dataframe():
     sheet = _sheet(data=pd.DataFrame(ROWS), header_row=1, cells={"A1": "From pandas"})
     assert sheet["A1"].value == "From pandas"

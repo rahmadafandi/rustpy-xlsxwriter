@@ -6,7 +6,7 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
-use rust_xlsxwriter::{Color, Worksheet};
+use rust_xlsxwriter::{Color, Workbook, Worksheet};
 
 use crate::format::parse_color;
 use crate::options::value_err;
@@ -61,6 +61,12 @@ impl SheetView {
             }
         }
 
+        // The crate would drop it with only a line on stderr.
+        if let Some(zoom) = view.zoom.filter(|z| !(10..=400).contains(z)) {
+            return Err(value_err(format!(
+                "sheet_view: 'zoom' must be 10 to 400 (percent), not {zoom}"
+            )));
+        }
         if view.hidden == Some(true) && view.selected == Some(true) {
             return Err(value_err(
                 "sheet_view: a sheet cannot be both 'hidden' and 'selected' — \
@@ -69,6 +75,14 @@ impl SheetView {
             ));
         }
         Ok(view)
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden == Some(true)
+    }
+
+    pub fn is_selected(&self) -> bool {
+        self.selected == Some(true)
     }
 
     pub fn apply(&self, worksheet: &mut Worksheet) {
@@ -90,5 +104,32 @@ impl SheetView {
         if let Some(on) = self.selected {
             worksheet.set_selected(on);
         }
+    }
+}
+
+/// Choose the sheet Excel opens on, once every sheet exists: the first one
+/// `selected`, else the first visible one. Left alone, the crate makes the
+/// first sheet active at save, which un-hides a hidden first sheet and,
+/// beside another selected sheet, opens Excel with both tabs grouped so an
+/// edit lands on each.
+pub fn activate_first_visible(
+    workbook: &mut Workbook,
+    hidden: &[String],
+    selected: &[String],
+) -> PyResult<()> {
+    let sheets = workbook.worksheets_mut();
+    let target = sheets
+        .iter()
+        .position(|s| selected.contains(&s.name()))
+        .or_else(|| sheets.iter().position(|s| !hidden.contains(&s.name())));
+    match target {
+        Some(0) => Ok(()),
+        Some(index) => {
+            sheets[index].set_active(true);
+            Ok(())
+        }
+        None => Err(value_err(
+            "sheet_view: every sheet is hidden, and Excel needs one to show".to_string(),
+        )),
     }
 }

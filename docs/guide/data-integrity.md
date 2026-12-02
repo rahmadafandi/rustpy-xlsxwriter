@@ -25,6 +25,9 @@ Rules cover the column's data rows, never the header. Two limits Excel
 imposes are raised rather than written into a file it would refuse to open: an
 inline `list` is capped at 255 characters including separators, and a fraction
 given to `whole_number` or `text_length` is rejected instead of truncated.
+So are values that would be written wrong: one outside a 32-bit integer for
+`whole_number` (or negative for `text_length`), NaN or infinity, and a `list`
+value with a comma, which Excel would split into two items.
 
 ## Records must carry the same keys
 
@@ -188,6 +191,11 @@ Earlier versions wrote all of these, categories and times included, as empty
 cells and reported success. A duration is refused rather than guessed, because
 a guess at the unit would be silently wrong.
 
+A list of records follows the same rules: a `timedelta` (pandas `Timedelta`
+and numpy `timedelta64` included) or `bytes` value raises the same
+`ValueError`, naming the record and key, where earlier versions wrote its
+`str()`. A numpy `datetime64` is written as a datetime rather than as text.
+
 A pandas `Period` was worse: it was written as a number, the count of periods
 since 1970, so January 2026 came out as `672`. It travels as an Arrow extension
 type whose stored values are that count, and the same goes for any extension
@@ -208,7 +216,7 @@ FastExcel("out.xlsx").format(na_rep="N/A", inf_value="INF").sheet("S", df).save(
 write_csv(df, "out.csv", na_rep="N/A", inf_value="INF")
 ```
 
-`na_rep` covers `None`, an Arrow null and a float `NaN` as one setting, on
+`na_rep` covers `None`, `pd.NA`, `pd.NaT`, an Arrow null, a float `NaN` and a key a record leaves out as one setting, on
 purpose: pandas turns `NaN` in a float column into an Arrow null, so a knob
 that caught only true `NaN` would do nothing on the most common input there is.
 `inf_value` is separate — infinity is a value, not a missing one — and `-inf`

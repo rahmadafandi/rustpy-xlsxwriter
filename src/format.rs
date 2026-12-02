@@ -257,6 +257,21 @@ macro_rules! format_methods {
                 slf.inner = std::mem::take(&mut slf.inner).set_underline(u);
                 Ok(slf)
             }
+
+            // The crate ignores any other angle with only a line on stderr.
+            #[pyo3(signature = (degrees, /))]
+            fn set_rotation<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                degrees: i16,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if !(-90..=90).contains(&degrees) && degrees != 270 {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "rotation must be -90 to 90 degrees, or 270 for stacked text, not {degrees}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_rotation(degrees);
+                Ok(slf)
+            }
         }
     };
 }
@@ -279,7 +294,6 @@ format_methods! {
         (set_font_size, f64),
         (set_font_family, u8),
         (set_font_charset, u8),
-        (set_rotation, i16),
         (set_indent, u8),
         (set_reading_direction, u8),
         (set_num_format_index, u8),

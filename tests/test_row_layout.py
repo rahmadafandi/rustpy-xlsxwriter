@@ -103,6 +103,31 @@ def test_merge_wrong_arity_raises(tmp_path):
         )
 
 
+@pytest.mark.parametrize("buffered", [False, True])
+def test_merge_value_keeps_its_type(tmp_path, buffered):
+    """None used to be written as the text "None", and a number as text."""
+    path = tmp_path / "typed-merge.xlsx"
+    write_worksheet(
+        [{"a": 1, "b": 2}],
+        str(path),
+        header_row=3,
+        # dedupe_strings buffers the sheet; without it the merges go through
+        # constant-memory mode, which must still reach the first cell.
+        dedupe_strings=buffered,
+        merge_ranges=[
+            (0, 0, 1, 1, None),
+            (0, 2, 1, 3, 42.5, Format().set_bold()),
+            (2, 0, 2, 1, True),
+        ],
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A1"].value in (None, "")
+    assert ws["C1"].value == 42.5 and ws["C1"].data_type == "n"
+    assert ws["C1"].font.b
+    assert ws["A3"].value is True
+    assert len(ws.merged_cells.ranges) == 3
+
+
 # --- row heights and row formats -----------------------------------------
 
 
@@ -231,6 +256,12 @@ def test_banding_offset_by_header_row(tmp_path):
 def test_bad_band_colour_raises(tmp_path):
     with pytest.raises(ValueError):
         write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), banded_rows="not-a-colour")
+
+
+def test_bad_band_colour_raises_without_rows_too(tmp_path):
+    """It used to be parsed only once there was a row to band."""
+    with pytest.raises(ValueError, match="banded_rows: invalid color 'nope'"):
+        write_worksheet([], str(tmp_path / "bad.xlsx"), banded_rows="nope")
 
 
 # --- builder + multi-sheet ------------------------------------------------
@@ -418,6 +449,31 @@ def test_banding_on_dataframe_fallback_path(tmp_path):
     assert ws.cell(row=3, column=5).value == datetime.datetime(2026, 1, 2)
 
 
+@pytest.mark.parametrize("path_kind", ["records", "fallback", "arrow"])
+def test_banding_keeps_column_formats_on_text_and_bools(tmp_path, path_kind):
+    """A string or bool cell on a band row used to take only the band fill,
+    dropping its column format there."""
+    data = {"name": ["a", "b", "c"], "ok": [True, False, True]}
+    if path_kind == "records":
+        src = [dict(zip(data, row)) for row in zip(*data.values())]
+    elif path_kind == "fallback":
+        src = _FakeFrame(data, kinds=["O", "b"])
+    else:
+        src = pytest.importorskip("polars").DataFrame(data)
+    path = tmp_path / "fmt.xlsx"
+    write_worksheet(
+        src,
+        str(path),
+        banded_rows=BAND,
+        column_formats={"name": Format().set_bold(), "ok": Format().set_italic()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert _fills(ws, 3, 2) == [BAND_ARGB] * 2
+    for row in (2, 3, 4):
+        assert ws.cell(row=row, column=1).font.b, (path_kind, row)
+        assert ws.cell(row=row, column=2).font.i, (path_kind, row)
+
+
 def test_header_row_offset_on_dataframe_fallback_path(tmp_path):
     df = _FakeFrame({"a": [1, 2], "b": [3, 4]}, kinds=["i", "i"])
     path = tmp_path / "fallback-offset.xlsx"
@@ -448,3 +504,26 @@ def test_row_options_survive_cells_on_several_title_rows(tmp_path):
     assert ws.row_dimensions[2].height == pytest.approx(20.0, abs=0.5)
     assert ws.row_dimensions[5].height == pytest.approx(25.0, abs=0.5)
     assert ws["A1"].value == "Title" and ws["A3"].value == "Band"
+
+
+def test_a_merged_date_with_a_format_keeps_its_date_format(tmp_path):
+    path = tmp_path / "m.xlsx"
+    write_worksheet(
+        _records(1),
+        str(path),
+        header_row=2,
+        merge_ranges=[(0, 0, 0, 2, datetime.date(2026, 1, 1), Format().set_align("center"))],
+    )
+    cell = openpyxl.load_workbook(path).active["A1"]
+    assert cell.value == datetime.datetime(2026, 1, 1)
+    assert cell.number_format == "yyyy-mm-dd"
+    assert cell.alignment.horizontal == "center"
+
+
+def test_a_merge_value_of_another_type_is_written_as_its_text(tmp_path):
+    import uuid
+
+    value = uuid.UUID(int=1)
+    path = tmp_path / "m.xlsx"
+    write_worksheet(_records(1), str(path), header_row=2, merge_ranges=[(0, 0, 0, 2, value)])
+    assert openpyxl.load_workbook(path).active["A1"].value == str(value)

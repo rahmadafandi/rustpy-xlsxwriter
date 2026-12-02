@@ -127,3 +127,24 @@ def test_pie_doughnut_and_radar_take_no_trendline_or_error_bars(kind, extra):
 def test_trendline_limits_are_said_up_front(trendline, match):
     with pytest.raises(ValueError, match=match):
         _chart_xml({"type": "line", "series": [{"values": "sales", "trendline": trendline}]})
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"type": "fixed", "value": 0},
+        {"type": "fixed", "value": -1},
+        {"type": "percent", "value": -1},
+        {"type": "std_dev", "value": -0.5},
+        {"type": "percent", "value": float("nan")},
+        {"type": "fixed", "value": float("inf")},
+    ],
+)
+def test_error_bars_outside_excels_limits_are_refused(spec):
+    with pytest.raises(ValueError, match="error_bars 'value' must be a finite number"):
+        _chart_xml({"type": "column", "series": [{"values": "sales", "error_bars": spec}]})
+
+
+def test_zero_percent_error_bars_are_allowed():
+    spec = {"type": "percent", "value": 0}
+    assert '<c:val val="0"/>' in _chart_xml({"type": "column", "series": [{"values": "sales", "error_bars": spec}]})

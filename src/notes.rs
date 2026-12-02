@@ -17,7 +17,7 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Note, Worksheet};
 
 use crate::format::parse_color;
-use crate::options::{column_index, value_err};
+use crate::options::{column_index, opt, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 6] = [
@@ -63,11 +63,11 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     if let Some(v) = map.get_item("author")? {
         note = note.set_author(v.extract::<String>()?);
     }
-    if let Some(v) = map.get_item("width")? {
-        note = note.set_width(v.extract()?);
+    if let Some(v) = opt::<u32>(map, "width")? {
+        note = note.set_width(v);
     }
-    if let Some(v) = map.get_item("height")? {
-        note = note.set_height(v.extract()?);
+    if let Some(v) = opt::<u32>(map, "height")? {
+        note = note.set_height(v);
     }
     if let Some(v) = map.get_item("visible")? {
         note = note.set_visible(v.extract()?);

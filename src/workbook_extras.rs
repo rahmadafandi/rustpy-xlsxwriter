@@ -2,7 +2,10 @@
 //! properties, granular sheet protection and defined names.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyDictMethods, PyInt, PyString};
+use pyo3::types::{
+    PyAnyMethods, PyDate, PyDateTime, PyDict, PyDictMethods, PyInt, PyString, PyTimeAccess,
+    PyTzInfo, PyTzInfoAccess,
+};
 use rust_xlsxwriter::{DocProperties, ProtectionOptions, Workbook, Worksheet};
 
 use crate::options::{opt, reject_unknown_keys, value_err};
@@ -69,6 +72,11 @@ pub fn apply_properties(workbook: &mut Workbook, map: Option<&Bound<'_, PyDict>>
     if let Some(custom) = opt::<Bound<'_, PyDict>>(map, "custom")? {
         for (name, value) in custom.iter() {
             let name: String = name.extract()?;
+            if name.is_empty() {
+                return Err(value_err(
+                    "properties: a custom property needs a name, not ''".to_string(),
+                ));
+            }
             props = custom_property(props, name, &value)?;
         }
     }
@@ -105,11 +113,19 @@ fn custom_property(
     }
     // Before the dates, which are not numbers; numpy's floats included.
     if let Ok(f) = value.extract::<f64>() {
+        if !f.is_finite() {
+            return Err(value_err(format!(
+                "properties: custom property '{name}' is {value}; a custom property must be a \
+                 finite number."
+            )));
+        }
         return Ok(props.set_custom_property(name, f));
     }
     // datetime before date: a datetime is a date.
     let excel = if let Ok(d) = value.cast::<PyDateTime>() {
-        Some(crate::helpers::py_datetime_to_excel(d)?)
+        Some(crate::helpers::py_datetime_to_excel(&property_datetime(
+            d,
+        )?)?)
     } else if let Ok(d) = value.cast::<PyDate>() {
         Some(crate::helpers::py_date_to_excel(d)?)
     } else {
@@ -126,6 +142,26 @@ fn custom_property(
             value.get_type().name()?
         ))),
     }
+}
+
+/// The datetime a custom property stores: whole seconds in UTC, which is what
+/// its `vt:filetime` text says with its `Z`. An aware value is converted
+/// rather than having its offset dropped, and microseconds go because the
+/// crate prints a fractional value with a zeroed date.
+fn property_datetime<'py>(d: &Bound<'py, PyDateTime>) -> PyResult<Bound<'py, PyDateTime>> {
+    let py = d.py();
+    let mut d = d.clone();
+    if d.get_tzinfo().is_some() {
+        d = d
+            .call_method1("astimezone", (PyTzInfo::utc(py)?,))?
+            .cast_into()?;
+    }
+    if d.get_microsecond() != 0 {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("microsecond", 0)?;
+        d = d.call_method("replace", (), Some(&kwargs))?.cast_into()?;
+    }
+    Ok(d)
 }
 
 /// Parse the `protection` mapping into the crate's options.

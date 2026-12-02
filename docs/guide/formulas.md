@@ -158,4 +158,6 @@ write_worksheet(
 ```
 
 An unknown display-text column warns and falls back to showing the URL, so a
-typo costs a label rather than the export.
+typo costs a label rather than the export. Only a text value is a label: a
+missing one (`None`, `NaN`, `pd.NA`) or a number shows the URL, the same for a
+list of dicts and a DataFrame.

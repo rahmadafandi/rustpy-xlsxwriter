@@ -274,3 +274,39 @@ def test_unknown_key_raises(tmp_path):
 def test_unknown_key_names_the_accepted_ones(tmp_path):
     with pytest.raises(ValueError, match="show_dropdown"):
         _validations(tmp_path, {"status": {"type": "any", "nope": 1}})
+
+
+@pytest.mark.parametrize(
+    "kind, value",
+    [
+        ("whole_number", 5_000_000_000),
+        ("whole_number", -(2**31) - 1),
+        ("text_length", -3),
+    ],
+)
+def test_out_of_range_integer_raises_instead_of_wrapping(tmp_path, kind, value):
+    with pytest.raises(ValueError, match="takes"):
+        _validations(tmp_path, {"qty": {"type": kind, "criteria": ">", "value": value}})
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_value_raises(tmp_path, value):
+    with pytest.raises(ValueError, match="finite"):
+        _validations(
+            tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": value}}
+        )
+
+
+def test_wrong_value_type_names_the_key_and_column(tmp_path):
+    with pytest.raises(ValueError, match=r"'value' has the wrong type.*column 'qty'"):
+        _validations(
+            tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": "ten"}}
+        )
+
+
+def test_list_value_with_a_comma_raises(tmp_path):
+    """The inline list has no escape for a comma, so it would split in two."""
+    with pytest.raises(ValueError, match="comma"):
+        _validations(
+            tmp_path, {"status": {"type": "list", "values": ["open", "on hold, late"]}}
+        )

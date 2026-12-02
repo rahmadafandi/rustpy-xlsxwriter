@@ -284,3 +284,51 @@ def test_null_column_is_still_blank(tmp_path):
     df = pl.DataFrame({"id": [1, 2], "nothing": [None, None]})
     assert _values(tmp_path, df) == [[1, None], [2, None]]
     assert _csv(df) == ["id,nothing", "1,", "2,"]
+
+
+@pytest.mark.parametrize("make", [pl.DataFrame, pd.DataFrame], ids=["polars", "pandas"])
+def test_null_column_takes_na_rep(tmp_path, make):
+    """An all-null column used to be written as "" whatever na_rep said."""
+    df = make({"id": [1, 2], "nothing": [None, None]})
+    assert _values(tmp_path, df, na_rep="NA") == [[1, "NA"], [2, "NA"]]
+    assert _csv(df, na_rep="NA") == ["id,nothing", "1,NA", "2,NA"]
+
+
+def test_float16_follows_the_float_options(tmp_path):
+    """It used to skip write_num: NaN became the text "NAN", inf ignored
+    inf_value, and float_format was not applied."""
+    import pyarrow as pa
+
+    np = pytest.importorskip("numpy")
+    table = pa.table({"h": pa.array(np.array([1.5, np.nan, np.inf], dtype=np.float16))})
+    cells = [row[0] for row in _cells(tmp_path, table, na_rep="NA", inf_value="INF", float_format="0.00")]
+    assert [c.value for c in cells] == [1.5, "NA", "INF"]
+    assert cells[0].number_format == "0.00"
+
+
+@pytest.mark.parametrize(
+    "value, wording",
+    [
+        (dt.timedelta(days=1), "no duration type"),
+        (pd.Timedelta(1, "s"), "no duration type"),
+        ("np-timedelta64", "no duration type"),
+        (b"x", "Convert the column to a string"),
+    ],
+    ids=["timedelta", "pd-timedelta", "np-timedelta64", "bytes"],
+)
+def test_records_refuse_what_arrow_refuses(value, wording):
+    """These used to be written as their str()."""
+    if value == "np-timedelta64":
+        value = pytest.importorskip("numpy").timedelta64(5, "s")
+    with pytest.raises(ValueError, match=wording):
+        write_worksheet([{"a": value}], io.BytesIO())
+    with pytest.raises(ValueError, match=wording):
+        write_csv([{"a": value}], io.BytesIO())
+
+
+def test_records_write_a_numpy_datetime64_as_a_datetime(tmp_path):
+    """It used to be written as its text."""
+    np = pytest.importorskip("numpy")
+    rows = [{"a": np.datetime64("2020-01-02T03:04:05")}, {"a": np.datetime64("NaT", "s")}]
+    assert _values(tmp_path, rows, na_rep="NA") == [[dt.datetime(2020, 1, 2, 3, 4, 5)], ["NA"]]
+    assert _csv(rows) == ["a", "2020-01-02T03:04:05", ""]

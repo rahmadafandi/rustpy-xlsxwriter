@@ -64,6 +64,7 @@ from typing import (
 )
 
 import os as _os
+from collections.abc import Iterator as _Iterator
 import warnings as _warnings
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
@@ -180,10 +181,9 @@ def _detect_format(target: Any) -> str:
     A buffer has no extension, so it falls back to ``xlsx`` — pass
     ``output_format`` explicitly to write CSV or TSV into one.
     """
-    if isinstance(target, (str, _os.PathLike)):
-        name = _os.fspath(target)
-        if isinstance(name, bytes):
-            name = name.decode("utf-8", "replace")
+    # A bytes path is left to the writer, which refuses it.
+    name = _os.fspath(target) if isinstance(target, (str, _os.PathLike)) else None
+    if isinstance(name, str):
         name = name.lower()
         if name.endswith(".csv"):
             return "csv"
@@ -315,18 +315,35 @@ class FastExcel:
         self._bold_headers: bool = False
         self._na_rep: Optional[str] = None
         self._inf_value: Optional[str] = None
-        self._freeze_panes: Dict[str, Dict[str, int]] = {}
+        # {sheet_name or None for every sheet: {"row": n, "col": n}}
+        self._freeze_panes: Dict[Optional[str], Dict[str, int]] = {}
         # {option: {sheet_name: value}}, filled by sheet() as options are
         # given. Keyed lazily so the option names live in one place only.
         self._per_sheet: Dict[str, Dict[str, Any]] = {}
         # {name: chart dict with its source and position}, from chartsheet().
         self._chartsheets: Dict[str, Chartsheet] = {}
+        # Set by save(), cleared by every chainable call: the with-block exit
+        # saves only what has not been written yet.
+        self._saved = False
+        # Set by a save() that read a sheet's data from a one-shot iterator,
+        # which a second save would find empty.
+        self._consumed = False
 
     def __enter__(self) -> "FastExcel":
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        if exc_type is None and self._sheets:
+        # A save() inside the block already wrote the file; saving again would
+        # write a buffer twice and a consumed generator as a bare header.
+        if exc_type is None and self._sheets and not self._saved:
+            if self._consumed:
+                _warnings.warn(
+                    "FastExcel: changed after save(), but that save consumed a sheet's "
+                    "iterator, so leaving the with-block does not save again; call save() "
+                    "after the last change instead",
+                    stacklevel=2,
+                )
+                return
             self.save()
 
     # -- configuration (chainable) ------------------------------------------
@@ -349,10 +366,13 @@ class FastExcel:
                 (default ``"yyyy-mm-ddThh:mm:ss"``).
             index_columns: Column names to render **bold**.
             bold_headers: Whether to render header row in **bold**.
-            na_rep: Text written for ``NaN``. Left unset, the cell is empty —
-                which is what every earlier version did, so a column of NaN
-                arrives as a column of blanks that cannot be told apart from
-                missing data. Applies to Excel and CSV alike.
+            na_rep: Text written for a missing value — ``None``, an Arrow null,
+                or a float ``NaN``, which are deliberately one knob: pandas
+                turns NaN in a float column into an Arrow null, so a setting
+                that caught only true NaN would do nothing on the most common
+                input there is. Left unset, the cell is empty, as every earlier
+                version did, which makes a missing value indistinguishable from
+                a blank. Applies to Excel and CSV alike.
             inf_value: Text written for ``inf``; ``-inf`` gets the same text
                 with a ``-`` in front, matching Excel's ``INF``/``-INF``.
         """
@@ -368,6 +388,7 @@ class FastExcel:
             self._na_rep = na_rep
         if inf_value is not None:
             self._inf_value = inf_value
+        self._saved = False
         return self
 
     def freeze(
@@ -383,16 +404,17 @@ class FastExcel:
             row: Freeze panes above this row number.
             col: Freeze panes to the left of this column number.
             sheet: Apply to a specific sheet only. If ``None``, applies
-                to all sheets (``"general"``).
+                to all sheets.
+
+        Repeated calls for the same scope merge field by field, so
+        ``.freeze(row=1).freeze(col=1)`` freezes both. A sheet's own row or
+        col wins over the workbook-wide one; the field it leaves out is
+        inherited.
         """
-        key = sheet or "general"
-        config: Dict[str, int] = {}
-        if row is not None:
-            config["row"] = row
-        if col is not None:
-            config["col"] = col
+        config = {key: value for key, value in (("row", row), ("col", col)) if value is not None}
         if config:
-            self._freeze_panes[key] = config
+            self._freeze_panes.setdefault(sheet, {}).update(config)
+        self._saved = False
         return self
 
     # -- data ---------------------------------------------------------------
@@ -492,7 +514,9 @@ class FastExcel:
                 sheet. A value Excel would reject (ordinary text, or a URL past
                 its 2083-character limit) is written as plain text instead, so
                 a stray non-link never aborts the export. An unknown
-                display-text column warns and falls back to showing the URL.
+                display-text column warns and falls back to showing the URL,
+                as does a display value that is not text (a missing value or
+                a number).
             totals_row: ``{column_name: aggregate}`` written as Excel formulas
                 in a row below the data — ``{"amount": "sum"}`` becomes
                 ``=SUM(C2:C101)``. Valid aggregates: ``sum``, ``average``,
@@ -655,7 +679,8 @@ class FastExcel:
             buttons: Buttons that run a macro, as a list of dicts placed by
                 0-based ``row`` and ``col`` like images. Each needs ``macro``, the
                 name of a macro in ``vba_project``, and takes ``caption``,
-                ``width``, ``height`` and ``alt_text``.
+                ``width``, ``height`` and ``alt_text``. Without a
+                ``vba_project`` they warn, having no macro to run.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
                 ``to`` name the span each row summarises::
@@ -706,7 +731,8 @@ class FastExcel:
                 Also takes ``row``/``col``, ``title``, ``x_axis``, ``y_axis``, ``y2_axis``,
                 ``width``, ``height``, ``style`` and ``legend``. Left unplaced,
                 a chart lands one column clear of the data and level with the
-                header rather than on top of the table. Series cover the data
+                header rather than on top of the table; further unplaced
+                charts stack below it. Two charts at one cell raise. Series cover the data
                 rows only. An unknown column warns and skips that chart, since
                 a chart missing a series draws a misleading picture. A scatter
                 chart is refused without ``categories`` — they are its x values
@@ -731,6 +757,7 @@ class FastExcel:
                 merge range overlaps the header/data rows.
         """
         self._sheets.append((name, data))
+        self._saved = False
         # Only options actually given are recorded, so the writers keep their
         # own defaults for the rest — and a CSV target only warns about options
         # that were really set.
@@ -769,8 +796,11 @@ class FastExcel:
             "table": True if table == {} else table,
             "columns": columns,
         }.items():
-            if value:
-                self._per_sheet.setdefault(option, {})[name] = value
+            # Not ``if value``: 0 is a real width, and an array-like such as
+            # ``df.columns`` has no truth value. False is every bool's default.
+            if value is None or value is False or (option == "header_row" and value == 0):
+                continue
+            self._per_sheet.setdefault(option, {})[name] = value
         return self
 
     def chartsheet(self, name: str, source: str, chart: Chart) -> "FastExcel":
@@ -805,6 +835,7 @@ class FastExcel:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         position = len(self._sheets) + len(self._chartsheets)
         self._chartsheets[name] = {**chart, "source": source, "position": position}
+        self._saved = False
         return self
 
     # -- output -------------------------------------------------------------
@@ -843,12 +874,22 @@ class FastExcel:
         ]
         return names
 
+    def _one_shot(self) -> bool:
+        """Whether a sheet's data is an iterator that a save consumes."""
+        return any(isinstance(data, _Iterator) for _, data in self._sheets)
+
     def save(self) -> None:
         """Write all sheets to the target file or buffer.
 
         Writes the format given as ``output_format``, or the one implied by the
         target's extension: ``.csv`` → CSV, ``.tsv`` → TSV, anything else
         (including a buffer) → Excel.
+
+        Inside a ``with`` block, calling ``save()`` yourself means the block's
+        exit does not save again — unless a chainable call changed the
+        workbook after it, in which case the exit saves the whole workbook
+        anew. If that earlier save consumed a sheet's iterator, the exit warns
+        and does not save, since the sheet would come out empty.
 
         Raises:
             ValueError: If no sheets have been added.
@@ -885,21 +926,39 @@ class FastExcel:
                 na_rep=self._na_rep,
                 inf_value=self._inf_value,
             )
+            self._saved = True
+            self._consumed = self._one_shot()
             return
 
         # One path for one sheet and for many: ``write_worksheets`` takes the
         # same options keyed by sheet name, which is how ``_per_sheet`` already
-        # stores them, and resolves the ``general`` freeze fallback itself.
-        per_sheet = {option: values for option, values in self._per_sheet.items() if values}
+        # stores them. Its key ``"general"`` means every sheet, so each sheet
+        # gets an explicit entry (None when unset): otherwise a sheet named
+        # "general" would hand its options to all the others.
+        names = [name for name, _ in self._sheets]
+        per_sheet = {
+            option: {name: values.get(name) for name in names}
+            for option, values in self._per_sheet.items()
+            if values
+        }
         if self._columns is not None:
             # The constructor's selection is the default for every sheet; a
-            # ``sheet(columns=...)`` entry, keyed by name, wins over it.
-            per_sheet["columns"] = {"general": self._columns, **per_sheet.get("columns", {})}
+            # ``sheet(columns=...)`` entry wins over it.
+            given = self._per_sheet.get("columns", {})
+            per_sheet["columns"] = {name: given.get(name, self._columns) for name in names}
+        freeze_panes = None
+        if self._freeze_panes:
+            # Both fields on every sheet, 0 meaning none, for the same reason.
+            workbook_wide = self._freeze_panes.get(None, {})
+            freeze_panes = {
+                name: {"row": 0, "col": 0, **workbook_wide, **self._freeze_panes.get(name, {})}
+                for name in names
+            }
         write_worksheets(
             self._sheets,
             self._target,
             password=self._password,
-            freeze_panes=self._freeze_panes or None,
+            freeze_panes=freeze_panes,
             float_format=self._float_format,
             datetime_format=self._datetime_format,
             index_columns=self._index_columns,
@@ -915,6 +974,8 @@ class FastExcel:
             vba_project=self._vba_project,
             **per_sheet,
         )
+        self._saved = True
+        self._consumed = self._one_shot()
 
 
 # ---------------------------------------------------------------------------

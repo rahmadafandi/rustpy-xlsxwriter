@@ -82,16 +82,24 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
         for (key, value) in dict.iter() {
             let key = key.extract::<String>()?;
             let Ok(inner_dict) = value.cast::<PyDict>() else {
-                continue;
+                return Err(crate::options::value_err(format!(
+                    "freeze_panes['{key}'] must be a dict of 'row' and 'col'"
+                )));
             };
             let mut pane = FreezePane::default();
-            for (inner_key, inner_value) in inner_dict.iter() {
+            for inner_key in inner_dict.keys().iter() {
                 let inner_key = inner_key.extract::<String>()?;
-                let inner_value = inner_value.extract::<usize>()?;
+                // Extracted at the target width, so an out-of-range value
+                // raises instead of wrapping to a different cell.
+                let at = || format!("freeze_panes['{key}']");
                 match inner_key.as_str() {
-                    "row" => pane.row = Some(inner_value as u32),
-                    "col" => pane.col = Some(inner_value as u16),
-                    _ => {}
+                    "row" => pane.row = crate::options::opt(inner_dict, "row").map_err(|e| in_key(inner_dict.py(), e, &at()))?,
+                    "col" => pane.col = crate::options::opt(inner_dict, "col").map_err(|e| in_key(inner_dict.py(), e, &at()))?,
+                    _ => {
+                        return Err(crate::options::value_err(format!(
+                            "freeze_panes['{key}']: unknown key '{inner_key}' (expected 'row' or 'col')"
+                        )))
+                    }
                 }
             }
             if key == "general" {
@@ -102,5 +110,14 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
         }
 
         Ok(config)
+    }
+}
+
+/// Prefix an option error with where it was given.
+fn in_key(py: Python, e: PyErr, at: &str) -> PyErr {
+    if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) {
+        crate::options::value_err(format!("{at}: {}", e.value(py)))
+    } else {
+        e
     }
 }

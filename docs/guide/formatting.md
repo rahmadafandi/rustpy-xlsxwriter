@@ -86,6 +86,10 @@ FastExcel("frozen.xlsx").freeze(row=1).sheet("Sheet1", data).save()
 )
 ```
 
+Calls merge field by field: `.freeze(row=1).freeze(col=1)` freezes both, and
+a sheet's own `row` or `col` overrides the workbook-wide one while inheriting
+the field it leaves out.
+
 ## Row Layout: Merged Headers, Borders, Banding
 
 Crosstab and summary reports need structure above and across the data rows.
@@ -115,7 +119,7 @@ under_header = Format().set_border_bottom("thin")
 | Option | Effect |
 |---|---|
 | `header_row` | 0-based row for headers; data starts on the next row |
-| `merge_ranges` | `(first_row, first_col, last_row, last_col, value[, format])` |
+| `merge_ranges` | `(first_row, first_col, last_row, last_col, value[, format])`; `value` takes what a `cells` value does, `None` for blank |
 | `row_heights` | `{row_index: height}` in points |
 | `row_formats` | `{row_index: Format}` — borders under headers, above totals |
 | `banded_rows` | Background colour for every other data row |
@@ -149,7 +153,8 @@ and `note`. Cells on or above the header row keep constant-memory mode. A cell
 below it, beside or under the data, is written after the data, and the sheet
 is buffered to make that possible. A cell on the header or the data itself,
 totals row included, raises `ValueError`, since one would overwrite the other;
-beside or below them is fine.
+beside or below them is fine. So does a cell inside a merged range, which the
+merge would hide; give the merge that value instead.
 
 `autofilter=True` sizes its own range from the rows actually written, so it
 follows `header_row` and needs no manual bounds:
@@ -191,6 +196,10 @@ and clearing the filter in Excel brings them back.
 > table. Deciding which rows to hide needs every row's values,
 > and in constant-memory mode they are gone by the time the filter is applied.
 > `autofilter=True` on its own has no such cost.
+
+A condition on a `formula_columns` column raises: its value is not known until
+Excel calculates it, so every row would be written hidden. `autofilter=True`
+over such a sheet is fine.
 
 ## Excel tables
 
@@ -310,4 +319,6 @@ A `data_bar` takes `color`, `border_color`, `negative_color`,
 
 An unknown column warns and is skipped — a rule that cannot be placed costs
 shading, not the export. An unknown type or criteria raises, since that is a
-mistake in the code rather than in the data.
+mistake in the code rather than in the data. So does a key the rule's type
+does not use — a `format` on a data bar, a `min` on a colour scale,
+`threshold_type` without `thresholds` — and a NaN or infinite value.
