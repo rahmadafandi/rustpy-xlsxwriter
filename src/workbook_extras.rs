@@ -2,9 +2,7 @@
 //! properties, granular sheet protection and defined names.
 
 use pyo3::prelude::*;
-use pyo3::types::{
-    PyAnyMethods, PyBool, PyDate, PyDateTime, PyDict, PyDictMethods, PyFloat, PyInt, PyString,
-};
+use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyDictMethods, PyInt, PyString};
 use rust_xlsxwriter::{DocProperties, ProtectionOptions, Workbook, Worksheet};
 
 use crate::options::{opt, reject_unknown_keys, value_err};
@@ -85,11 +83,15 @@ fn custom_property(
     name: String,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<DocProperties> {
-    // bool before int: a Python bool is an int.
-    if value.is_instance_of::<PyBool>() {
-        return Ok(props.set_custom_property(name, value.extract::<bool>()?));
+    // bool before int: a Python bool is an int. `extract` takes numpy's
+    // bool, and `__index__` numpy's integers.
+    if let Ok(b) = value.extract::<bool>() {
+        return Ok(props.set_custom_property(name, b));
     }
-    if value.is_instance_of::<PyInt>() {
+    let is_int = value.is_instance_of::<PyInt>()
+        || (unsafe { pyo3::ffi::PyIndex_Check(value.as_ptr()) } != 0
+            && value.call_method0("__index__").is_ok());
+    if is_int {
         return match value.extract::<i32>() {
             Ok(n) => Ok(props.set_custom_property(name, n)),
             Err(_) => Err(value_err(format!(
@@ -98,11 +100,12 @@ fn custom_property(
             ))),
         };
     }
-    if value.is_instance_of::<PyFloat>() {
-        return Ok(props.set_custom_property(name, value.extract::<f64>()?));
-    }
     if value.is_instance_of::<PyString>() {
         return Ok(props.set_custom_property(name, value.extract::<String>()?));
+    }
+    // Before the dates, which are not numbers; numpy's floats included.
+    if let Ok(f) = value.extract::<f64>() {
+        return Ok(props.set_custom_property(name, f));
     }
     // datetime before date: a datetime is a date.
     let excel = if let Ok(d) = value.cast::<PyDateTime>() {

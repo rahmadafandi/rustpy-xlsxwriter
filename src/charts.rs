@@ -14,8 +14,9 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{
-    Chart, ChartErrorBars, ChartErrorBarsType, ChartLine, ChartSolidFill, ChartTrendline,
-    ChartTrendlineType, ChartType, Color, Worksheet,
+    Chart, ChartErrorBars, ChartErrorBarsType, ChartFormat, ChartLine, ChartMarker,
+    ChartMarkerType, ChartSolidFill, ChartTrendline, ChartTrendlineType, ChartType, Color,
+    Worksheet,
 };
 
 use crate::format::parse_color;
@@ -141,19 +142,28 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
             None => Ok(None),
         }
     };
-    let number = |key: &str, default: u8| -> PyResult<u8> {
-        Ok(match get(key)? {
+    // rust_xlsxwriter 0.105 refuses an order past 5 and a period past 3,
+    // narrower than Excel, and only once the chart is inserted. Said here,
+    // with the limits it actually holds.
+    let number = |key: &str, max: u8| -> PyResult<u8> {
+        let n = match get(key)? {
             Some(v) => v.extract()?,
-            None => default,
-        })
+            None => 2,
+        };
+        if !(2..=max).contains(&n) {
+            return Err(value_err(format!(
+                "{at}: trendline '{key}' must be 2 to {max}, not {n}"
+            )));
+        }
+        Ok(n)
     };
     let trend = match kind.as_str() {
         "linear" => ChartTrendlineType::Linear,
         "exponential" => ChartTrendlineType::Exponential,
         "logarithmic" => ChartTrendlineType::Logarithmic,
         "power" => ChartTrendlineType::Power,
-        "polynomial" => ChartTrendlineType::Polynomial(number("order", 2)?),
-        "moving_average" => ChartTrendlineType::MovingAverage(number("period", 2)?),
+        "polynomial" => ChartTrendlineType::Polynomial(number("order", 5)?),
+        "moving_average" => ChartTrendlineType::MovingAverage(number("period", 3)?),
         other => {
             return Err(value_err(format!(
                 "{at}: unknown trendline '{other}' (expected linear, exponential, \
@@ -325,6 +335,24 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         )));
     }
 
+    // Excel's schema has no trend line or error bars on these series, so the
+    // file would open as damaged.
+    if matches!(
+        kind,
+        ChartType::Pie
+            | ChartType::Doughnut
+            | ChartType::Radar
+            | ChartType::RadarWithMarkers
+            | ChartType::RadarFilled
+    ) && series
+        .iter()
+        .any(|s| s.trendline.is_some() || s.error_bars.is_some())
+    {
+        return Err(value_err(format!(
+            "{chart}: a pie, doughnut or radar chart takes no trendline or error_bars"
+        )));
+    }
+
     Ok(Spec {
         kind,
         series,
@@ -449,14 +477,38 @@ impl Spec {
                 | ChartType::Radar
                 | ChartType::RadarWithMarkers
         );
-        for (col, given) in columns {
+        // A scatter's line is hidden and a marked radar has both, so the
+        // colour also goes on the markers. A marker given a colour needs a
+        // shape, so each takes the one Excel would have picked, in turn.
+        let marked = matches!(self.kind, ChartType::Scatter | ChartType::RadarWithMarkers);
+        for (i, (col, given)) in columns.into_iter().enumerate() {
             let series = chart.add_series();
             series.set_values((sheet, first, col, last, col));
             if let Some(color) = given.color {
-                if lined {
-                    series.set_format(ChartLine::new().set_color(color));
-                } else {
+                if marked {
+                    const SHAPES: [ChartMarkerType; 6] = [
+                        ChartMarkerType::Diamond,
+                        ChartMarkerType::Square,
+                        ChartMarkerType::Triangle,
+                        ChartMarkerType::X,
+                        ChartMarkerType::Star,
+                        ChartMarkerType::Circle,
+                    ];
+                    series.set_marker(
+                        ChartMarker::new()
+                            .set_type(SHAPES[i % SHAPES.len()])
+                            .set_format(
+                                ChartFormat::new()
+                                    .set_solid_fill(ChartSolidFill::new().set_color(color))
+                                    .set_line(ChartLine::new().set_color(color)),
+                            ),
+                    );
+                }
+                // A format would replace the crate's hidden scatter line.
+                if !lined {
                     series.set_format(ChartSolidFill::new().set_color(color));
+                } else if self.kind != ChartType::Scatter {
+                    series.set_format(ChartLine::new().set_color(color));
                 }
             }
             if !given.point_colors.is_empty() {
@@ -465,8 +517,17 @@ impl Spec {
             if let Some(t) = &given.trendline {
                 series.set_trendline(t);
             }
+            // A bar chart's values run along x, and the crate writes only
+            // its x error bars.
             if let Some(e) = &given.error_bars {
-                series.set_y_error_bars(e);
+                if matches!(
+                    self.kind,
+                    ChartType::Bar | ChartType::BarStacked | ChartType::BarPercentStacked
+                ) {
+                    series.set_x_error_bars(e);
+                } else {
+                    series.set_y_error_bars(e);
+                }
             }
             if given.secondary_axis {
                 series.set_secondary_axis(true);

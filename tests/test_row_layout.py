@@ -428,3 +428,23 @@ def test_header_row_offset_on_dataframe_fallback_path(tmp_path):
     assert ws["A1"].value == "Banner"
     assert [c.value for c in ws[2]] == ["a", "b"]
     assert [c.value for c in ws[3]] == [1, 3]
+
+
+def test_row_options_survive_cells_on_several_title_rows(tmp_path):
+    # Constant-memory mode reads a row's options when it flushes the row,
+    # so they must be set before the cells above the header are written.
+    path = tmp_path / "titles.xlsx"
+    write_worksheet(
+        _records(2),
+        str(path),
+        header_row=3,
+        cells={"A1": "Title", "A2": "Sub"},
+        merge_ranges=[(2, 0, 2, 1, "Band", None)],
+        row_heights={0: 30.0, 1: 20.0, 4: 25.0},
+        row_formats={1: Format().set_border_bottom("thin")},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws.row_dimensions[1].height == pytest.approx(30.0, abs=0.5)
+    assert ws.row_dimensions[2].height == pytest.approx(20.0, abs=0.5)
+    assert ws.row_dimensions[5].height == pytest.approx(25.0, abs=0.5)
+    assert ws["A1"].value == "Title" and ws["A3"].value == "Band"

@@ -264,3 +264,16 @@ def test_fallback_handles_none(tmp_path, frame_cls):
 
     ws = openpyxl.load_workbook(path).active
     assert [ws.cell(r, 1).value for r in (2, 3, 4)] == [1, None, 3]
+
+
+def test_fallback_writes_pandas_na_in_an_integer_column_as_missing(tmp_path):
+    import warnings
+
+    import pandas as pd
+
+    path = tmp_path / "na.xlsx"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        write_worksheet(_BrokenArrowFrame({"v": [1, pd.NA, 3]}, ["i"]), str(path), na_rep="-")
+    ws = openpyxl.load_workbook(path).active
+    assert [ws.cell(r, 1).value for r in (2, 3, 4)] == [1, "-", 3]

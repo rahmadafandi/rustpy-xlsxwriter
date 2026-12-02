@@ -39,12 +39,14 @@ the write finishes. So if the write fails part-way — on a record with a key
 the header does not have, say — whatever was at the path before is still
 there, untouched, however far the write got. A reader never sees half a
 file either: the rename is the moment the new export appears. The target
-keeps its permissions across the replacement, though not its inode, so a
-hard link to it still points at the old content.
+keeps its permissions across the replacement.
 
 A few targets cannot be replaced this way and are written through directly:
-a symlink, which a rename would overwrite instead of follow, and a FIFO or a
-device such as `/dev/stdout`, which have nothing to rename. For those a
+a symlink, which a rename would overwrite instead of follow, a hard-linked
+file, whose other links would keep the old content, a file you may not write,
+which should raise rather than be replaced, a file owned by another user or
+group, which would become yours, and a FIFO or a device such as
+`/dev/stdout`, which have nothing to rename. For those a
 failure part-way removes the partial file, since a truncated CSV reads as a
 complete export with fewer rows.
 

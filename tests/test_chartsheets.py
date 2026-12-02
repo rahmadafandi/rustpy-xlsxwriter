@@ -80,3 +80,39 @@ def test_csv_warns_that_it_is_dropped():
         FastExcel(io.BytesIO(), output_format="csv").sheet("S", ROWS).chartsheet(
             "C", source="S", chart=CHART
         ).save()
+
+
+def test_a_chartsheet_name_cannot_be_added_twice():
+    fe = FastExcel(io.BytesIO()).chartsheet("C", source="Sales", chart=CHART)
+    with pytest.raises(RuntimeError, match="already added"):
+        fe.chartsheet("C", source="Sales", chart=CHART)
+
+
+def test_password_and_protection_lock_the_chartsheet_too():
+    buf = io.BytesIO()
+    (
+        FastExcel(buf, password="pw", protection={"contents": True})
+        .chartsheet("C", source="Sales", chart=CHART)
+        .sheet("Sales", ROWS)
+        .save()
+    )
+    z, names = _parts(buf)
+    chart_xml = z.read("xl/chartsheets/sheet1.xml").decode()
+    assert "<sheetProtection" in chart_xml and "password=" in chart_xml
+
+
+@pytest.mark.parametrize(
+    "kwargs, locked",
+    [
+        ({"password": "x"}, True),
+        ({"protection": {}}, True),
+        ({"protection": {"edit_objects": True}}, False),
+    ],
+)
+def test_a_protected_chartsheet_locks_its_chart_unless_edit_objects(kwargs, locked):
+    buf = io.BytesIO()
+    FastExcel(buf, **kwargs).chartsheet("C", source="Sales", chart=CHART).sheet("Sales", ROWS).save()
+    z, _ = _parts(buf)
+    xml = z.read("xl/chartsheets/sheet1.xml").decode()
+    assert 'content="1"' in xml
+    assert ('objects="1"' in xml) is locked

@@ -147,7 +147,9 @@ A value is text, `RichText`, a number, a bool, a date or `None`. Text is never
 read as a formula, so a formula goes under `formula`. The dict form also takes `format`
 and `note`. Cells on or above the header row keep constant-memory mode. A cell
 below it, beside or under the data, is written after the data, and the sheet
-is buffered to make that possible.
+is buffered to make that possible. A cell on the header or the data itself,
+totals row included, raises `ValueError`, since one would overwrite the other;
+beside or below them is fine.
 
 `autofilter=True` sizes its own range from the rows actually written, so it
 follows `header_row` and needs no manual bounds:

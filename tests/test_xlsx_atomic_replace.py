@@ -146,3 +146,37 @@ def test_a_fifo_receives_the_workbook(tmp_path):
 
     assert got and got[0][:2] == b"PK"
     assert stat.S_ISFIFO(os.stat(fifo).st_mode)
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs POSIX, not root")
+def test_a_read_only_target_is_not_replaced(tmp_path):
+    target = tmp_path / "out.xlsx"
+    target.write_bytes(b"old")
+    target.chmod(0o444)
+    with pytest.raises(OSError):
+        write_worksheet(ROWS, str(target))
+    assert target.read_bytes() == b"old"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs hard links")
+def test_a_hard_linked_target_is_written_through(tmp_path):
+    target = tmp_path / "out.xlsx"
+    target.write_bytes(b"old")
+    other = tmp_path / "link.xlsx"
+    os.link(target, other)
+    write_worksheet(ROWS, str(target))
+    assert other.read_bytes() == target.read_bytes() != b"old"
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or len(set(os.getgroups()) - {os.getegid()}) == 0,
+    reason="needs a second group",
+)
+def test_a_target_in_another_group_keeps_its_group(tmp_path):
+    other = sorted(set(os.getgroups()) - {os.getegid()})[0]
+    target = tmp_path / "out.xlsx"
+    target.write_bytes(b"old")
+    os.chown(target, -1, other)
+    write_worksheet(ROWS, str(target))
+    assert target.stat().st_gid == other
+    assert zipfile.is_zipfile(target)

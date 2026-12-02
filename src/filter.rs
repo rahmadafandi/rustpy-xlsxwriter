@@ -6,7 +6,7 @@
 //! criteria is written buffered, like one with a table.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
+use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyList, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
 use crate::options::{reject_unknown_keys, value_err};
@@ -55,11 +55,12 @@ fn value(item: &Bound<'_, PyAny>, column: &str) -> PyResult<Value> {
     if item.is_instance_of::<PyString>() {
         return Ok(Value::Text(item.extract()?));
     }
-    // bool before int: a Python bool is an int.
-    if !item.is_instance_of::<PyBool>()
-        && (item.is_instance_of::<PyInt>() || item.is_instance_of::<PyFloat>())
-    {
-        return Ok(Value::Number(item.extract()?));
+    // A bool, Python's or numpy's, would extract as a number. Any other
+    // number, numpy's included, extracts as f64.
+    if item.extract::<bool>().is_err() {
+        if let Ok(n) = item.extract::<f64>() {
+            return Ok(Value::Number(n));
+        }
     }
     Err(value_err(format!(
         "autofilter: '{column}' can filter only strings and numbers, not {item}"

@@ -100,10 +100,15 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         return Ok(ColType::Bool);
     }
     // A numpy integer, through `__index__`, before the f64 fallback would
-    // round one past 2^53. The slot check keeps a failed lookup, and the
-    // exception it raises, off every other fallback value.
+    // round one past 2^53. The slot check keeps the lookup off most other
+    // fallback values; an ndarray has the slot but raises for a float one,
+    // so a failure falls through to f64.
     if unsafe { pyo3::ffi::PyIndex_Check(value.as_ptr()) } != 0 {
-        if let Ok(i) = value.call_method0("__index__")?.cast_into::<PyInt>() {
+        if let Some(i) = value
+            .call_method0("__index__")
+            .ok()
+            .and_then(|v| v.cast_into::<PyInt>().ok())
+        {
             w.write_int(&i)?;
             return Ok(ColType::Int);
         }

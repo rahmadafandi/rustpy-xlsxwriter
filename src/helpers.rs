@@ -466,7 +466,7 @@ pub fn write_string_opt(
 
 /// Largest integer magnitude an f64 holds for every value up to it. Past it
 /// a number cell would change the value, so such integers go in as text.
-const MAX_EXACT_INT: u64 = 1 << 53;
+pub const MAX_EXACT_INT: u64 = 1 << 53;
 
 /// Integers written as text because they are past 2^53, counted per column
 /// for one warning each once the sheet is written. A `RefCell` since every
@@ -508,6 +508,11 @@ impl BigInts {
         fmt: Option<&Format>,
     ) -> PyResult<()> {
         let int = value.extract::<i64>().ok();
+        // Only a real int is too big; anything else that fails, such as a
+        // missing marker, is not one and errors as it used to.
+        if int.is_none() && !value.is_instance_of::<pyo3::types::PyInt>() {
+            return write_number_opt(worksheet, row, col, value.extract()?, fmt);
+        }
         let digits = || Ok(value.str()?.to_str()?.to_owned());
         self.write(worksheet, row, col, int, digits, fmt)
     }
@@ -717,8 +722,9 @@ pub fn save_workbook(
             // so an I/O error part-way, such as a full disk, leaves the old
             // file intact rather than truncated. The crate's own `save`
             // already checks the workbook before creating the file; this
-            // covers the write itself. A symlink, a FIFO or a directory with
-            // no room for a temporary is written in place, as before.
+            // covers the write itself. A symlink, a FIFO, a read-only or
+            // hard-linked file, or a directory with no room for a temporary
+            // is written in place, as before.
             // The exception class comes from the error variant, not from the
             // fact that this is the save step.
             match crate::atomic_file::TempFile::beside(&path) {
@@ -898,8 +904,15 @@ fn is_valid_width(w: f64) -> bool {
     w.is_finite() && w >= 0.0
 }
 
+/// pandas' missing markers, `pd.NA` and `pd.NaT`, matched by type name so
+/// pandas is never imported.
+pub fn is_pandas_missing(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let ty = value.get_type();
+    Ok(matches!(&*ty.name()?.to_cow()?, "NAType" | "NaTType"))
+}
+
 /// Emit a Python `UserWarning` from Rust.
-fn warn_py(py: Python, msg: &str) -> PyResult<()> {
+pub fn warn_py(py: Python, msg: &str) -> PyResult<()> {
     py.import("warnings")?.call_method1("warn", (msg,))?;
     Ok(())
 }

@@ -19,19 +19,38 @@ enum Existing {
     /// preserve and nothing to follow.
     Absent,
     /// A regular file, whose mode the replacement should inherit.
-    RegularFile(std::fs::Permissions),
+    RegularFile(std::fs::Metadata),
     /// A FIFO, a device such as `/dev/stdout`, a socket, a directory, or a
     /// symlink, which a rename would replace with a regular file instead of
-    /// following. These are written through directly.
+    /// following. Also a file the caller may not write, which a rename would
+    /// replace anyway since it only checks the directory, and a hard-linked
+    /// file, whose other names a rename would leave on the old content.
+    /// These are written through directly.
     Special,
 }
 
 fn look_at(path: &Path) -> Existing {
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => Existing::RegularFile(meta.permissions()),
+        Ok(meta) if meta.file_type().is_file() => {
+            if hard_linked(&meta) || std::fs::OpenOptions::new().write(true).open(path).is_err() {
+                Existing::Special
+            } else {
+                Existing::RegularFile(meta)
+            }
+        }
         Ok(_) => Existing::Special,
         Err(_) => Existing::Absent,
     }
+}
+
+#[cfg(unix)]
+fn hard_linked(meta: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::nlink(meta) > 1
+}
+
+#[cfg(not(unix))]
+fn hard_linked(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// A sibling path for the temporary file. It must share the directory, since
@@ -63,12 +82,31 @@ pub fn create_beside(target: &Path) -> Option<(File, PathBuf)> {
     }
     let temp = temp_path_for(target)?;
     let file = File::create(&temp).ok()?;
-    // Keep the target's mode: the rename brings a new inode, which would
-    // otherwise arrive with the default umask.
-    if let Existing::RegularFile(mode) = existing {
-        let _ = std::fs::set_permissions(&temp, mode);
+    if let Existing::RegularFile(meta) = existing {
+        // The rename brings a new inode, owned by whoever writes. A file
+        // someone else owns, or that sits in another group, would change
+        // hands, so it is written in place instead.
+        if !same_owner(&meta, &file) {
+            drop(file);
+            let _ = std::fs::remove_file(&temp);
+            return None;
+        }
+        // Keep the target's mode, which would otherwise come from the umask.
+        let _ = std::fs::set_permissions(&temp, meta.permissions());
     }
     Some((file, temp))
+}
+
+#[cfg(unix)]
+fn same_owner(target: &std::fs::Metadata, temp: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    temp.metadata()
+        .is_ok_and(|t| t.uid() == target.uid() && t.gid() == target.gid())
+}
+
+#[cfg(not(unix))]
+fn same_owner(_: &std::fs::Metadata, _: &File) -> bool {
+    true
 }
 
 /// A temporary file that removes itself unless it is renamed into place, so

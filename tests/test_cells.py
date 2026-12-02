@@ -106,3 +106,60 @@ def test_fast_excel_passes_it_per_sheet():
     FastExcel(buf).sheet("S", ROWS, header_row=1, cells={"A1": "Hi"}).save()
     buf.seek(0)
     assert openpyxl.load_workbook(buf)["S"]["A1"].value == "Hi"
+
+
+def test_an_int_past_two_to_the_53_is_text_with_a_warning():
+    with pytest.warns(UserWarning, match="'D1' is an integer beyond 2\\^53"):
+        buf = _write(cells={"D1": 2**60 + 1, "E1": 2**53})
+    sheet = openpyxl.load_workbook(buf).active
+    assert sheet["D1"].value == str(2**60 + 1)
+    assert sheet["E1"].value == 2**53
+
+
+def test_nan_and_inf_follow_na_rep_and_inf_value():
+    sheet = openpyxl.load_workbook(
+        _write(cells={"D1": float("nan"), "E1": float("inf")}, na_rep="n/a", inf_value="big")
+    ).active
+    assert [sheet["D1"].value, sheet["E1"].value] == ["n/a", "big"]
+    sheet = openpyxl.load_workbook(_write(cells={"D1": float("nan")})).active
+    assert sheet["D1"].value is None
+
+
+def test_a_numpy_int_past_two_to_the_53_is_text_too():
+    import numpy as np
+
+    with pytest.warns(UserWarning, match="'D1' is an integer beyond 2\\^53"):
+        buf = _write(cells={"D1": np.int64(2**60 + 1), "E1": np.int64(7)})
+    sheet = openpyxl.load_workbook(buf).active
+    assert [sheet["D1"].value, sheet["E1"].value] == [str(2**60 + 1), 7]
+
+
+def test_a_cell_on_a_header_cell_is_refused():
+    with pytest.raises(ValueError, match="'A1' is the header cell of column 'a'"):
+        _write(cells={"A1": "Title"})
+    sheet = openpyxl.load_workbook(_write(cells={"C1": "beside"})).active
+    assert [c.value for c in sheet[1]] == ["a", "b", "beside"]
+
+
+@pytest.mark.parametrize("ref", ["A3", "B2", "B4"])
+def test_a_cell_on_the_data_or_its_totals_is_refused(ref):
+    with pytest.raises(ValueError, match=f"'{ref}' is inside the data"):
+        _write(cells={ref: "Signed"}, totals_row={"b": "sum"})
+
+
+def test_cells_beside_and_below_the_data_are_fine():
+    sheet = openpyxl.load_workbook(_write(cells={"C3": "x", "A6": "Signed"})).active
+    assert sheet["C3"].value == "x" and sheet["A6"].value == "Signed"
+    assert [sheet["A2"].value, sheet["A3"].value] == [1, 3]
+
+
+def test_a_numpy_bool_is_a_bool():
+    import numpy as np
+
+    sheet = openpyxl.load_workbook(_write(cells={"D1": np.True_})).active
+    assert sheet["D1"].value is True
+
+
+def test_nat_is_blank():
+    sheet = openpyxl.load_workbook(_write(cells={"D1": pd.NaT, "E1": pd.NA})).active
+    assert sheet["D1"].value is None and sheet["E1"].value is None

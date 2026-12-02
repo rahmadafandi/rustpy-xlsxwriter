@@ -84,3 +84,10 @@ def test_csv_writes_the_exact_digits():
         buf,
     )
     assert buf.getvalue() == b"big,past,np,u\n18446744073709551621,9007199254740993,5,18446744073709551615\n"
+
+
+def test_a_float_ndarray_in_an_object_column_is_still_a_float():
+    buf = io.BytesIO()
+    write_worksheet([{"n": np.array(1.5)}], buf)
+    buf.seek(0)
+    assert openpyxl.load_workbook(buf).active["A2"].value == 1.5

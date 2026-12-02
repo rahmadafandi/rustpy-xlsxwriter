@@ -745,7 +745,8 @@ class FastExcel:
             "row_heights": row_heights,
             "row_formats": row_formats,
             "banded_rows": banded_rows,
-            "autofilter": autofilter,
+            # An empty dict is "on with defaults", as in write_worksheet.
+            "autofilter": True if autofilter == {} else autofilter,
             "url_columns": url_columns,
             "totals_row": totals_row,
             "totals_label": totals_label,
@@ -798,6 +799,10 @@ class FastExcel:
         Returns:
             Self, for chaining.
         """
+        # RuntimeError, as for any reused sheet name. Overwriting would also
+        # count the old entry in the position below.
+        if name in self._chartsheets:
+            raise RuntimeError(f"chartsheet '{name}' is already added")
         position = len(self._sheets) + len(self._chartsheets)
         self._chartsheets[name] = {**chart, "source": source, "position": position}
         return self

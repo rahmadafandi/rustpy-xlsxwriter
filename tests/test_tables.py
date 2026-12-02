@@ -220,3 +220,10 @@ def test_csv_output_warns_that_it_is_dropped():
         warnings.simplefilter("always")
         FastExcel(io.BytesIO(), output_format="csv").sheet("S", ROWS, table=True).save()
     assert any("table" in str(w.message) for w in caught)
+
+
+def test_a_table_over_empty_records_is_skipped():
+    buf = io.BytesIO()
+    write_worksheet([], buf, table=True)
+    buf.seek(0)
+    assert not openpyxl.load_workbook(buf).active.tables

@@ -196,3 +196,27 @@ def test_csv_output_warns_that_they_are_dropped(option):
         warnings.simplefilter("always")
         FastExcel(io.BytesIO(), output_format="csv", **{option: value}).sheet("S", ROWS).save()
     assert any(option in str(w.message) for w in caught)
+
+
+def test_numpy_custom_properties_are_typed_like_python_ones():
+    import numpy as np
+
+    buf = _write(properties={"custom": {"n": np.int64(5), "f": np.float64(1.5), "b": np.True_}})
+    xml = _part(buf, "docProps/custom.xml")
+    assert "<vt:i4>5</vt:i4>" in xml
+    assert "<vt:r8>1.5</vt:r8>" in xml
+    assert "<vt:bool>true</vt:bool>" in xml
+
+
+def test_an_explicit_none_for_one_sheet_turns_the_option_off():
+    rows = [{"a": 1}]
+    buf = io.BytesIO()
+    write_worksheets(
+        [("S", rows), ("T", rows)],
+        buf,
+        autofilter={"general": True, "S": None},
+        table={"T": None},
+    )
+    z = zipfile.ZipFile(buf)
+    assert "autoFilter" not in z.read("xl/worksheets/sheet1.xml").decode()
+    assert "autoFilter" in z.read("xl/worksheets/sheet2.xml").decode()

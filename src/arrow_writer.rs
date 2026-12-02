@@ -242,27 +242,32 @@ impl Col {
     }
 }
 
-/// Each non-null text in column `idx`, with its row in the batch.
+/// Refuse a note column that is not text, before any row is written.
+/// A dictionary of text, such as a polars Categorical, is text, and a Null
+/// column, which pandas makes of an object column of only `None`, is no notes.
+pub fn check_text_column(schema: &Schema, idx: usize) -> PyResult<()> {
+    let field = schema.field(idx);
+    match classify(field.name(), field.data_type()) {
+        Ok(ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View | ColKind::Null) => Ok(()),
+        _ => Err(value_err(format!(
+            "note_columns: '{}' must be a text column, not {}; cast it to str first",
+            field.name(),
+            field.data_type()
+        ))),
+    }
+}
+
+/// Each non-null text in column `idx`, with its row in the batch. The column
+/// has passed [`check_text_column`].
 pub fn for_each_text(
     batch: &RecordBatch,
     idx: usize,
     mut f: impl FnMut(usize, &str) -> PyResult<()>,
 ) -> PyResult<()> {
-    let schema = batch.schema();
-    let name = schema.field(idx).name();
-    let col = Col::new(name, batch.column(idx))?;
-    if !matches!(
-        col.kind,
-        ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View
-    ) {
-        return Err(value_err(format!(
-            "note_columns: '{name}' must be a text column, not {}",
-            schema.field(idx).data_type()
-        )));
-    }
+    let col = Col::new(batch.schema().field(idx).name(), batch.column(idx))?;
     for row in 0..batch.num_rows() {
-        if let Some(i) = col.at(row) {
-            f(row, col.str_at(i).expect("text kind"))?;
+        if let Some(text) = col.at(row).and_then(|i| col.str_at(i)) {
+            f(row, text)?;
         }
     }
     Ok(())

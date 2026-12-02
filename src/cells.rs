@@ -8,10 +8,12 @@
 //! so a cell meant for below it cannot be told from one beside it.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDate, PyDateTime, PyDict, PyString};
+use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
-use crate::helpers::{py_date_to_excel, py_datetime_to_excel};
+use crate::helpers::{
+    py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
+};
 use crate::options::value_err;
 use crate::worksheet::xlsx_err;
 
@@ -55,14 +57,16 @@ fn parse_ref(reference: &str) -> Option<(u32, u16)> {
 }
 
 fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
-    if v.is_none() {
+    // `pd.NaT` is a datetime whose fields are NaN, so it is caught here.
+    if v.is_none() || crate::helpers::is_pandas_missing(v)? {
         return Ok(Value::Blank);
     }
     if let Ok(s) = v.cast::<PyString>() {
         return Ok(Value::Text(s.to_str()?.to_owned()));
     }
-    if let Ok(b) = v.cast::<PyBool>() {
-        return Ok(Value::Bool(b.is_true()));
+    // numpy's bool too, which would otherwise pass as a number.
+    if let Ok(b) = v.extract::<bool>() {
+        return Ok(Value::Bool(b));
     }
     let out_of_range = || value_err(format!("cells: '{at}' is outside Excel's date range"));
     if let Ok(dt) = v.cast::<PyDateTime>() {
@@ -75,6 +79,30 @@ fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
     }
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
         return Ok(Value::Rich(r.clone().unbind()));
+    }
+    // Past 2^53 a float would change the digits, so it goes in as text, as
+    // in the data. A numpy integer comes in through `__index__`.
+    let int = v.cast::<PyInt>().ok().cloned().or_else(|| {
+        (unsafe { pyo3::ffi::PyIndex_Check(v.as_ptr()) } != 0)
+            .then(|| v.call_method0("__index__").ok()?.cast_into::<PyInt>().ok())
+            .flatten()
+    });
+    if let Some(i) = int {
+        if let Some(n) = i
+            .extract::<i64>()
+            .ok()
+            .filter(|n| n.unsigned_abs() <= MAX_EXACT_INT)
+        {
+            return Ok(Value::Number(n as f64));
+        }
+        warn_py(
+            v.py(),
+            &format!(
+                "cells: '{at}' is an integer beyond 2^53, written as text, since Excel \
+                 stores numbers as 64-bit floats and would change its digits"
+            ),
+        )?;
+        return Ok(Value::Text(i.str()?.to_str()?.to_owned()));
     }
     if let Ok(n) = v.extract::<f64>() {
         return Ok(Value::Number(n));
@@ -159,8 +187,36 @@ impl Cells {
         self.0.iter().any(|c| c.row > header_row)
     }
 
+    /// Refuse a cell on the header or the data, from `header_row` to
+    /// `last_row`: the header would overwrite it, and it would overwrite the
+    /// data, either way without a word.
+    pub fn check_block(&self, header_row: u32, last_row: u32, headers: &[String]) -> PyResult<()> {
+        let clash = self.0.iter().find(|c| {
+            (header_row..=last_row).contains(&c.row) && usize::from(c.col) < headers.len()
+        });
+        let Some(c) = clash else { return Ok(()) };
+        let at = rust_xlsxwriter::utility::row_col_to_cell(c.row, c.col);
+        let column = &headers[usize::from(c.col)];
+        Err(value_err(if c.row == header_row {
+            format!(
+                "cells: '{at}' is the header cell of column '{column}'; use header_row to \
+                 make room, or put the cell beside the header"
+            )
+        } else {
+            format!(
+                "cells: '{at}' is inside the data, in column '{column}'; put the cell beside \
+                 or below it"
+            )
+        }))
+    }
+
     /// The cells in `rows`.
-    pub fn apply(&self, worksheet: &mut Worksheet, rows: std::ops::Range<u32>) -> PyResult<()> {
+    pub fn apply(
+        &self,
+        worksheet: &mut Worksheet,
+        rows: std::ops::Range<u32>,
+        reps: NumReps<'_>,
+    ) -> PyResult<()> {
         let date_fmt = Format::new().set_num_format("yyyy-mm-dd");
         let datetime_fmt = Format::new().set_num_format("yyyy-mm-dd hh:mm:ss");
         for c in self.0.iter().filter(|c| rows.contains(&c.row)) {
@@ -170,10 +226,12 @@ impl Cells {
                     Some(f) => worksheet.write_string_with_format(row, col, s, f),
                     None => worksheet.write_string(row, col, s),
                 },
-                Value::Number(n) => match fmt {
-                    Some(f) => worksheet.write_number_with_format(row, col, *n, f),
-                    None => worksheet.write_number(row, col, *n),
-                },
+                // NaN and infinity as in the data: blank, or `na_rep` and
+                // `inf_value`.
+                Value::Number(n) => {
+                    write_num(worksheet, row, col, *n, fmt, reps)?;
+                    Ok(&mut *worksheet)
+                }
                 Value::Bool(b) => match fmt {
                     Some(f) => worksheet.write_boolean_with_format(row, col, *b, f),
                     None => worksheet.write_boolean(row, col, *b),

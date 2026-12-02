@@ -25,8 +25,7 @@ pub fn xlsx_err(e: XlsxError) -> PyErr {
         XlsxError::IoError(_) | XlsxError::TempFileError(..) => {
             PyErr::new::<pyo3::exceptions::PyIOError, _>(message)
         }
-        // A chart error is always an option value the crate refused, such as
-        // a trendline period longer than the series.
+        // A chart error is always an option value the crate refused.
         XlsxError::NameReused(_) | XlsxError::ChartError(_) => crate::options::value_err(message),
         _ => PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(message),
     }
@@ -403,6 +402,10 @@ fn write_worksheet_content(
                         &layout.note_columns.sources(),
                     )?;
                     crate::arrow_writer::check_schema(&schema, selected.as_deref())?;
+                    for source in layout.note_columns.sources() {
+                        let idx = schema.index_of(source).expect("checked by select_indices");
+                        crate::arrow_writer::check_text_column(&schema, idx)?;
+                    }
                     selected
                 }
                 Err(_) => None,
@@ -640,7 +643,8 @@ fn write_worksheet_content(
             let mut pos_to_col: Vec<Option<usize>> = Vec::new();
             // Whether the sheet writes only some of the keys, so a key outside
             // the header is dropped rather than refused.
-            let mut subset = false;
+            let subset = columns.is_some();
+            let note_sources = layout.note_columns.sources();
             let mut note_targets: Vec<(u16, &str)> = Vec::new();
 
             for (row_idx, row_res) in rows.enumerate() {
@@ -663,13 +667,15 @@ fn write_worksheet_content(
                         header_keys.push(key.unbind());
                     }
                     // Validated against the first record, the only one whose
-                    // keys are known before the stream is consumed.
-                    let selected = crate::helpers::select_indices(
-                        &keys,
-                        columns,
-                        &layout.note_columns.sources(),
-                    )?;
-                    subset = selected.is_some();
+                    // keys are known before the stream is consumed. A note
+                    // column the first record leaves out is not an error:
+                    // a missing value means no note.
+                    let present: Vec<&str> = note_sources
+                        .iter()
+                        .copied()
+                        .filter(|s| keys.iter().any(|k| k == s))
+                        .collect();
+                    let selected = crate::helpers::select_indices(&keys, columns, &present)?;
                     pos_to_col = (0..keys.len())
                         .map(|p| match &selected {
                             Some(ix) => ix.iter().position(|&i| i == p),
@@ -767,8 +773,9 @@ fn write_worksheet_content(
                         match header_index.get(name) {
                             Some(&col) => Some(col),
                             // With `columns` the header is a chosen subset,
-                            // so a key outside it is dropped on purpose.
-                            None if subset => None,
+                            // so a key outside it is dropped on purpose, as
+                            // is a note column, which is never a cell.
+                            None if subset || note_sources.contains(&name) => None,
                             None => {
                                 return Err(crate::options::value_err(format!(
                                     "record {row_idx}: no column '{name}'. The header comes \
@@ -879,9 +886,14 @@ fn write_worksheet_content(
         }
     }
 
+    layout.cells.check_block(
+        layout.header_row,
+        layout.last_block_row(data_rows),
+        &final_headers,
+    )?;
     layout
         .cells
-        .apply(worksheet, layout.first_data_row()..u32::MAX)?;
+        .apply(worksheet, layout.first_data_row()..u32::MAX, layout.reps())?;
     layout
         .big_ints
         .warn(&worksheet.name(), &final_headers, py)?;
@@ -1051,7 +1063,13 @@ where
                 None => None,
             };
 
-            if item.is_none() {
+            // A nullable pandas integer column without pyarrow yields
+            // `pd.NA`. Only integer columns pay for the type lookup.
+            if item.is_none()
+                || (matches!(kind_at(col_idx), ScalarKind::Int)
+                    && !item.is_instance_of::<PyInt>()
+                    && crate::helpers::is_pandas_missing(&item)?)
+            {
                 write_string_opt(
                     worksheet,
                     row_u32,
@@ -1287,8 +1305,6 @@ where
     Ok(())
 }
 
-/// Resolve a per-sheet value from a dict keyed by sheet name, falling back
-/// to the `"general"` key. Returns the matching Python value, if any.
 /// [`keyed_get`] plus extraction, treating an explicit `None` as absent.
 /// Callers that want a Rust value rather than the raw object use this so the
 /// `filter`/`map`/`transpose` dance is written once.
@@ -1317,15 +1333,21 @@ fn keyed_format(
     }
 }
 
+/// Resolve a per-sheet value from a dict keyed by sheet name, falling back
+/// to the `"general"` key. An explicit `None` for the sheet means none.
 fn keyed_get<'py>(
     dict: Option<&Bound<'py, pyo3::types::PyDict>>,
     sheet: &str,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
     let Some(dict) = dict else { return Ok(None) };
-    if let Some(v) = dict.get_item(sheet)? {
-        return Ok(Some(v));
-    }
-    dict.get_item("general")
+    let v = match dict.get_item(sheet)? {
+        Some(v) => v,
+        None => match dict.get_item("general")? {
+            Some(v) => v,
+            None => return Ok(None),
+        },
+    };
+    Ok((!v.is_none()).then_some(v))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1495,12 +1517,24 @@ pub fn write_worksheets(
             header_row: *header_row,
             data_rows: *data_rows,
         })?;
-        workbook
+        let chartsheet = workbook
             .add_chartsheet()
             .set_name(&sheet.name)
             .map_err(xlsx_err)?
             .insert_chart(0, 0, &chart)
             .map_err(xlsx_err)?;
+        // Every sheet is locked, this one too. A chartsheet reads only
+        // `contents` and `edit_objects`, and the crate takes the second as
+        // "lock the chart", the reverse of a worksheet, so it is flipped:
+        // left out, the chart is locked, as Excel does.
+        if let Some(password) = password.as_deref() {
+            chartsheet.protect_with_password(password);
+        }
+        if let Some(options) = protection.as_ref() {
+            let mut options = options.clone();
+            options.edit_objects = !options.edit_objects;
+            chartsheet.protect_with_options(&options);
+        }
         if let Some(position) = sheet.position {
             let sheets = workbook.worksheets_mut();
             let added = sheets.pop().expect("just added");

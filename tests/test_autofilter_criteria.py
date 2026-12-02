@@ -166,3 +166,18 @@ def test_csv_output_warns_that_it_is_dropped():
             "S", ROWS, autofilter={"region": ["North"]}
         ).save()
     assert any("autofilter" in str(w.message) for w in caught)
+
+
+def test_numpy_numbers_filter_like_python_ones():
+    import numpy as np
+
+    assert _hidden(_write({"amount": list(np.array([20, 40]))})) == [2, 4]
+    with pytest.raises(ValueError, match="only strings and numbers"):
+        _write({"amount": [np.bool_(True)]})
+
+
+def test_an_empty_dict_turns_the_filter_on_in_both_apis():
+    buf = io.BytesIO()
+    FastExcel(buf).sheet("Data", ROWS, autofilter={}).save()
+    assert "<autoFilter" in _xml(buf)
+    assert "<autoFilter" in _xml(_write({}))

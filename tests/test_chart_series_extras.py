@@ -88,3 +88,42 @@ def test_secondary_axis_and_its_title():
 def test_bad_series_options_are_refused(series, match):
     with pytest.raises(ValueError, match=match):
         _chart_xml({"type": "column", "series": [series]})
+
+
+def test_color_on_a_scatter_goes_on_the_markers_and_keeps_the_line_hidden():
+    xml = _chart_xml({"type": "scatter", "categories": "sales",
+                      "series": [{"values": "share", "color": "#FF0000"}]})
+    assert re.search(r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"', xml)
+    assert re.search(r'<a:ln w="28575"><a:noFill/>', xml)
+
+
+def test_color_on_a_marked_radar_colours_line_and_markers():
+    xml = _chart_xml({"type": "radar_with_markers",
+                      "series": [{"values": "sales", "color": "#00FF00"}]})
+    assert re.search(r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"', xml)
+    assert re.search(r'<a:ln[^>]*><a:solidFill><a:srgbClr val="00FF00"', xml)
+
+
+def test_error_bars_on_a_bar_chart_run_along_x():
+    xml = _chart_xml({"type": "bar", "series": [{"values": "sales", "error_bars": "std_err"}]})
+    assert '<c:errBars><c:errBarType val="both"/><c:errValType val="stdErr"/>' in xml
+
+
+@pytest.mark.parametrize("kind", ["pie", "doughnut", "radar", "radar_with_markers", "radar_filled"])
+@pytest.mark.parametrize("extra", [{"trendline": "linear"}, {"error_bars": "std_err"}])
+def test_pie_doughnut_and_radar_take_no_trendline_or_error_bars(kind, extra):
+    with pytest.raises(ValueError, match="takes no trendline or error_bars"):
+        _chart_xml({"type": kind, "series": [{"values": "sales", **extra}]})
+
+
+@pytest.mark.parametrize(
+    "trendline, match",
+    [
+        ({"type": "polynomial", "order": 6}, "'order' must be 2 to 5, not 6"),
+        ({"type": "moving_average", "period": 4}, "'period' must be 2 to 3, not 4"),
+        ({"type": "moving_average", "period": 1}, "'period' must be 2 to 3, not 1"),
+    ],
+)
+def test_trendline_limits_are_said_up_front(trendline, match):
+    with pytest.raises(ValueError, match=match):
+        _chart_xml({"type": "line", "series": [{"values": "sales", "trendline": trendline}]})

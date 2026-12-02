@@ -1,9 +1,10 @@
-//! Cell notes on header cells, parsed from a `notes` mapping.
+//! Cell notes: on header cells from a `notes` mapping, and on each data row
+//! from `note_columns`.
 //!
-//! Notes are keyed by column name and land on that column's header, which is
-//! what makes them useful here: a note is where you explain what a column
-//! means without widening it or adding a legend sheet. Per-row notes would
-//! need row indices and a different shape, and nothing has asked for them.
+//! `notes` is keyed by column name and lands on that column's header, where
+//! you explain what a column means without widening it or adding a legend
+//! sheet. `note_columns` maps a column to another that holds each row's note
+//! text, which is read but not written as a column.
 //!
 //! A note survives constant-memory mode. It is stored
 //! beside the cell data because it feeds the `<row>` span attributes, and
@@ -143,6 +144,13 @@ impl NoteColumns {
             );
             out.push(pair);
         }
+        // A note column is left out of the sheet, so it cannot carry notes.
+        if let Some((_, source)) = out.iter().find(|(_, s)| out.iter().any(|(t, _)| t == s)) {
+            return Err(value_err(format!(
+                "note_columns: '{source}' holds notes, so it is not written and cannot have \
+                 notes of its own"
+            )));
+        }
         Ok(NoteColumns(out))
     }
 
@@ -183,7 +191,10 @@ pub fn insert_py(
     col: u16,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    if value.is_none() || value.extract::<f64>().is_ok_and(f64::is_nan) {
+    if value.is_none()
+        || value.extract::<f64>().is_ok_and(f64::is_nan)
+        || crate::helpers::is_pandas_missing(value)?
+    {
         return Ok(());
     }
     insert_text(worksheet, row, col, &value.str()?.to_cow()?)

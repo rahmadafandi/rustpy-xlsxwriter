@@ -113,9 +113,11 @@ on a full disk say, the file that was there before is still there, and no
 temporary is left behind; before, it was left truncated. A mistake in the data,
 such as a table name used twice, is caught before anything is written at all.
 
-The replacement keeps the old file's permissions but not its inode, so a hard
-link to it still points at the old content. A symlink is followed rather than
-replaced, and a FIFO is written through directly, both as before.
+The replacement keeps the old file's permissions. A symlink is followed rather
+than replaced, and a FIFO, a hard-linked file, a file you may not write and one
+owned by another user or group are written through directly, as before: a
+rename would leave the other links on the old content, replace a read-only file
+that should raise `PermissionError`, and hand someone else's file to you.
 
 ## Compression level
 

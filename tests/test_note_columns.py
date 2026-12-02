@@ -50,9 +50,9 @@ def test_records_path_writes_non_text_as_its_str():
     assert sheet["A3"].comment is None
 
 
-def test_a_missing_note_column_is_an_error():
+def test_a_missing_note_column_is_an_error_in_a_dataframe():
     with pytest.raises(ValueError, match="note_columns: 'why' is not in the data"):
-        write_worksheet([{"price": 1}], io.BytesIO(), note_columns={"price": "why"})
+        write_worksheet(pl.DataFrame({"price": [1]}), io.BytesIO(), note_columns={"price": "why"})
 
 
 def test_an_unknown_target_warns():
@@ -71,3 +71,49 @@ def test_fast_excel_passes_it_per_sheet():
     FastExcel(buf).sheet("S", ROWS, note_columns={"price": "why"}).save()
     buf.seek(0)
     assert openpyxl.load_workbook(buf)["S"]["B5"].comment.text == "rush order"
+
+
+def test_a_key_outside_the_header_still_raises_with_note_columns():
+    rows = [{"a": 1, "why": "x"}, {"a": 2, "b": 3, "why": "y"}]
+    with pytest.raises(ValueError, match="record 1: no column 'b'"):
+        write_worksheet(rows, io.BytesIO(), note_columns={"a": "why"})
+
+
+def test_a_note_column_the_first_record_leaves_out_is_no_note():
+    sheet = _sheet([{"item": "a", "price": 1}, {"item": "b", "price": 2, "why": "rush"}])
+    assert [c.value for c in sheet[1]] == ["item", "price"]
+    assert sheet.cell(2, 2).comment is None
+    assert sheet.cell(3, 2).comment.text == "rush"
+
+
+@pytest.mark.parametrize("missing", [pd.NA, pd.NaT], ids=["NA", "NaT"])
+def test_pandas_missing_markers_are_no_note(missing):
+    frame = pd.DataFrame({"price": [1, 2], "why": ["x", missing]}, dtype=object)
+    sheet = _sheet(frame)
+    assert sheet.cell(2, 1).comment.text == "x"
+    assert sheet.cell(3, 1).comment is None
+
+
+def test_a_categorical_note_column_is_text():
+    frame = pl.DataFrame({"price": [1, 2], "why": pl.Series(["a", None], dtype=pl.Categorical)})
+    sheet = _sheet(frame)
+    assert sheet.cell(2, 1).comment.text == "a"
+    assert sheet.cell(3, 1).comment is None
+
+
+def test_a_non_text_note_column_is_refused_before_any_row():
+    frame = pl.DataFrame({"price": [1, 2], "why": [1, 2]})
+    with pytest.raises(ValueError, match="'why' must be a text column"):
+        _sheet(frame)
+
+
+def test_an_all_none_note_column_is_no_notes():
+    sheet = _sheet(pd.DataFrame({"price": [1, 2], "why": [None, None]}))
+    assert [c.value for c in sheet[1]] == ["price"]
+    assert sheet.cell(2, 1).comment is None and sheet.cell(3, 1).comment is None
+
+
+@pytest.mark.parametrize("spec", [{"price": "price"}, {"price": "why", "why": "item"}])
+def test_a_note_column_cannot_have_notes_itself(spec):
+    with pytest.raises(ValueError, match="holds notes, so it is not written"):
+        write_worksheet(ROWS, io.BytesIO(), note_columns=spec)

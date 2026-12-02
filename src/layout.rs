@@ -119,20 +119,8 @@ impl SheetLayout {
         self.images.apply(worksheet)?;
         self.textboxes.apply(worksheet)?;
         self.buttons.apply(worksheet)?;
-        // Merges and the cells above the data both write rows, which
-        // constant-memory mode takes only in order, so they go in by row.
-        let mut merges: Vec<_> = self.merges.iter().collect();
-        merges.sort_by_key(|m| m.0);
-        let mut done = 0;
-        for (r1, c1, r2, c2, value, fmt) in merges {
-            self.cells.apply(worksheet, done..*r1)?;
-            done = done.max(*r1);
-            let blank = Format::new();
-            worksheet
-                .merge_range(*r1, *c1, *r2, *c2, value, fmt.as_ref().unwrap_or(&blank))
-                .map_err(xlsx_err)?;
-        }
-        self.cells.apply(worksheet, done..self.first_data_row())?;
+        // Row options before any row is written: constant-memory mode
+        // reads them when it flushes a row, which writing a later one does.
         // Height before format: `set_row_format` on a row with no stored
         // options would otherwise reset the height back to the default.
         for (row, height) in &self.row_heights {
@@ -141,6 +129,21 @@ impl SheetLayout {
         for (row, fmt) in &self.row_formats {
             worksheet.set_row_format(*row, fmt).map_err(xlsx_err)?;
         }
+        // Merges and the cells above the data both write rows, which
+        // constant-memory mode takes only in order, so they go in by row.
+        let mut merges: Vec<_> = self.merges.iter().collect();
+        merges.sort_by_key(|m| m.0);
+        let mut done = 0;
+        for (r1, c1, r2, c2, value, fmt) in merges {
+            self.cells.apply(worksheet, done..*r1, self.reps())?;
+            done = done.max(*r1);
+            let blank = Format::new();
+            worksheet
+                .merge_range(*r1, *c1, *r2, *c2, value, fmt.as_ref().unwrap_or(&blank))
+                .map_err(xlsx_err)?;
+        }
+        self.cells
+            .apply(worksheet, done..self.first_data_row(), self.reps())?;
         Ok(())
     }
 
@@ -196,6 +199,13 @@ impl SheetLayout {
         }
     }
 
+    /// The last row the data block takes, its totals row included. The
+    /// header row when there is no data.
+    pub fn last_block_row(&self, data_rows: u32) -> u32 {
+        let body = self.body_rows(data_rows);
+        self.header_row + body + u32::from(self.has_totals() && body > 0)
+    }
+
     fn has_totals(&self) -> bool {
         !self.totals.is_empty() || self.totals_label.is_some()
     }
@@ -228,7 +238,8 @@ impl SheetLayout {
         headers: &[String],
         data_rows: u32,
     ) -> PyResult<()> {
-        let Some(table) = &self.table else {
+        // No columns, no table: like the autofilter, skipped on empty data.
+        let Some(table) = self.table.as_ref().filter(|_| !headers.is_empty()) else {
             return Ok(());
         };
         if headers.iter().any(|h| h.is_empty()) {

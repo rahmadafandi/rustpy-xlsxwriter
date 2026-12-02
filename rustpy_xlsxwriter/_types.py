@@ -21,8 +21,13 @@ if TYPE_CHECKING:
     from .rustpy_xlsxwriter import Format, RichText
 
 __all__ = [
+    "Button",
+    "CellSpec",
     "Chart",
+    "ChartErrorBars",
     "ChartSeries",
+    "ChartTrendline",
+    "Chartsheet",
     "ConditionalRule",
     "DataValidation",
     "DocProperties",
@@ -38,6 +43,7 @@ __all__ = [
     "Sparkline",
     "FilterRule",
     "TableOptions",
+    "Textbox",
 ]
 
 
@@ -407,7 +413,6 @@ Cells = Dict[
     Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None, CellSpec],
 ]
 """Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
-"""Images anchored to a cell."""
 
 Charts = List[Chart]
 """Charts anchored to a cell."""
