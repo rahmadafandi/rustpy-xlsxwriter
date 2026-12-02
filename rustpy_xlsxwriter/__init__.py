@@ -527,7 +527,16 @@ class FastExcel:
                 (``top``/``bottom``/``top_percent``/``bottom_percent`` with
                 ``value``, default top 10), ``average``
                 (``above``/``below``/``equal_or_above``/``equal_or_below``),
-                and ``duplicate``/``unique``.
+                ``duplicate``/``unique``, ``icon_set`` (``icons`` such as
+                ``3_arrows``, with optional ``thresholds``,
+                ``threshold_type``, ``reverse``, ``icons_only``),
+                ``blank``/``no_blanks``/``error``/``no_errors`` (``format``),
+                ``formula`` (``value`` relative to the first data cell, plus
+                ``format``) and ``date`` (``criteria`` such as
+                ``last_7_days`` or ``this_month``, plus ``format``). A
+                ``data_bar`` also takes ``border_color``, ``negative_color``,
+                ``negative_border_color``, ``axis_color``, ``axis_position``,
+                ``direction``, ``solid``, ``border`` and ``classic``.
 
                 Rules cover the column's data rows only — never the header —
                 and the range follows the rows actually written, so no manual

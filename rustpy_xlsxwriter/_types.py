@@ -257,7 +257,7 @@ class ConditionalRule(TypedDict, total=False):
 
     type: str
     criteria: str
-    value: float
+    value: Union[float, str]
     min: float
     max: float
     format: "Format"
@@ -266,6 +266,20 @@ class ConditionalRule(TypedDict, total=False):
     min_color: str
     mid_color: str
     max_color: str
+    border_color: str
+    negative_color: str
+    negative_border_color: str
+    axis_color: str
+    axis_position: str
+    direction: str
+    solid: bool
+    border: bool
+    classic: bool
+    icons: str
+    thresholds: List[Union[float, str]]
+    threshold_type: str
+    reverse: bool
+    icons_only: bool
 
 
 # ---------------------------------------------------------------------------

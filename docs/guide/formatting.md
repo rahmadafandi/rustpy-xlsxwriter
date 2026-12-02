@@ -176,13 +176,59 @@ write_worksheet(
 )
 ```
 
-Types: `cell`, `data_bar`, `2_color_scale`, `3_color_scale`, `text`, `top`,
-`average`, `duplicate`, `unique`. Pass a list to stack several on one column:
+Types: `cell`, `data_bar`, `2_color_scale`, `3_color_scale`, `icon_set`,
+`text`, `top`, `average`, `duplicate`, `unique`, `blank`, `no_blanks`, `error`,
+`no_errors`, `formula` and `date`. Pass a list to stack several on one column:
 
 ```python
 conditional_formats={"score": [{"type": "data_bar"},
                                {"type": "top", "value": 3, "format": gold}]}
 ```
+
+### Icon sets
+
+```python
+conditional_formats={
+    "score": {"type": "icon_set", "icons": "3_traffic_lights"},
+    "growth": {"type": "icon_set", "icons": "3_arrows",
+               "thresholds": [0, 10], "threshold_type": "number"},
+}
+```
+
+`icons` names the set the way Excel's menu does: `3_arrows`, `3_flags`,
+`3_traffic_lights`, `3_stars`, `4_arrows`, `4_red_to_black`, `5_arrows`,
+`5_quadrants` and the rest, spelled with or without underscores. Without
+`thresholds` the icons split the range into equal percent bands, as Excel does.
+`thresholds` gives the value where each icon after the first begins, so a
+three-icon set takes two; above, growth under 0 gets the down arrow, 0 to 10 the
+sideways one, and 10 or more the up arrow. `threshold_type` is `percent` (the
+default), `number`, `percentile` or `formula`. `reverse` flips the icon order,
+and `icons_only` hides the numbers.
+
+### Blanks, errors, formulas and dates
+
+```python
+conditional_formats={
+    "email":   {"type": "blank", "format": red},
+    "ratio":   {"type": "error", "format": grey},
+    "name":    {"type": "formula", "value": "=$C2<0", "format": red},
+    "due":     {"type": "date", "criteria": "last_7_days", "format": bold},
+}
+```
+
+A `formula` rule is written for the column's first data cell and Excel shifts
+it down the rows, so `$C2` means "column C on this row" for every row. A
+`date` rule's criteria are `yesterday`, `today`, `tomorrow`, `last_7_days`,
+`last_week`, `this_week`, `next_week`, `last_month`, `this_month` and
+`next_month`, measured from the day the file is opened.
+
+### Data bar styling
+
+A `data_bar` takes `color`, `border_color`, `negative_color`,
+`negative_border_color`, `axis_color`, `axis_position` (`automatic`,
+`midpoint`, `none`), `direction` (`context`, `left_to_right`,
+`right_to_left`), `solid` for a flat fill instead of a gradient, `border=False`,
+`bar_only` to hide the number, and `classic` for the Excel 2007 look.
 
 An unknown column warns and is skipped — a rule that cannot be placed costs
 shading, not the export. An unknown type or criteria raises, since that is a

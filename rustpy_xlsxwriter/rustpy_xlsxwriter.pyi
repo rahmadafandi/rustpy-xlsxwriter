@@ -284,9 +284,19 @@ def write_worksheet(
             - ``cell`` — ``criteria`` (``==``, ``!=``, ``>``, ``>=``, ``<``,
               ``<=``, ``between``, ``not_between``) plus ``value``, or ``min``
               and ``max`` for the two range criteria, and a ``format``
-            - ``data_bar`` — optional ``color`` and ``bar_only``
+            - ``data_bar`` — optional ``color``, ``bar_only``,
+              ``border_color``, ``negative_color``,
+              ``negative_border_color``, ``axis_color``, ``axis_position``
+              (``automatic``, ``midpoint``, ``none``), ``direction``
+              (``context``, ``left_to_right``, ``right_to_left``),
+              ``solid``, ``border`` and ``classic``
             - ``2_color_scale`` / ``3_color_scale`` — optional ``min_color``,
               ``mid_color``, ``max_color``
+            - ``icon_set`` — ``icons`` (``3_arrows``, ``3_traffic_lights``,
+              ``3_flags``, ``4_arrows``, ``5_quadrants``...), optional
+              ``thresholds`` (one per icon after the first),
+              ``threshold_type`` (``percent``, ``number``, ``percentile``,
+              ``formula``), ``reverse`` and ``icons_only``
             - ``text`` — ``criteria`` (``contains``, ``does_not_contain``,
               ``begins_with``, ``ends_with``), ``value``, ``format``
             - ``top`` — ``criteria`` (``top``, ``bottom``, ``top_percent``,
@@ -294,6 +304,14 @@ def write_worksheet(
             - ``average`` — ``criteria`` (``above``, ``below``,
               ``equal_or_above``, ``equal_or_below``)
             - ``duplicate`` / ``unique``
+            - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
+              ``format``
+            - ``formula`` — ``value``, a formula relative to the column's
+              first data cell (``"=$A2<0"``), and ``format``
+            - ``date`` — ``criteria`` (``yesterday``, ``today``,
+              ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
+              ``next_week``, ``last_month``, ``this_month``,
+              ``next_month``) and ``format``
 
             Rules cover the column's data rows only, never the header, and the
             range follows the rows actually written. An unknown column warns
@@ -552,9 +570,19 @@ def write_worksheets(
             - ``cell`` — ``criteria`` (``==``, ``!=``, ``>``, ``>=``, ``<``,
               ``<=``, ``between``, ``not_between``) plus ``value``, or ``min``
               and ``max`` for the two range criteria, and a ``format``
-            - ``data_bar`` — optional ``color`` and ``bar_only``
+            - ``data_bar`` — optional ``color``, ``bar_only``,
+              ``border_color``, ``negative_color``,
+              ``negative_border_color``, ``axis_color``, ``axis_position``
+              (``automatic``, ``midpoint``, ``none``), ``direction``
+              (``context``, ``left_to_right``, ``right_to_left``),
+              ``solid``, ``border`` and ``classic``
             - ``2_color_scale`` / ``3_color_scale`` — optional ``min_color``,
               ``mid_color``, ``max_color``
+            - ``icon_set`` — ``icons`` (``3_arrows``, ``3_traffic_lights``,
+              ``3_flags``, ``4_arrows``, ``5_quadrants``...), optional
+              ``thresholds`` (one per icon after the first),
+              ``threshold_type`` (``percent``, ``number``, ``percentile``,
+              ``formula``), ``reverse`` and ``icons_only``
             - ``text`` — ``criteria`` (``contains``, ``does_not_contain``,
               ``begins_with``, ``ends_with``), ``value``, ``format``
             - ``top`` — ``criteria`` (``top``, ``bottom``, ``top_percent``,
@@ -562,6 +590,14 @@ def write_worksheets(
             - ``average`` — ``criteria`` (``above``, ``below``,
               ``equal_or_above``, ``equal_or_below``)
             - ``duplicate`` / ``unique``
+            - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
+              ``format``
+            - ``formula`` — ``value``, a formula relative to the column's
+              first data cell (``"=$A2<0"``), and ``format``
+            - ``date`` — ``criteria`` (``yesterday``, ``today``,
+              ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
+              ``next_week``, ``last_month``, ``this_month``,
+              ``next_month``) and ``format``
 
             Rules cover the column's data rows only, never the header, and the
             range follows the rows actually written. An unknown column warns
