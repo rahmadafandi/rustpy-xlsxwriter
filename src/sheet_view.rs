@@ -5,7 +5,7 @@
 //! next to `margins`, which reads like a mistake.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::types::PyDict;
 use rust_xlsxwriter::{Color, Workbook, Worksheet};
 
 use crate::format::parse_color;
@@ -41,7 +41,7 @@ impl SheetView {
             .map_err(|_| value_err("sheet_view must be a dict".to_string()))?;
 
         for (key, value) in map.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "sheet_view")?;
             match name.as_str() {
                 "tab_color" => {
                     view.tab_color = Some(parse_color(&extract_as::<String>(
@@ -134,6 +134,8 @@ pub fn activate_first_visible(
         .position(|s| selected.contains(&s.name()))
         .or_else(|| sheets.iter().position(|s| !hidden.contains(&s.name())));
     match target {
+        // No sheets at all: the crate adds a blank one when it saves.
+        None if sheets.is_empty() => Ok(()),
         Some(0) => Ok(()),
         Some(index) => {
             sheets[index].set_active(true);

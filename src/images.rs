@@ -116,8 +116,9 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
         }
     }
 
-    let row = opt(map, "row")?.unwrap_or(0);
-    let col = opt(map, "col")?.unwrap_or(0);
+    let at = format!("images[{index}]");
+    let row = crate::options::opt_at(map, "row", &at)?.unwrap_or(0);
+    let col = crate::options::opt_at(map, "col", &at)?.unwrap_or(0);
     // A fitted image is checked against its cell in `apply`, once the cell's
     // size is final.
     let size = |px: f64, dpi: f64, s: Option<f64>| px * s.unwrap_or(1.0) * 96.0 / dpi;

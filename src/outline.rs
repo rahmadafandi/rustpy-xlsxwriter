@@ -46,7 +46,7 @@ fn group_parts<'py>(
         ))
     })?;
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = crate::options::key_str(&key, "outline")?;
         if !["from", "to", "collapsed"].contains(&name.as_str()) {
             return Err(value_err(format!(
                 "outline: unknown key '{name}' in a '{what}' group \
@@ -105,7 +105,7 @@ impl Outline {
             .map_err(|_| value_err("outline must be a dict".to_string()))?;
 
         for (key, value) in map.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "outline")?;
             match name.as_str() {
                 "rows" => {
                     for item in groups(&value, "rows")? {

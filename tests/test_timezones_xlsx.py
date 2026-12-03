@@ -291,3 +291,45 @@ def test_labels_that_compare_equal_but_print_differently(tmp_path):
     df.columns = [1, "1"]
     with pytest.raises(ValueError, match="two columns named '1'"):
         _values(tmp_path, df)
+
+
+# pyarrow types an object column from its first value; a later value of
+# another kind has to reach the column-by-column writer, not be converted.
+def _first_column(data):
+    import openpyxl
+
+    buf = io.BytesIO()
+    write_worksheet(data, buf)
+    return [c.value for c in openpyxl.load_workbook(buf).active["A"]][1:]
+
+
+def test_datetime_after_date_in_object_column_keeps_its_time():
+    import pandas as pd
+
+    vals = [dt.date(2020, 1, 1), None, dt.datetime(2020, 1, 1, 5, 30)]
+    for col in (vals, pd.Categorical(vals)):
+        df = pd.DataFrame({"a": col})
+        assert _first_column(df)[2] == dt.datetime(2020, 1, 1, 5, 30)
+
+
+def test_aware_after_naive_in_object_column_keeps_its_wall_clock():
+    import pandas as pd
+
+    tz7 = dt.timezone(dt.timedelta(hours=7))
+    vals = [dt.datetime(2020, 1, 1, 1), dt.datetime(2020, 1, 1, 2, tzinfo=tz7)]
+    df = pd.DataFrame({"a": vals})
+    assert _first_column(df) == _first_column(df.to_dict("records"))
+    assert _first_column(df)[1] == dt.datetime(2020, 1, 1, 2)
+
+
+def test_aware_arrow_dtype_column_writes_its_wall_clock():
+    import pandas as pd
+
+    pytest.importorskip("pyarrow")
+    s = pd.Series(pd.to_datetime(["2024-01-01 12:00", None]).tz_localize("UTC")).dt.tz_convert(
+        "Asia/Jakarta"
+    )
+    col = s.astype("timestamp[us, tz=Asia/Jakarta][pyarrow]")
+    for c in (col, pd.Categorical(col)):
+        got = _first_column(pd.DataFrame({"t": c}))
+        assert got[0] == dt.datetime(2024, 1, 1, 19)

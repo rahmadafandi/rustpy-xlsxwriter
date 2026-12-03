@@ -766,9 +766,10 @@ fn emit_shifted(
         crate::helpers::WRONG_YEAR_NOTE
     };
     let year = crate::helpers::true_year(dt.as_any(), dt.get_year())?;
-    // Past 9999 `replace` cannot move it back into range, and the Arrow path
-    // refuses such a value by its own year too.
-    if year > 9999 {
+    // Past 9999 a naive value has no output, as on the Arrow path. With
+    // `utc` the year it is written in decides; `replace` reaches it from
+    // 400 years back.
+    if year > 9999 && !(utc && year < 10400) {
         let iso = crate::helpers::iso_text(dt.as_any());
         return Err(crate::helpers::iso_range_err(loc, &iso, note));
     }
@@ -812,7 +813,8 @@ fn emit_time(output: &mut Vec<u8>, t: &Bound<PyTime>) -> PyResult<()> {
     Ok(())
 }
 
-/// Append `+HH:MM` (with `:SS` when the offset has seconds) for the result of
+/// Append `+HH:MM` (with `:SS` when the offset has seconds, and `.ffffff` when
+/// it has microseconds) for the result of
 /// `utcoffset()`. `None` — a tzinfo that declines to give an offset — adds
 /// nothing, which is also what `isoformat()` does.
 fn emit_utc_offset(output: &mut Vec<u8>, offset: &Bound<PyAny>) -> PyResult<()> {
@@ -820,7 +822,26 @@ fn emit_utc_offset(output: &mut Vec<u8>, offset: &Bound<PyAny>) -> PyResult<()> 
         return Ok(());
     };
     let total = i64::from(delta.get_days()) * 86_400 + i64::from(delta.get_seconds());
-    crate::helpers::write_iso_offset(output, total);
+    let micros = delta.get_microseconds();
+    if micros == 0 {
+        crate::helpers::write_iso_offset(output, total);
+    } else {
+        // `+01:00:00.000005`, as `isoformat()` writes it.
+        let all = total * 1_000_000 + i64::from(micros);
+        output.push(if all < 0 { b'-' } else { b'+' });
+        let abs = all.unsigned_abs();
+        let secs = (abs / 1_000_000) as u32;
+        output.extend_from_slice(
+            format!(
+                "{:02}:{:02}:{:02}.{:06}",
+                secs / 3600,
+                secs % 3600 / 60,
+                secs % 60,
+                abs % 1_000_000
+            )
+            .as_bytes(),
+        );
+    }
     Ok(())
 }
 

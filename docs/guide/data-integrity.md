@@ -97,7 +97,11 @@ exact digits matter in xlsx, pass the text instead: `str(value)`.
 CSV is text, so nothing has to be lost there. A `Decimal` is written as its
 own text, which `Decimal(text)` reads back exactly, trailing zeros and
 exponent included. A DataFrame decimal column is written with as many
-fractional digits as its scale:
+fractional digits as its scale. That includes a pandas object column of
+`Decimal` values, which pyarrow gives the largest scale among them:
+`[Decimal("1.10"), Decimal("2.5"), Decimal("1E+2")]` is written `1.10`,
+`2.50` and `100.00`, and `-0.00` loses its sign. Pass a list of dicts for each value's own
+text:
 
 ```python
 write_csv([{"price": Decimal("1.10")}], "out.csv")            # price\n1.10

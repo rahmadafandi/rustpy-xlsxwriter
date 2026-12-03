@@ -170,3 +170,20 @@ class TestPolarsStyling:
         assert ws.cell(2, 1).font.bold is True
         assert ws.cell(2, 2).font.bold is not True
         wb.close()
+
+
+def test_polars_object_column_is_written_like_a_pandas_object_column():
+    # Never exported: the export holds opaque bytes, and aborts on old polars.
+    from rustpy_xlsxwriter import write_csv, write_worksheet
+
+    class Thing:
+        def __str__(self):
+            return "thing"
+
+    df = pl.DataFrame({"o": pl.Series([Thing()], dtype=pl.Object)})
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    assert openpyxl.load_workbook(buf).active["A2"].value == "thing"
+    buf = io.BytesIO()
+    write_csv(df, buf)
+    assert buf.getvalue() == b"o\nthing\n"

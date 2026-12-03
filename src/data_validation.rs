@@ -340,7 +340,7 @@ impl DataValidations {
         })?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = crate::options::key_str(&key, "data_validations")?;
             let rule = value.cast::<PyDict>().map_err(|_| {
                 value_err(format!(
                     "data_validations: the rule for '{column}' must be a dict"

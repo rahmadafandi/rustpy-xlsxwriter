@@ -103,6 +103,14 @@ impl SheetLayout {
 }
 
 impl SheetLayout {
+    /// The `row_formats` entry for `row`.
+    pub fn row_format(&self, row: u32) -> Option<&Format> {
+        self.row_formats
+            .iter()
+            .find(|(r, _)| *r == row)
+            .map(|(_, f)| f)
+    }
+
     /// First data row.
     pub fn first_data_row(&self) -> u32 {
         self.header_row + 1
@@ -209,6 +217,7 @@ impl SheetLayout {
             blanks,
             text,
             reps,
+            shows_blanks,
         } in &self.filters
         {
             let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
@@ -243,6 +252,15 @@ impl SheetLayout {
                      compare with a number (not a numeric string) by ==, !=, <, <=, > or >=, \
                      pick blanks with a list \
                      holding None, or use autofilter=True"
+                )));
+            }
+            if *shows_blanks && self.unfilterable.has_blanks(col) {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' has blank cells, which Excel shows under this \
+                     condition, but the file would open with their rows hidden: rows are \
+                     hidden when the file is written, and that never matches a blank cell \
+                     against a condition. Give the blanks a value (na_rep sets one for \
+                     missing values), list the values to show instead, or use autofilter=True"
                 )));
             }
             worksheet
@@ -382,6 +400,11 @@ name it Column1 and the header cell would no longer match"
 
         let warnings = py.import("warnings")?;
         let mut used_first_column = false;
+        // A cell's own format replaces its row's, so the row's goes into it.
+        let totals_fmt = self
+            .totals_format
+            .as_ref()
+            .map(|f| crate::helpers::with_row_format(f, self.row_format(row)));
 
         for (name, function) in &self.totals {
             let Some(col) = headers.iter().position(|h| h == name) else {
@@ -395,7 +418,7 @@ name it Column1 and the header cell would no longer match"
                 used_first_column = true;
             }
             let formula = self.total_formula(function, col as u16, name, data_rows);
-            match &self.totals_format {
+            match &totals_fmt {
                 Some(fmt) => worksheet
                     .write_formula_with_format(row, col as u16, formula.as_str(), fmt)
                     .map_err(xlsx_err)?,
@@ -413,7 +436,7 @@ drop one of them or move the aggregate to another column"
                         .into(),
                 ));
             }
-            match &self.totals_format {
+            match &totals_fmt {
                 Some(fmt) => worksheet
                     .write_string_with_format(row, 0, label, fmt)
                     .map_err(xlsx_err)?,
@@ -441,6 +464,11 @@ fn row_keyed<T>(
         let row: u32 = key
             .extract()
             .map_err(|_| value_err(format!("{what}: row index must be a non-negative int")))?;
+        if row > 1_048_575 {
+            return Err(value_err(format!(
+                "{what}: row {row} is past Excel's last row (1048575, counted from 0)"
+            )));
+        }
         out.push((row, convert(row, &val)?));
     }
     out.sort_by_key(|(row, _)| *row);
@@ -478,11 +506,22 @@ pub fn resolve_layout(
     charts: Option<&Bound<'_, PyAny>>,
     table: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<SheetLayout> {
+    let buttons_off = table
+        .and_then(|t| t.cast::<PyDict>().ok())
+        .and_then(|d| d.get_item("autofilter").ok().flatten())
+        .is_some_and(|v| v.extract::<bool>().is_ok_and(|on| !on));
     let table = crate::table::parse(table)?;
     let crate::filter::Autofilter {
         on: autofilter,
         conditions: filters,
     } = crate::filter::parse(autofilter, na_text.as_deref(), inf_text.as_deref())?;
+    if table.is_some() && autofilter && buttons_off {
+        return Err(value_err(
+            "autofilter cannot go over a table, even one with its own filter buttons off; \
+drop autofilter"
+                .into(),
+        ));
+    }
     if table.is_some() && autofilter {
         return Err(value_err(
             "a table puts its own filter buttons on the header row, so autofilter would \

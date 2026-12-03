@@ -509,7 +509,7 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
     if TYPES.contains(&kind.as_str()) {
         let used = type_keys(&kind);
         for key in map.keys().iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "conditional_formats")?;
             if name != "type" && !used.contains(&name.as_str()) {
                 return Err(value_err(format!(
                     "conditional_formats: a '{kind}' rule does not use '{name}' (it takes {})",
@@ -639,7 +639,7 @@ impl ConditionalFormats {
         })?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = crate::options::key_str(&key, "conditional_formats")?;
             let parse_rule = |rule: &Bound<'_, PyDict>| {
                 parse_rule(rule).map_err(|e| crate::data_validation::in_column(e, &column))
             };

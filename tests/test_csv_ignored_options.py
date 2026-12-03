@@ -190,3 +190,12 @@ def test_an_empty_password_is_listed_as_ignored(tmp_path):
     """``password=""`` still protects an xlsx sheet, so CSV drops it."""
     with pytest.warns(UserWarning, match="ignores Excel-only options: password"):
         FastExcel(str(tmp_path / "p.csv"), password="").sheet("S", ROWS).save()
+
+
+def test_array_like_workbook_option_is_reported_not_crashed():
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [1]})
+    with pytest.warns(UserWarning, match="index_columns"):
+        FastExcel(io.BytesIO(), output_format="csv").format(index_columns=df.columns).sheet(
+            "S", df
+        ).save()

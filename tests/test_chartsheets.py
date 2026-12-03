@@ -127,3 +127,10 @@ def test_an_empty_source_says_it_has_no_data(rows):
     spec = {"source": "Sales", "type": "line", "series": ["q1"]}
     with pytest.raises(ValueError, match="sheet 'Sales' has no data rows to chart"):
         write_worksheets([("Sales", rows)], io.BytesIO(), chartsheets={"C": spec})
+
+
+def test_chartsheet_dict_with_source_is_refused():
+    with pytest.raises(ValueError, match="cannot hold source"):
+        FastExcel(io.BytesIO()).chartsheet(
+            "C", source="S", chart={"type": "line", "series": ["a"], "source": "X"}
+        )

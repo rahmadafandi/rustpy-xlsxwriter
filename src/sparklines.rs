@@ -171,7 +171,7 @@ impl Sparklines {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
+        if self.0.is_empty() {
             return Ok(());
         }
         let warnings = py.import("warnings")?;
@@ -201,6 +201,17 @@ impl Sparklines {
                     "sparklines on sheet '{sheet}': '{}' comes after '{}' in the data",
                     spark.from, spark.to
                 )));
+            }
+            if data_rows == 0 {
+                warnings.call_method1(
+                    "warn",
+                    (format!(
+                        "sparklines on sheet '{sheet}': the sheet has no data rows, '{}' \
+                         skipped",
+                        spark.column
+                    ),),
+                )?;
+                continue;
             }
 
             // A group takes the whole block — every data row by the span —

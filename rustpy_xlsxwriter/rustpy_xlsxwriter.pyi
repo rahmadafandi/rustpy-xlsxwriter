@@ -278,7 +278,9 @@ def write_worksheet(
             tuples. Must sit strictly above ``header_row``. ``value`` takes
             what a ``cells`` value does; ``None`` leaves the merge blank.
         row_heights: ``{row_index: height}`` in points, 0 to 409.
-        row_formats: ``{row_index: Format}`` applied to the whole row.
+        row_formats: ``{row_index: Format}`` applied to the whole row. A cell
+            with a format of its own (a header, a band, a number format)
+            gets the row's merged in, its own properties winning.
         banded_rows: Background colour shaded onto every other data row.
         autofilter: Add filter dropdowns over the header row and its data.
             ``True`` adds the buttons alone. A dict also filters, by column:
@@ -531,7 +533,8 @@ def write_worksheet(
             ``name``, ``equation`` and ``r_squared``; ``order`` or ``period`` on
             another type raises. Error bars: ``fixed`` (needs ``value``),
             ``percent``, ``std_dev``, ``std_err`` (no ``value``). A series on the
-            secondary axis is drawn against ``y2_axis``.
+            secondary axis is drawn against ``y2_axis``, which raises
+            ``ValueError`` when no series is on it.
 
             Types: ``area``, ``bar``, ``column``, ``line`` (each also with
             ``_stacked`` and ``_percent_stacked``), ``pie``, ``doughnut``,
@@ -594,9 +597,15 @@ def write_worksheet(
             memory.
 
     Raises:
-        ValueError: Invalid sheet name or unsupported data type.
-        TypeError: ``records`` is a pandas or polars object that is not a
-            DataFrame, such as a ``Series`` or a ``LazyFrame``.
+        ValueError: Invalid sheet name, an invalid option, or a value no cell
+            can hold (a duration, a complex number, binary data, a date
+            outside Excel's calendar).
+        TypeError: ``records`` is not a list of dicts, a DataFrame or an
+            Arrow table (a str, a dict, a numpy array, a record that is not a
+            dict), or is a pandas or polars object that is not a DataFrame,
+            such as a ``Series`` or a ``LazyFrame``.
+        RuntimeError: ``records`` is an Arrow stream that is not a table,
+            such as a ``pyarrow.ChunkedArray``.
         OSError: File system error while writing.
 
     Examples:
@@ -911,7 +920,8 @@ def write_worksheets(
             ``name``, ``equation`` and ``r_squared``; ``order`` or ``period`` on
             another type raises. Error bars: ``fixed`` (needs ``value``),
             ``percent``, ``std_dev``, ``std_err`` (no ``value``). A series on the
-            secondary axis is drawn against ``y2_axis``.
+            secondary axis is drawn against ``y2_axis``, which raises
+            ``ValueError`` when no series is on it.
 
             Types: ``area``, ``bar``, ``column``, ``line`` (each also with
             ``_stacked`` and ``_percent_stacked``), ``pie``, ``doughnut``,
@@ -981,11 +991,17 @@ def write_worksheets(
             without its chart would be an empty tab.
 
     Raises:
-        ValueError: Invalid sheet name or unsupported data type.
-        TypeError: A sheet's data is a pandas or polars object that is not a
-            DataFrame, such as a ``Series`` or a ``LazyFrame``.
+        ValueError: Invalid sheet name, an invalid option, or a value no cell
+            can hold (a duration, a complex number, binary data, a date
+            outside Excel's calendar).
+        TypeError: A sheet's data is not a list of dicts, a DataFrame or an
+            Arrow table (a str, a dict, a numpy array, a record that is not a
+            dict), or is a pandas or polars object that is not a DataFrame,
+            such as a ``Series`` or a ``LazyFrame``.
         RuntimeError: Two sheets (data or chart) share a name. Excel compares
-            names ignoring case, so ``"Sales"`` and ``"sales"`` clash.
+            names ignoring case, so ``"Sales"`` and ``"sales"`` clash. Also
+            a sheet's data that is an Arrow stream but not a table, such as a
+            ``pyarrow.ChunkedArray``.
         OSError: File system error while writing.
 
     Examples:
@@ -1023,7 +1039,8 @@ def write_csv(
             large the file, and replaced by a rename at the end — so a failed
             write leaves whatever was there untouched, and no reader sees a
             half-written export. A symlink, hard-linked or another user's
-            file, FIFO or device is written through directly instead; a
+            file, FIFO or device, and a file in a directory where no new file
+            can be created, is written through directly instead; a
             failure there empties a regular file and never unlinks the name. A
             buffer receives the whole file in a single ``write()`` call, so it
             is held in memory first.
@@ -1058,8 +1075,15 @@ def write_csv(
             ``-`` in front, matching Excel's own ``INF``/``-INF``.
 
     Raises:
-        TypeError: ``records`` is a pandas or polars object that is not a
-            DataFrame, such as a ``Series`` or a ``LazyFrame``.
+        ValueError: A value CSV cannot write (a duration, a complex number,
+            binary data, a year outside 0 to 9999).
+        TypeError: ``records`` is not a list of dicts, a DataFrame or an
+            Arrow table (a str, a dict, a numpy array, a record that is not a
+            dict), or is a pandas or polars object that is not a DataFrame,
+            such as a ``Series`` or a ``LazyFrame``.
+        RuntimeError: ``records`` is an Arrow stream that is not a table,
+            such as a ``pyarrow.ChunkedArray``.
+        OSError: File system error while writing.
 
     Examples:
         >>> write_csv([{"Name": "Alice", "Age": 30}], "out.csv")

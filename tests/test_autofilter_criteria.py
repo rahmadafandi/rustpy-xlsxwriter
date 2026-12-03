@@ -442,3 +442,68 @@ def test_an_empty_fallback_frame_refuses_like_arrow():
                   pd.DataFrame({"d": pd.Series([], dtype="datetime64[ns]")})):
         with pytest.raises(ValueError, match="dates, times or booleans"):
             _write(spec, rows=frame)
+
+
+# Excel shows a blank cell under a negative condition; the rows hidden at
+# write time never match one, so such a condition refuses a column with
+# blanks instead of opening with those rows hidden.
+NEGATIVE = [
+    {"criteria": "!=", "value": "closed"},
+    {"criteria": "does_not_contain", "value": "clo"},
+    {"criteria": "does_not_begin_with", "value": "c"},
+    {"criteria": "does_not_end_with", "value": "d"},
+]
+
+
+def _blank_sources():
+    import pandas as pd
+    import polars as pl
+
+    yield [{"status": "open"}, {"status": None}, {"status": "closed"}]
+    yield [{"status": "open", "n": 1}, {"n": 2}, {"status": "closed", "n": 3}]
+    yield [{"status": "open"}, {"status": ""}, {"status": "closed"}]
+    df = pd.DataFrame({"status": ["open", None, "closed"]})
+    yield df
+    yield df.astype(object)
+    yield pl.DataFrame({"status": ["open", None, "closed"]})
+
+
+@pytest.mark.parametrize("condition", NEGATIVE)
+def test_negative_condition_refuses_a_column_with_blanks(condition):
+    for data in _blank_sources():
+        with pytest.raises(ValueError, match="has blank cells"):
+            write_worksheet(data, io.BytesIO(), autofilter={"status": condition})
+
+
+def test_negative_condition_on_number_column_with_nan_refused():
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"n": [1.0, float("nan"), 3.0]})
+    with pytest.raises(ValueError, match="has blank cells"):
+        write_worksheet(df, io.BytesIO(), autofilter={"n": {"criteria": "!=", "value": 0}})
+
+
+def test_negative_condition_allowed_without_blanks_or_with_na_rep():
+    rows = [{"status": "open"}, {"status": None}, {"status": "closed"}]
+    cond = {"status": {"criteria": "!=", "value": "closed"}}
+    write_worksheet(rows[::2], io.BytesIO(), autofilter=cond)
+    buf = io.BytesIO()
+    write_worksheet(rows, buf, autofilter=cond, na_rep="n/a")
+    ws = openpyxl.load_workbook(buf).active
+    assert [ws.row_dimensions[r].hidden for r in (2, 3, 4)] == [False, False, True]
+
+
+def test_blank_matching_follows_and_or():
+    rows = [{"status": "open"}, {"status": None}]
+    neg = {"criteria": "!=", "value": "x"}
+    pos = {"criteria": "==", "value": "open"}
+    # Excel hides the blank under "!= x and == open": no mismatch.
+    write_worksheet(rows, io.BytesIO(), autofilter={"status": {**neg, "and": pos}})
+    with pytest.raises(ValueError, match="has blank cells"):
+        write_worksheet(rows, io.BytesIO(), autofilter={"status": {**pos, "or": neg}})
+    # Non-blanks hides blanks in Excel too.
+    write_worksheet(rows, io.BytesIO(), autofilter={"status": {"criteria": "!=", "value": " "}})
+
+
+def test_criteria_must_be_a_string():
+    with pytest.raises(ValueError, match="criteria for 'a' must be a string"):
+        write_worksheet([{"a": 1}], io.BytesIO(), autofilter={"a": {"criteria": 1, "value": 2}})

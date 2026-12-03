@@ -76,3 +76,13 @@ class TestWriteMultiSheet:
         assert [c.value for c in wb["general"][1]] == ["a", "b"]
         assert [c.value for c in wb["Other"][1]] == ["a"]
         wb.close()
+
+
+def test_write_worksheets_with_no_sheets_writes_a_blank_workbook():
+    import io
+
+    from rustpy_xlsxwriter import write_worksheets
+
+    buf = io.BytesIO()
+    write_worksheets([], buf)
+    assert openpyxl.load_workbook(buf).sheetnames == ["Sheet1"]

@@ -71,7 +71,7 @@ pub fn apply_properties(workbook: &mut Workbook, map: Option<&Bound<'_, PyDict>>
 
     if let Some(custom) = opt::<Bound<'_, PyDict>>(map, "custom")? {
         for (name, value) in custom.iter() {
-            let name: String = name.extract()?;
+            let name = crate::options::key_str(&name, "properties['custom']")?;
             if name.is_empty() {
                 return Err(value_err(
                     "properties: a custom property needs a name, not ''".to_string(),
@@ -226,8 +226,8 @@ pub fn apply_defined_names(
 ) -> PyResult<()> {
     let Some(map) = map else { return Ok(()) };
     for (name, formula) in map.iter() {
-        let name: String = name.extract()?;
-        let formula: String = formula.extract()?;
+        let name = crate::options::key_str(&name, "defined_names")?;
+        let formula: String = crate::options::extract_as(&formula, &name, "defined_names")?;
         workbook
             .define_name(name, &formula)
             .map_err(|e| value_err(format!("defined_names: {e}")))?;

@@ -237,9 +237,11 @@ pub fn aware_timestamp_columns(
 }
 
 /// Check the pandas object columns pyarrow exports wrongly: a `Timestamp`
-/// outside the years 1 to 9999 (from its placeholder year, 1971 or 1972) and
-/// a `datetime64` with a unit multiplier. A year below 0 or past 9999 is
-/// refused with `err`, as the object paths refuse it. `Ok(true)` asks the
+/// outside the years 1 to 9999 (from its placeholder year, 1971 or 1972), a
+/// `datetime64` with a unit multiplier, and a value of another kind than the
+/// one pyarrow picked from the column's first value (a datetime in a date
+/// column, naive and aware values mixed, an aware time). A naive year below 0
+/// or past 9999 is refused with `err`, as the object paths refuse it. `Ok(true)` asks the
 /// caller to write the frame column by column instead, which handles the
 /// rest. Only object columns are read, in Python, by
 /// `_timezones.misread_timestamp`.
@@ -250,19 +252,22 @@ pub fn check_object_timestamps(
     err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
 ) -> PyResult<bool> {
     let fields = schema.fields();
-    let temporal = |i: &usize| {
-        let dt = match fields[*i].data_type() {
+    let kind = |i: usize| {
+        let dt = match fields[i].data_type() {
             DataType::Dictionary(_, v) => v.as_ref(),
             dt => dt,
         };
-        matches!(
-            dt,
-            DataType::Timestamp(..) | DataType::Date32 | DataType::Date64
-        )
+        match dt {
+            DataType::Timestamp(_, None) => Some((i, "naive")),
+            DataType::Timestamp(_, Some(_)) => Some((i, "aware")),
+            DataType::Date32 | DataType::Date64 => Some((i, "date")),
+            DataType::Time32(_) | DataType::Time64(_) => Some((i, "time")),
+            _ => None,
+        }
     };
-    let positions: Vec<usize> = match indices {
-        Some(ix) => ix.iter().copied().filter(temporal).collect(),
-        None => (0..fields.len()).filter(temporal).collect(),
+    let positions: Vec<(usize, &str)> = match indices {
+        Some(ix) => ix.iter().filter_map(|&i| kind(i)).collect(),
+        None => (0..fields.len()).filter_map(kind).collect(),
     };
     if positions.is_empty() {
         return Ok(false);
@@ -533,6 +538,36 @@ fn mark_numbers(cols: &[Col], num_rows: usize, unfilterable: &crate::filter::Unf
     }
 }
 
+/// Mark the columns of a batch that get a blank cell: a null with a blank
+/// `na_rep`, a NaN or infinity whose text is blank, or an empty string.
+fn mark_blanks(
+    cols: &[Col],
+    num_rows: usize,
+    unfilterable: &crate::filter::Unfilterable,
+    reps: crate::helpers::NumReps<'_>,
+) {
+    let na_blank = reps.na_text().is_empty();
+    let blank_num = |f: f64| !f.is_finite() && reps.text_for(f).is_none_or(|t| t.is_empty());
+    for (c, col) in cols.iter().enumerate() {
+        if unfilterable.has_blanks(c) {
+            continue;
+        }
+        let v = &col.values;
+        let blank = |r: usize| match col.at(r) {
+            None => na_blank,
+            Some(i) => match col.kind {
+                ColKind::Float16 => blank_num(v.as_primitive::<Float16Type>().value(i).to_f64()),
+                ColKind::Float32 => blank_num(f64::from(v.as_primitive::<Float32Type>().value(i))),
+                ColKind::Float64 => blank_num(v.as_primitive::<Float64Type>().value(i)),
+                _ => col.str_at(i).is_some_and(str::is_empty),
+            },
+        };
+        if (0..num_rows).any(blank) {
+            unfilterable.mark_blank(c as u16);
+        }
+    }
+}
+
 /// Write an Arrow `RecordBatch` starting at `start_row`.
 /// Column types are classified once; each cell dispatches on the cached kind.
 ///
@@ -567,6 +602,7 @@ pub fn write_arrow_batch(
     let banding = layout.band_color.is_some();
     if layout.unfilterable.on() {
         mark_numbers(&cols, num_rows, &layout.unfilterable);
+        mark_blanks(&cols, num_rows, &layout.unfilterable, layout.reps());
     }
 
     for row in 0..num_rows {
@@ -581,6 +617,15 @@ pub fn write_arrow_batch(
             &banded_cols
         } else {
             &plain_cols
+        };
+        let (merged, merged_cols);
+        let (pal, overrides) = match layout.row_format(row_u32) {
+            Some(row_fmt) => {
+                merged = pal.with_row_format(row_fmt);
+                merged_cols = (0..num_cols).map(|c| merged.col(c)).collect::<Vec<_>>();
+                (&merged, &merged_cols)
+            }
+            None => (pal, overrides),
         };
         // On a band row this carries the fill for cells that would otherwise
         // be written unformatted.

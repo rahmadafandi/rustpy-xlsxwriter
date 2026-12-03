@@ -124,7 +124,7 @@ under_header = Format().set_border_bottom("thin")
 | `header_row` | 0-based row for headers; data starts on the next row |
 | `merge_ranges` | `(first_row, first_col, last_row, last_col, value[, format])`; `value` takes what a `cells` value does, `None` for blank |
 | `row_heights` | `{row_index: height}` in points, 0 to 409 |
-| `row_formats` | `{row_index: Format}` — borders under headers, above totals |
+| `row_formats` | `{row_index: Format}` — borders under headers, above totals; a cell's own format (bold headers, a band, a number format) gets it merged in |
 | `banded_rows` | Background colour for every other data row |
 | `autofilter` | Filter dropdowns over the header row and its data, and optionally the filter itself |
 | `cells` | Single cells outside the data, keyed by A1 reference |
@@ -225,6 +225,13 @@ past 2^53 holds text, and takes text conditions. Equal to a text value, or
 a list of text values, is allowed, since a number never equals it; one that
 reads as a number, such as `"1"`, raises, as Excel would match it against the
 number 1. Pass the number itself. Blanks (`[None]`) work on any column.
+
+Excel shows a blank cell under a negative condition: `!=`, and the
+`does_not_` forms. The rows hidden when the file is written never match a
+blank against a condition, so such a condition on a column with blank cells
+(a missing value with no `na_rep`, a missing key, an empty string) raises
+rather than open with those rows hidden. Give the blanks a value with
+`na_rep`, or list the values to show.
 
 ## Excel tables
 

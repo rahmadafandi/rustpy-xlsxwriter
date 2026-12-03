@@ -80,7 +80,10 @@ impl Buttons {
             if let Some(alt) = opt::<String>(map, "alt_text")? {
                 button = button.set_alt_text(alt);
             }
-            let (row, col) = (opt(map, "row")?.unwrap_or(0), opt(map, "col")?.unwrap_or(0));
+            let (row, col) = (
+                crate::options::opt_at(map, "row", &at)?.unwrap_or(0),
+                crate::options::opt_at(map, "col", &at)?.unwrap_or(0),
+            );
             crate::charts::check_extent(
                 &at,
                 row,

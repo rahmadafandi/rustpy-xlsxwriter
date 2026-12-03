@@ -563,3 +563,58 @@ def test_a_formatted_row_with_a_height_or_group_keeps_its_dates(tmp_path, kind, 
     assert dims[4].hidden and not dims[2].hidden
     assert dims[6].hidden and dims[6].height == pytest.approx(25, abs=0.5)
     assert [dims[r].outlineLevel for r in range(2, 7)] == [1, 1, 1, 0, 1]
+
+
+# A cell with a format of its own ignores its row's in Excel, so the row's
+# is merged into it.
+def _bottom(ws, ref):
+    return ws[ref].border.bottom.style
+
+
+def test_row_format_reaches_formatted_cells(tmp_path):
+    border = Format().set_border_bottom("thin")
+    rows = [{"a": "x", "f": 1.5, "d": datetime.date(2020, 1, 1)} for _ in range(4)]
+    path = tmp_path / "rf.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        bold_headers=True,
+        banded_rows="#EEEEEE",
+        float_format="0.00",
+        row_formats={0: border, 2: border},
+        totals_row={"f": "sum"},
+        totals_format=Format().set_bold(),
+        column_formats={"a": Format().set_italic()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    for ref in ("A1", "B1", "C1"):
+        assert ws[ref].font.bold and _bottom(ws, ref) == "thin"
+    # Row 2 (0-based) is a band row: fill, number format and border together.
+    assert ws["B3"].fill.fgColor.rgb.endswith("EEEEEE")
+    assert ws["B3"].number_format == "0.00" and _bottom(ws, "B3") == "thin"
+    assert ws["A3"].font.italic and _bottom(ws, "A3") == "thin"
+    assert _bottom(ws, "C3") == "thin"
+    assert _bottom(ws, "B2") is None
+
+
+def test_row_format_reaches_totals_cells(tmp_path):
+    rows = [{"f": 1.0}, {"f": 2.0}]
+    path = tmp_path / "rt.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        totals_row={"f": "sum"},
+        totals_format=Format().set_bold(),
+        row_formats={3: Format().set_border_top("thin")},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].font.bold and ws["A4"].border.top.style == "thin"
+
+
+def test_row_index_past_last_row_names_the_option():
+    import io
+
+    for option in ("row_heights", "row_formats"):
+        value = 20 if option == "row_heights" else Format()
+        with pytest.raises(ValueError, match=f"{option}: row 2000000 is past"):
+            write_worksheet([{"a": 1}], io.BytesIO(), **{option: {2_000_000: value}})

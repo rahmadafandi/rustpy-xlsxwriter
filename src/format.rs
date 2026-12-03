@@ -380,6 +380,28 @@ impl RowPalette {
     pub fn col(&self, idx: usize) -> Option<&XlsxFormat> {
         col_override(&self.cols, idx)
     }
+
+    /// This palette for a row with a `row_formats` entry. A cell written
+    /// with its own format ignores the row's, so the row's is merged into
+    /// each format here; the cell's own properties win. Built per such row,
+    /// which are few.
+    pub fn with_row_format(&self, row: &XlsxFormat) -> RowPalette {
+        RowPalette {
+            text: self.text.as_ref().map(|f| f.merge(row)),
+            float: self.float.as_ref().map(|f| f.merge(row)),
+            datetime: self.datetime.merge(row),
+            time: self.time.merge(row),
+            cols: self
+                .cols
+                .iter()
+                .map(|c| {
+                    c.as_ref().map(|f| Format {
+                        inner: f.inner.merge(row),
+                    })
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Build the plain palette and, when `band_color` is set, its shaded twin.

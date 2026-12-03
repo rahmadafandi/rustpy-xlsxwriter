@@ -180,3 +180,36 @@ def test_a_chartsheet_reusing_a_data_sheet_name_is_shown_as_written():
             [("Sales", ROWS)], io.BytesIO(),
             chartsheets={"SALES": {"source": "Sales", "type": "line", "series": ["a"]}},
         )
+
+
+# A wrong type or a non-str key in an option is a ValueError naming it, not
+# PyO3's bare TypeError.
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"table": {"banded_rows": "yes"}}, "'banded_rows' has the wrong type"),
+        ({"table": {"name": 5}}, "'name' has the wrong type"),
+        ({"properties": {"title": 5}}, "'title' has the wrong type"),
+        ({"protection": {"sort": "yes"}}, "'sort' has the wrong type"),
+        ({"defined_names": {"x": 5}}, "defined_names: 'x' has the wrong type"),
+        ({"page_setup": {1: "x"}}, "page_setup: keys must be strings"),
+        ({"sheet_view": {1: "x"}}, "sheet_view: keys must be strings"),
+        ({"outline": {1: "x"}}, "outline: keys must be strings"),
+        ({"conditional_formats": {1: {}}}, "conditional_formats: keys must be strings"),
+        ({"data_validations": {1: {}}}, "data_validations: keys must be strings"),
+        ({"ignore_errors": {1: "x"}}, "ignore_errors: keys must be strings"),
+        ({"ignore_errors": ["a", "a"]}, "'a' is listed twice"),
+        ({"freeze_row": -1}, "'freeze_row' is out of range"),
+        ({"freeze_col": -1}, "'freeze_col' is out of range"),
+    ],
+)
+def test_bad_option_values_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        write_worksheet([{"a": 1}], io.BytesIO(), **kwargs)
+
+
+def test_autofilter_over_table_with_buttons_off_says_to_drop_autofilter():
+    with pytest.raises(ValueError, match="drop autofilter$"):
+        write_worksheet(
+            [{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True
+        )

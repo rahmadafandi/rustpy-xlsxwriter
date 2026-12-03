@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::types::{PyAnyMethods, PyDict, PyString};
 use rust_xlsxwriter::{
     Chart, ChartErrorBars, ChartErrorBarsType, ChartFormat, ChartLine, ChartMarker,
     ChartMarkerType, ChartSolidFill, ChartTrendline, ChartTrendlineType, ChartType, Color,
@@ -283,6 +283,12 @@ struct Spec {
 pub struct Charts(Vec<Spec>);
 
 fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> {
+    // A str iterates by character, each taken for a column name.
+    if value.is_instance_of::<PyString>() {
+        return Err(value_err(format!(
+            "{chart}: 'series' must be a list of column names or dicts, not a string"
+        )));
+    }
     let mut out = Vec::new();
     for item in value.try_iter().map_err(|_| {
         value_err(format!(
@@ -316,6 +322,11 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
             name: opt(map, "name")?,
             color: map.get_item("color")?.map(color).transpose()?,
             point_colors: match map.get_item("point_colors")? {
+                Some(list) if list.is_instance_of::<PyString>() => {
+                    return Err(value_err(format!(
+                        "{at}: 'point_colors' must be a list of colors, not a string"
+                    )))
+                }
                 Some(list) => list
                     .try_iter()?
                     .map(|c| color(c?))
@@ -409,6 +420,13 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         }
     }
 
+    if map.contains("y2_axis")? && !series.iter().any(|s| s.secondary_axis) {
+        return Err(value_err(format!(
+            "{chart}: 'y2_axis' names the secondary axis, but no series has \
+             'secondary_axis': True, so there is none"
+        )));
+    }
+
     let style: Option<u8> = opt(map, "style")?;
     if let Some(s) = style {
         if !(1..=48).contains(&s) {
@@ -425,8 +443,8 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         kind,
         series,
         categories,
-        row: opt(map, "row")?,
-        col: opt(map, "col")?,
+        row: crate::options::opt_at(map, "row", chart)?,
+        col: crate::options::opt_at(map, "col", chart)?,
         title: text("title")?,
         x_axis: text("x_axis")?,
         y_axis: text("y_axis")?,
@@ -860,7 +878,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
             .get_item("source")?
             .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))?
             .extract()?;
-        let position: Option<usize> = opt(&chart, "position")?;
+        let position: Option<usize> = crate::options::opt_at(&chart, "position", &at)?;
         for key in CHARTSHEET_KEYS {
             chart.del_item(key).ok();
         }

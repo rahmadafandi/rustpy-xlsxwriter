@@ -84,6 +84,11 @@ def local_wall_clock(frame: Any, positions: Optional[List[int]] = None) -> Any:
 def arrow_ready(frame: Any) -> Any:
     """Return ``frame`` with any polars ``Null`` column cast to ``String``.
 
+    A polars ``Object`` column raises ``ValueError``, which sends the frame
+    to the column-by-column writer: it writes each value as it writes a
+    pandas object column's, where the export would hold opaque bytes (and
+    some polars versions abort the process exporting it).
+
     polars exports a ``Null`` column with a buffer the Arrow C interface does
     not define for that type, which the Rust reader refuses, so the writer
     used to fall back to its slow path. A ``String`` column of nulls writes
@@ -94,6 +99,12 @@ def arrow_ready(frame: Any) -> Any:
         return frame
     import polars as pl
 
+    for name, dtype in frame.schema.items():
+        if dtype == pl.Object:
+            raise ValueError(
+                f"column '{name}' has polars type Object, which cannot be written. "
+                "Convert the column to a string or a number first."
+            )
     if pl.Null not in frame.dtypes:
         return frame
     return frame.with_columns(pl.col(pl.Null).cast(pl.String))
@@ -188,9 +199,9 @@ def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
         values = _dictionary_values(column.dtype)
         if values is not None and getattr(values, "tz", None) is not None:
             # pandas has no ``.dt`` for a dictionary column; decode it first.
-            column = column.astype(type(column.dtype)(values)).dt.tz_localize(None)
+            column = _wall_clock(column.astype(type(column.dtype)(values)))
         elif _is_aware_dtype(column.dtype):
-            column = column.dt.tz_localize(None)
+            column = _wall_clock(column)
         else:
             # An object column has no ``.dt``. Each value keeps its own wall
             # clock, exactly as a list of dicts would, which also covers a
@@ -200,23 +211,76 @@ def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
     return out
 
 
-def misread_timestamp(frame: Any, positions: List[int]) -> Optional[Tuple[int, Any, bool]]:
+def _wall_clock(column: Any) -> Any:
+    """Drop the zone of an aware column, keeping each value's wall clock."""
+    import pandas as pd
+
+    if isinstance(column.dtype, pd.ArrowDtype):
+        # pandas before 3 drops an ArrowDtype zone but keeps the UTC values.
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        local = pc.local_timestamp(pa.array(column))
+        return pd.Series(local, dtype=pd.ArrowDtype(local.type), index=column.index, name=column.name)
+    return column.dt.tz_localize(None)
+
+
+def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tuple[int, Any, bool]]:
     """Find a value in a pandas object column that pyarrow would export wrongly.
+
+    pyarrow picks an object column's type from its first value and converts
+    the rest to it:
 
     - A ``Timestamp`` outside the years 1 to 9999 is converted from its
       placeholder C-level year, so the export would hold 1971 or 1972.
     - A ``datetime64`` with a unit multiplier (``[10ms]``) is converted as if
       the multiplier were 1.
+    - A ``datetime`` in a date field loses its time.
+    - An aware value in a naive timestamp field is converted to UTC, and a
+      naive value in an aware field is labelled UTC.
+    - An aware ``time`` loses its offset.
 
-    The writer passes the positions of the timestamp and date fields in the
-    export; only the object columns among them, and category columns with
-    object categories, are read. Returns the first column position, the
-    value, and whether to refuse it: a year below 0 or past 9999 has no
-    output, and the column-by-column writer handles the rest (CSV writes year
-    0). ``None`` when there is nothing.
+    The writer passes ``(position, kind)`` for the date (``"date"``), naive
+    and aware timestamp (``"naive"``, ``"aware"``) and time (``"time"``)
+    fields in the export; only the object columns among them, and category
+    columns with object categories, are read. Returns the first column
+    position, the value, and whether to refuse it: a naive year below 0 or
+    past 9999 has no output, and the column-by-column writer handles the rest
+    (CSV writes year 0, and an aware value is judged there by the year it is
+    written in). ``None`` when there is nothing.
     """
     if frame_kind(frame) != "pandas":
         return None
+    import datetime as dt
+
+    import numpy as np
+
+    for i, kind in fields:
+        column = frame.iloc[:, i]
+        categories = getattr(column.dtype, "categories", None)
+        if categories is not None:
+            column = categories
+        if column.dtype != object:
+            continue
+        for value in column:
+            if isinstance(value, dt.datetime):
+                year = value.year
+                if not isinstance(year, int):  # NaT
+                    continue
+                aware = value.tzinfo is not None
+                if not 1 <= year <= 9999:
+                    return i, value, not aware and not 0 <= year <= 9999
+                if kind == "date" or aware != (kind == "aware"):
+                    return i, value, False
+            elif isinstance(value, dt.time):
+                if value.tzinfo is not None:
+                    return i, value, False
+            elif isinstance(value, np.datetime64):
+                if np.datetime_data(value.dtype)[1] != 1:
+                    return i, value, False
+            elif kind != "date" and isinstance(value, dt.date):
+                return i, value, False
+    return None
     import numpy as np
 
     for i in positions:

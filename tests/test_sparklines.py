@@ -199,3 +199,14 @@ def test_a_style_out_of_range_is_refused(tmp_path, style, match):
 def test_a_span_of_one_column_is_refused(tmp_path):
     with pytest.raises(ValueError, match="'trend' spans only 'q1'"):
         _write(tmp_path, {"trend": {"from": "q1", "to": "q1"}})
+
+
+def test_sparklines_on_empty_sheet_still_check_columns_and_warn():
+    import io
+
+    pd = pytest.importorskip("pandas")
+    empty = pd.DataFrame({c: pd.Series([], dtype=float) for c in ("q1", "q2", "trend")})
+    with pytest.warns(UserWarning, match="unknown column"):
+        write_worksheet(empty, io.BytesIO(), sparklines={"trend": {"from": "q1", "to": "qq"}})
+    with pytest.warns(UserWarning, match="no data rows"):
+        write_worksheet(empty, io.BytesIO(), sparklines={"trend": {"from": "q1", "to": "q2"}})

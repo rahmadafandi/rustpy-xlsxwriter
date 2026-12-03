@@ -289,7 +289,7 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
 }
 
 /// The `dtype.kind` of a numpy scalar or array; `None` for anything else.
-fn numpy_kind(value: &Bound<'_, PyAny>) -> Option<char> {
+pub fn numpy_kind(value: &Bound<'_, PyAny>) -> Option<char> {
     let py = value.py();
     let kind = value
         .getattr(pyo3::intern!(py, "dtype"))

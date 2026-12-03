@@ -349,3 +349,22 @@ def test_the_chart_warnings_name_the_sheet():
             io.BytesIO(),
             charts={"B": [COLUMN]},
         )
+
+
+@pytest.mark.parametrize(
+    "chart, match",
+    [
+        ({"type": "line", "series": "q1"}, "'series' must be a list"),
+        (
+            {"type": "line", "series": [{"values": "q1", "point_colors": "#FF0000"}]},
+            "'point_colors' must be a list",
+        ),
+        ({"type": "line", "series": ["q1"], "y2_axis": "Margin"}, "no series has"),
+        ({"type": "line", "series": ["q1"], "row": -1}, r"charts\[0\].*'row' is out of range"),
+    ],
+)
+def test_chart_option_mistakes_raise(chart, match):
+    import io
+
+    with pytest.raises(ValueError, match=match):
+        write_worksheet([{"q1": 1}, {"q1": 2}], io.BytesIO(), charts=[chart])

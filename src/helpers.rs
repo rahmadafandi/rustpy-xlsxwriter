@@ -365,16 +365,19 @@ pub fn write_header(
     bold_fmt: &Format,
     index_columns: Option<&Vec<String>>,
     header_fmt: Option<&Format>,
+    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
+    // A cell's own format replaces its row's, so the row's goes into it.
+    let with_row = |fmt| with_row_format(fmt, row_fmt);
     if let Some(fmt) = header_fmt {
         worksheet
-            .write_string_with_format(row, col, header, fmt)
+            .write_string_with_format(row, col, header, &with_row(fmt))
             .map_err(xlsx_err)?;
         return Ok(());
     }
     if bold_headers {
         worksheet
-            .write_string_with_format(row, col, header, bold_fmt)
+            .write_string_with_format(row, col, header, &with_row(bold_fmt))
             .map_err(xlsx_err)?;
     } else {
         worksheet.write_string(row, col, header).map_err(xlsx_err)?;
@@ -389,6 +392,14 @@ pub fn write_header(
     Ok(())
 }
 
+/// `fmt` with `row_fmt` merged in, the cell's own properties winning.
+pub fn with_row_format<'a>(fmt: &'a Format, row_fmt: Option<&Format>) -> Cow<'a, Format> {
+    match row_fmt {
+        Some(r) => Cow::Owned(fmt.merge(r)),
+        None => Cow::Borrowed(fmt),
+    }
+}
+
 /// Write every header cell for a sheet on `row` via [`write_header`].
 #[allow(clippy::too_many_arguments)]
 pub fn write_all_headers(
@@ -399,6 +410,7 @@ pub fn write_all_headers(
     bold_fmt: &Format,
     index_columns: Option<&Vec<String>>,
     header_fmt: Option<&Format>,
+    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
     for (col, header) in headers.iter().enumerate() {
         write_header(
@@ -410,6 +422,7 @@ pub fn write_all_headers(
             bold_fmt,
             index_columns,
             header_fmt,
+            row_fmt,
         )?;
     }
     Ok(())

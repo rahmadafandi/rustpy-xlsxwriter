@@ -861,6 +861,12 @@ class FastExcel:
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         position = len(self._sheets) + len(self._chartsheets)
+        given = [key for key in ("source", "position") if key in chart]
+        if given:
+            raise ValueError(
+                f"chartsheet {name!r}: the chart dict cannot hold {' or '.join(given)}: source is "
+                "this method's argument, and the tab goes where this call is in the chain"
+            )
         self._chartsheets[name] = {**chart, "source": source, "position": position}
         self._saved = False
         return self
@@ -886,18 +892,23 @@ class FastExcel:
             "chartsheet": self._chartsheets,
             "vba_project": self._vba_project,
         }
-        names = [name for name, value in workbook_wide.items() if value]
+        # An empty container does nothing in xlsx either. Not ``if value``: an
+        # array-like such as ``df.columns`` has no truth value.
+        def does_something(value: Any) -> bool:
+            return not (isinstance(value, (dict, list, tuple)) and not value)
+
+        def is_set(value: Any) -> bool:
+            if value is None or value is False or (isinstance(value, (int, str)) and not value):
+                return False
+            return does_something(value)
+
+        names = [name for name, value in workbook_wide.items() if is_set(value)]
         # Empty still means something here: ``password=""`` and
         # ``protection={}`` both protect the sheet.
         if self._password is not None:
             names.append("password")
         if self._protection is not None:
             names.append("protection")
-
-        # An empty container does nothing in xlsx either. Not ``if value``: an
-        # array-like such as ``df.columns`` has no truth value.
-        def does_something(value: Any) -> bool:
-            return not (isinstance(value, (dict, list, tuple)) and not value)
 
         # ``columns`` applies to CSV too, so it is never reported as dropped.
         names += [
@@ -923,9 +934,13 @@ class FastExcel:
         failed, is not written: the exit warns instead.
 
         Raises:
-            ValueError: If no sheets have been added.
+            ValueError: If no sheets have been added, a sheet name or option
+                is invalid, or a value cannot be written.
+            TypeError: If a sheet's data is not a list of dicts, a DataFrame
+                or an Arrow table.
             RuntimeError: If an earlier save read a sheet's data from an
-                iterator or Arrow stream, which would now write that sheet empty.
+                iterator or Arrow stream, which would now write that sheet
+                empty, or two sheets share a name (compared ignoring case).
             OSError: If there are filesystem errors while writing.
         """
         if not self._sheets:

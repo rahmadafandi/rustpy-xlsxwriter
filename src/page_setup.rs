@@ -80,7 +80,7 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
         )
     })?;
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = crate::options::key_str(&key, "page_setup['margins']")?;
         if !MARGIN_KEYS.contains(&name.as_str()) {
             return Err(value_err(format!(
                 "page_setup: unknown margin '{name}' (expected one of {})",
@@ -123,7 +123,7 @@ impl PageSetup {
             .map_err(|_| value_err("page_setup must be a dict".to_string()))?;
 
         for (key, value) in map.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "page_setup")?;
             match name.as_str() {
                 "landscape" => setup.landscape = Some(extract_as(&value, &name, "page_setup")?),
                 "paper_size" => setup.paper_size = Some(extract_as(&value, &name, "page_setup")?),

@@ -19,13 +19,15 @@ const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
 /// `text` is set when it compares with text in a way the crate gets wrong
 /// for a number cell; see [`hides_numbers`]. `reps` is set when that text
 /// came from `na_rep` or `inf_value` standing in for a missing value or an
-/// infinity.
+/// infinity. `shows_blanks` is set when Excel's own filter would show a blank
+/// cell, which the crate's hidden-row pass never does for a condition.
 pub struct Filter {
     pub column: String,
     pub condition: FilterCondition,
     pub blanks: bool,
     pub text: bool,
     pub reps: bool,
+    pub shows_blanks: bool,
 }
 
 /// What `autofilter` asked for: whether to add the buttons at all, and the
@@ -107,23 +109,43 @@ fn hides_numbers(is_str: bool, text: &str, equal: bool) -> bool {
     !equal || is_str && text.trim().parse::<f64>().is_ok_and(f64::is_finite)
 }
 
-/// The condition, whether it compares with text (see [`hides_numbers`]), and
-/// whether that text is `inf_value`'s.
+/// Whether Excel matches a blank cell against this criteria: it does for
+/// the negative ones, unless the value is blank too (`!= " "` is Excel's
+/// own "non-blanks").
+fn matches_blank(criteria: FilterCriteria, raw: &Bound<'_, PyAny>) -> bool {
+    matches!(
+        criteria,
+        FilterCriteria::NotEqualTo
+            | FilterCriteria::DoesNotBeginWith
+            | FilterCriteria::DoesNotEndWith
+            | FilterCriteria::DoesNotContain
+    ) && !raw.extract::<String>().is_ok_and(|s| s.trim().is_empty())
+}
+
+/// The condition, whether it compares with text (see [`hides_numbers`]),
+/// whether that text is `inf_value`'s, and whether Excel matches a blank
+/// cell against it.
 fn add_custom(
     cond: FilterCondition,
     map: &Bound<'_, PyDict>,
     column: &str,
     inf_text: Option<&str>,
-) -> PyResult<(FilterCondition, bool, bool)> {
+) -> PyResult<(FilterCondition, bool, bool, bool)> {
     reject_unknown_keys(map, "autofilter", &KEYS)?;
     let (Some(name), Some(raw)) = (map.get_item("criteria")?, map.get_item("value")?) else {
         return Err(value_err(format!(
             "autofilter: a condition for '{column}' needs 'criteria' and 'value'"
         )));
     };
-    let criteria = criteria(&name.extract::<String>()?, column)?;
+    let name = name.extract::<String>().map_err(|_| {
+        value_err(format!(
+            "autofilter: the criteria for '{column}' must be a string, not {name}"
+        ))
+    })?;
+    let criteria = criteria(&name, column)?;
     let equal = criteria == FilterCriteria::EqualTo;
-    Ok(match value(&raw, column)? {
+    let blank = matches_blank(criteria, &raw);
+    let (cond, text, reps) = match value(&raw, column)? {
         Value::Text(s) => {
             let text = hides_numbers(raw.is_instance_of::<PyString>(), &s, equal);
             (cond.add_custom_filter(criteria, s.as_str()), text, false)
@@ -168,7 +190,8 @@ fn add_custom(
             );
             (cond.add_custom_filter(criteria, n), text, false)
         }
-    })
+    };
+    Ok((cond, text, reps, blank))
 }
 
 /// `{"criteria": "!=", "value": " "}`, Excel's own form of "non-blanks".
@@ -185,14 +208,15 @@ fn is_non_blanks(map: &Bound<'_, PyDict>) -> PyResult<bool> {
 }
 
 /// The condition, whether it only picks blanks or non-blanks, whether it
-/// compares with text (see [`hides_numbers`]), and whether that text is
-/// `na_rep`'s or `inf_value`'s.
+/// compares with text (see [`hides_numbers`]), whether that text is
+/// `na_rep`'s or `inf_value`'s, and whether Excel shows a blank cell under
+/// it.
 fn condition(
     spec: &Bound<'_, PyAny>,
     column: &str,
     na_text: Option<&str>,
     inf_text: Option<&str>,
-) -> PyResult<(FilterCondition, bool, bool, bool)> {
+) -> PyResult<(FilterCondition, bool, bool, bool, bool)> {
     if let Ok(list) = spec.cast::<PyList>() {
         if list.is_empty() {
             return Err(value_err(format!(
@@ -248,7 +272,7 @@ fn condition(
                 }
             };
         }
-        return Ok((cond, blanks, text || reps, reps));
+        return Ok((cond, blanks, text || reps, reps, false));
     }
 
     let map = spec.cast::<PyDict>().map_err(|_| {
@@ -257,20 +281,20 @@ fn condition(
         ))
     })?;
     let blanks = is_non_blanks(map)?;
-    let (mut cond, text, reps) = add_custom(FilterCondition::new(), map, column, inf_text)?;
+    let (mut cond, text, reps, blank) = add_custom(FilterCondition::new(), map, column, inf_text)?;
     let (and, or) = (map.get_item("and")?, map.get_item("or")?);
-    let second = match (and, or) {
+    let (second, or) = match (and, or) {
         (Some(_), Some(_)) => {
             return Err(value_err(format!(
                 "autofilter: a condition for '{column}' takes 'and' or 'or', not both"
             )))
         }
-        (Some(second), None) => second,
+        (Some(second), None) => (second, false),
         (None, Some(second)) => {
             cond = cond.add_custom_boolean_or();
-            second
+            (second, true)
         }
-        (None, None) => return Ok((cond, blanks, text, reps)),
+        (None, None) => return Ok((cond, blanks, text, reps, blank)),
     };
     let second = second.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -282,8 +306,20 @@ fn condition(
             "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
         )));
     }
-    let (cond, second_text, second_reps) = add_custom(cond, second, column, inf_text)?;
-    Ok((cond, false, text || second_text, reps || second_reps))
+    let (cond, second_text, second_reps, second_blank) =
+        add_custom(cond, second, column, inf_text)?;
+    let shows_blanks = if or {
+        blank || second_blank
+    } else {
+        blank && second_blank
+    };
+    Ok((
+        cond,
+        false,
+        text || second_text,
+        reps || second_reps,
+        shows_blanks,
+    ))
 }
 
 /// Columns that got a date, time or bool cell, and columns that got a
@@ -291,12 +327,15 @@ fn condition(
 /// blanks, so a condition on the first kind hides those rows unless it only
 /// picks blanks or non-blanks; and it never matches a number against text.
 /// [`crate::layout::SheetLayout::apply_autofilter`] refuses both. Tracked
-/// only when the sheet has conditions.
+/// only when the sheet has conditions. Columns that got a blank cell are
+/// tracked too: the crate hides a blank row under any condition but
+/// non-blanks, where Excel shows it under a negative one.
 #[derive(Default)]
 pub struct Unfilterable {
     on: bool,
     cols: std::cell::RefCell<std::collections::HashSet<u16>>,
     numbers: std::cell::RefCell<std::collections::HashSet<u16>>,
+    blanks: std::cell::RefCell<std::collections::HashSet<u16>>,
 }
 
 impl Unfilterable {
@@ -316,6 +355,12 @@ impl Unfilterable {
     pub fn mark_number(&self, col: u16) {
         if self.on {
             self.numbers.borrow_mut().insert(col);
+        }
+    }
+
+    pub fn mark_blank(&self, col: u16) {
+        if self.on {
+            self.blanks.borrow_mut().insert(col);
         }
     }
 
@@ -355,6 +400,10 @@ impl Unfilterable {
     pub fn has_numbers(&self, col: usize) -> bool {
         self.numbers.borrow().contains(&(col as u16))
     }
+
+    pub fn has_blanks(&self, col: usize) -> bool {
+        self.blanks.borrow().contains(&(col as u16))
+    }
 }
 
 /// Parse `autofilter`: `True`/`False`, or a dict of column name to a list of
@@ -382,13 +431,15 @@ pub fn parse(
         let column: String = key
             .extract()
             .map_err(|_| value_err("autofilter keys must be column names".into()))?;
-        let (condition, blanks, text, reps) = condition(&value, &column, na_text, inf_text)?;
+        let (condition, blanks, text, reps, shows_blanks) =
+            condition(&value, &column, na_text, inf_text)?;
         conditions.push(Filter {
             column,
             condition,
             blanks,
             text,
             reps,
+            shows_blanks,
         });
     }
     Ok(Autofilter {

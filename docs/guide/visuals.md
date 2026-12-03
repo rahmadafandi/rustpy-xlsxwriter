@@ -68,7 +68,8 @@ charts=[{
   (`value` 0 or more), or `std_err` (no `value`). A value outside that raises
   `ValueError`.
 - `secondary_axis` draws the series against the right-hand axis, whose title
-  is `y2_axis`.
+  is `y2_axis`. `y2_axis` without a series on that axis raises `ValueError`,
+  since there is no axis to title.
 
 ### Chartsheets
 

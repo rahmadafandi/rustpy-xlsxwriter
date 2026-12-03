@@ -223,6 +223,10 @@ impl<'a> ExcelCell<'a> {
     }
 
     fn put_string(&mut self, s: &str) -> PyResult<()> {
+        // The crate writes an empty string as a blank cell.
+        if s.is_empty() {
+            self.unfilterable.mark_blank(self.col);
+        }
         if self.is_url && !s.is_empty() {
             return write_url_or_text(
                 self.worksheet,
@@ -284,6 +288,8 @@ impl CellWriter for ExcelCell<'_> {
         // NaN and the infinities are written as text.
         if f.is_finite() {
             self.unfilterable.mark_number(self.col);
+        } else if self.reps.text_for(f).is_none_or(|t| t.is_empty()) {
+            self.unfilterable.mark_blank(self.col);
         }
         let fmt = self.num_fmt(self.col_override.or(self.float_fmt));
         write_num(self.worksheet, self.row, self.col, f, fmt, self.reps)
@@ -534,6 +540,7 @@ fn write_worksheet_content(
                         &bold_fmt,
                         index_columns,
                         header_format.map(|h| &h.inner),
+                        layout.row_format(layout.header_row),
                     )?;
 
                     let mut current_row: u32 = layout.first_data_row();
@@ -718,8 +725,8 @@ fn write_worksheet_content(
             let note_sources = layout.note_columns.sources();
             let mut note_targets: Vec<(u16, &str)> = Vec::new();
             // Which columns the current record filled, tracked only when a
-            // gap would show.
-            let fill_gaps = layout.reps().na.is_some() || banding;
+            // gap would show or a filter condition has to know of blanks.
+            let fill_gaps = layout.reps().na.is_some() || banding || layout.unfilterable.on();
             let mut filled: Vec<bool> = Vec::new();
 
             for (row_idx, row_res) in rows.enumerate() {
@@ -768,6 +775,7 @@ fn write_worksheet_content(
                         &bold_fmt,
                         index_columns,
                         header_format.map(|h| &h.inner),
+                        layout.row_format(layout.header_row),
                     )?;
                     col_types.resize(headers.len(), ColType::Unknown);
                     date_cols.resize(headers.len(), DateCol::Fresh);
@@ -809,6 +817,14 @@ fn write_worksheet_content(
                     banded.as_ref().unwrap_or(plain)
                 } else {
                     plain
+                };
+                let merged;
+                let pal = match layout.row_format(row_u32) {
+                    Some(row_fmt) => {
+                        merged = pal.with_row_format(row_fmt);
+                        &merged
+                    }
+                    None => pal,
                 };
                 // Everything but `col`/`col_override` is fixed for the row,
                 // so build the sink once and step it across the columns
@@ -1023,6 +1039,7 @@ fn write_worksheet_content(
             &bold_fmt,
             index_columns,
             header_format.map(|h| &h.inner),
+            layout.row_format(layout.header_row),
         )?;
     }
     layout.apply_totals(worksheet, &final_headers, data_rows, py)?;
@@ -1148,6 +1165,17 @@ where
         } else {
             &plain_cols
         };
+        let (merged, merged_cols);
+        let (pal, overrides) = match layout.row_format(row_u32) {
+            Some(row_fmt) => {
+                merged = pal.with_row_format(row_fmt);
+                merged_cols = (0..bound_cols.len())
+                    .map(|c| merged.col(c))
+                    .collect::<Vec<_>>();
+                (&merged, &merged_cols)
+            }
+            None => (pal, overrides),
+        };
         let text_fmt = pal.text.as_ref();
 
         for (col_idx, col_list) in bound_cols.iter().enumerate() {
@@ -1181,6 +1209,9 @@ where
                     ScalarKind::Other => false,
                 };
             if is_missing {
+                if layout.reps().na_text().is_empty() {
+                    layout.unfilterable.mark_blank(col_u16);
+                }
                 write_string_opt(
                     worksheet,
                     row_u32,
@@ -1207,6 +1238,8 @@ where
                     let val: f64 = item.extract()?;
                     if val.is_finite() {
                         layout.unfilterable.mark_number(col_u16);
+                    } else if layout.reps().text_for(val).is_none_or(|t| t.is_empty()) {
+                        layout.unfilterable.mark_blank(col_u16);
                     }
                     write_num(
                         worksheet,
@@ -1393,6 +1426,7 @@ where
         bold_fmt,
         index_columns,
         header_format.map(|h| &h.inner),
+        layout.row_format(layout.header_row),
     )?;
 
     // The length is known up front, so a frame too long for the sheet is
@@ -1885,8 +1919,8 @@ pub fn write_worksheet(
     file_name: Py<PyAny>,
     sheet_name: Option<String>,
     password: Option<String>,
-    freeze_row: Option<u32>,
-    freeze_col: Option<u16>,
+    freeze_row: Option<Bound<'_, PyAny>>,
+    freeze_col: Option<Bound<'_, PyAny>>,
     float_format: Option<String>,
     datetime_format: Option<String>,
     index_columns: Option<Vec<String>>,
@@ -1932,6 +1966,14 @@ pub fn write_worksheet(
     table: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
+    // Wider than the cell types, so a negative value is a ValueError that
+    // names the argument, as `freeze_panes` gives, not a bare OverflowError.
+    let freeze_row: Option<u32> = freeze_row
+        .map(|v| crate::options::extract_as(&v, "freeze_row", "write_worksheet"))
+        .transpose()?;
+    let freeze_col: Option<u16> = freeze_col
+        .map(|v| crate::options::extract_as(&v, "freeze_col", "write_worksheet"))
+        .transpose()?;
     let layout = crate::layout::resolve_layout(
         header_row,
         merge_ranges.as_ref(),

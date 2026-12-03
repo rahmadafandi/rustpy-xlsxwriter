@@ -192,3 +192,19 @@ def test_a_numpy_datetime64_nat_in_picoseconds_is_blank():
 
     sheet = _sheet(header_row=2, cells={"D1": np.datetime64("NaT", "ps")})
     assert sheet["D1"].value is None
+
+
+def test_cells_refuse_numpy_complex_and_duration():
+    np = pytest.importorskip("numpy")
+    for value in (np.complex128(1 + 2j), np.timedelta64(5, "ns")):
+        with pytest.raises(ValueError, match="takes text"):
+            write_worksheet([{"a": 1}], io.BytesIO(), cells={"C1": value})
+
+
+def test_merge_writes_numpy_complex_as_text():
+    np = pytest.importorskip("numpy")
+    buf = io.BytesIO()
+    write_worksheet(
+        [{"a": 1}], buf, header_row=1, merge_ranges=[(0, 0, 0, 1, np.complex128(1 + 2j))]
+    )
+    assert openpyxl.load_workbook(buf).active["A1"].value == "(1+2j)"

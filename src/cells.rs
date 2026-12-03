@@ -91,6 +91,11 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
         return Ok(Some(Value::Rich(r.clone().unbind())));
     }
+    // A numpy duration passes `__index__` and a complex `float()`, which
+    // would write a count or drop the imaginary part; the data refuses both.
+    if matches!(crate::cell::numpy_kind(v), Some('c' | 'm')) {
+        return Ok(None);
+    }
     // Past 2^53 a float would change the digits, so it goes in as text, as
     // in the data. A numpy integer comes in through `__index__`.
     let int = v.cast::<PyInt>().ok().cloned().or_else(|| {

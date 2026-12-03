@@ -353,7 +353,7 @@ def test_csv_writes_a_year_0_timestamp_on_every_path(path, tz):
     if tz:
         try:
             value = value.tz_localize(tz)
-        except ValueError:
+        except Exception:  # ValueError, or pytz's NonExistentTimeError on pandas 2
             # pandas before 3.1 calls this a DST gap in a zoneinfo zone.
             pytest.skip(f"this pandas cannot localize year 0 to {tz}")
     want = {
@@ -388,7 +388,7 @@ def test_an_aware_far_timestamp_is_refused_naming_its_place(path, tz, write):
 
 def test_a_zoneinfo_far_timestamp_is_printed_from_its_fields():
     value = _T("10500-03-04T01:00").tz_localize("Asia/Jakarta")
-    with pytest.raises(ValueError, match=r"10500-03-04T01:00:00 Asia/Jakarta is outside"):
+    with pytest.raises(ValueError, match=r"10500-03-04T01:00:00( Asia/Jakarta|\+07:00) is outside"):
         write_csv([{"t": value}], io.BytesIO())
 
 
@@ -428,3 +428,49 @@ def test_datetime64_with_a_unit_multiplier_in_an_object_column(unit, output, tmp
     else:
         write_worksheet(df, str(tmp_path / "o.xlsx"))
         assert openpyxl.load_workbook(tmp_path / "o.xlsx").active["A2"].value == want
+
+
+def _csv(data, **kw):
+    buf = io.BytesIO()
+    write_csv(data, buf, **kw)
+    return buf.getvalue().decode().splitlines()
+
+
+def _csv_fallback(df):
+    """The same frame written column by column: an object column the Arrow
+    export cannot take forces the fallback, and ``columns`` drops it."""
+    import pandas as pd
+
+    forced = df.assign(_m=pd.Series([object()] * len(df), dtype=object))
+    return _csv(forced, columns=list(df.columns))
+
+
+@pytest.mark.parametrize(
+    "vals",
+    [
+        [dt.date(2020, 1, 1), dt.datetime(2020, 1, 1, 5, 30)],
+        [dt.datetime(2020, 1, 1, 1), dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7)))],
+        [dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))), dt.datetime(2020, 1, 1, 1)],
+        [dt.time(1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))), dt.time(3, 4)],
+    ],
+)
+def test_csv_mixed_object_column_matches_the_fallback(vals):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"t": pd.Series(vals, dtype=object)})
+    assert _csv(df) == _csv_fallback(df)
+
+
+def test_csv_aware_far_year_is_judged_by_its_utc_year():
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    utc = pd.Series(np.array(["9999-12-31T20:00"], "M8[s]")).dt.tz_localize("UTC")
+    for zone in ("Etc/GMT-7", dt.timezone(dt.timedelta(hours=7))):
+        df = pd.DataFrame({"t": utc.dt.tz_convert(zone)})
+        assert _csv(df) == ["t", "9999-12-31T20:00:00+00:00"]
+        assert _csv_fallback(df) == ["t", "9999-12-31T20:00:00+00:00"]
+
+
+def test_csv_offset_with_microseconds_matches_isoformat():
+    value = dt.datetime(2020, 1, 1, tzinfo=dt.timezone(dt.timedelta(hours=1, microseconds=5)))
+    neg = dt.datetime(2020, 1, 1, tzinfo=dt.timezone(-dt.timedelta(hours=1, microseconds=5)))
+    assert _csv([{"t": value}, {"t": neg}]) == ["t", value.isoformat(), neg.isoformat()]
