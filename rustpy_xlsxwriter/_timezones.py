@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 
 def frame_kind(obj: Any) -> Optional[str]:
@@ -59,24 +59,26 @@ def refuse_unsupported(obj: Any) -> None:
             )
 
 
-def local_wall_clock(frame: Any, names: Optional[List[str]] = None) -> Any:
+def local_wall_clock(frame: Any, positions: Optional[List[int]] = None) -> Any:
     """Return ``frame`` with its aware datetime columns as local wall clock.
 
-    With ``names`` left out, the aware columns are found from the frame's
-    schema or dtypes, which reads metadata only. The writer passes ``names``
-    when the Arrow export shows an aware column that pass did not see: a
-    pandas object column of aware ``datetime`` values.
+    With ``positions`` left out, the aware columns are found from the frame's
+    schema or dtypes, which reads metadata only. The writer passes the
+    columns' positions when the Arrow export shows an aware column that pass
+    did not see, such as a pandas object column of aware ``datetime`` values.
+    Positions, not names: pyarrow names a tuple or bytes label differently
+    from ``str(label)``.
 
-    Returns ``None`` when ``names`` is given but ``frame`` is neither a polars
-    nor a pandas DataFrame, so the caller can say why it cannot write it.
-    Without ``names``, such an object is returned unchanged.
+    Returns ``None`` when ``positions`` is given but ``frame`` is neither a
+    polars nor a pandas DataFrame, so the caller can say why it cannot write
+    it. Without ``positions``, such an object is returned unchanged.
     """
     library = frame_kind(frame)
     if library == "polars":
-        return _polars(frame, names)
+        return _polars(frame, positions)
     if library == "pandas":
-        return _pandas(frame, names)
-    return None if names else frame
+        return _pandas(frame, positions)
+    return None if positions else frame
 
 
 def arrow_ready(frame: Any) -> Any:
@@ -97,25 +99,22 @@ def arrow_ready(frame: Any) -> Any:
     return frame.with_columns(pl.col(pl.Null).cast(pl.String))
 
 
-def _polars(frame: Any, names: Optional[List[str]]) -> Any:
+def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
     import polars as pl
 
-    if names is None:
-        names = [
-            name
-            for name, dtype in frame.schema.items()
+    if positions is None:
+        positions = [
+            i
+            for i, dtype in enumerate(frame.dtypes)
             if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None
         ]
-        if not names:
+        if not positions:
             return frame
     # ``pl.col`` (also behind ``get_column`` and ``Series.dt``) reads a name like ``^x.*$``
     # as a regex, so convert each column under a plain alias.
     return frame.with_columns(
-        frame.to_series(frame.columns.index(name))
-        .alias("_")
-        .dt.replace_time_zone(None)
-        .alias(name)
-        for name in names
+        frame.to_series(i).alias("_").dt.replace_time_zone(None).alias(frame.columns[i])
+        for i in positions
     )
 
 
@@ -149,8 +148,10 @@ def _naive(value: Any) -> Any:
     return value
 
 
-def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
-    if names is None:
+def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
+    import pandas as pd
+
+    if positions is None:
         positions = [i for i, dtype in enumerate(frame.dtypes) if _is_aware_dtype(dtype)]
         if not positions:
             return frame
@@ -167,19 +168,25 @@ def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
                 "every option keyed by column name ambiguous; rename one before writing."
             )
         seen.add(label)
-    if names is not None:
-        # The writer passes Arrow field names, which are the labels as strings.
-        positions = [labels.index(name) for name in names]
     # A shallow copy: the caller's frame is left alone, and the columns not
     # rewritten are shared rather than copied.
     out = frame.copy(deep=False)
     for i in positions:
         column = frame.iloc[:, i]
+        categories = getattr(column.dtype, "categories", None)
+        if isinstance(categories, pd.DatetimeIndex):
+            # Still a category: only the categories change, unless two of
+            # them share a wall clock (the hour repeated when DST ends).
+            local = categories.tz_localize(None)
+            if local.is_unique:
+                out.isetitem(i, column.cat.rename_categories(local))
+                continue
+        if categories is not None:
+            # ArrowDtype or object categories, or a clash above: decode the
+            # column and convert its values.
+            column = column.astype(categories.dtype)
         values = _dictionary_values(column.dtype)
-        if getattr(column.dtype, "categories", None) is not None:
-            # Still a category: only the categories change.
-            column = column.cat.rename_categories(column.cat.categories.tz_localize(None))
-        elif values is not None and getattr(values, "tz", None) is not None:
+        if values is not None and getattr(values, "tz", None) is not None:
             # pandas has no ``.dt`` for a dictionary column; decode it first.
             column = column.astype(type(column.dtype)(values)).dt.tz_localize(None)
         elif _is_aware_dtype(column.dtype):
@@ -191,3 +198,25 @@ def _pandas(frame: Any, names: Optional[List[str]]) -> Any:
             column = column.map(_naive)
         out.isetitem(i, column)
     return out
+
+
+def far_timestamp(frame: Any, positions: List[int]) -> Optional[Tuple[int, str]]:
+    """Find a ``Timestamp`` outside the years 1 to 9999 in a pandas object column.
+
+    pyarrow converts such a value from its placeholder C-level year, so the
+    Arrow export would hold 1971 or 1972 instead. The writer passes the
+    positions of the timestamp and date fields in the export; only the object
+    columns among them are read. Returns the first column position and value
+    as ISO text, or ``None``.
+    """
+    if frame_kind(frame) != "pandas":
+        return None
+    for i in positions:
+        column = frame.iloc[:, i]
+        if column.dtype != object:
+            continue
+        for value in column:
+            year = getattr(value, "year", None)
+            if isinstance(year, int) and not 1 <= year <= 9999:
+                return i, value.isoformat()
+    return None

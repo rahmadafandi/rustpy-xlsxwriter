@@ -420,13 +420,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
 
     // The crate ignores a size of 0 and keeps its default, which would
     // leave the stacking below counting the chart as no rows tall.
-    let size = |key: &str| -> PyResult<Option<u32>> {
-        let v: Option<u32> = opt(map, key)?;
-        if v == Some(0) {
-            return Err(value_err(format!("{chart}: '{key}' must be above 0")));
-        }
-        Ok(v)
-    };
+    let size = |key: &str| size_opt(map, chart, key, 1);
     let spec = Spec {
         kind,
         series,
@@ -640,6 +634,22 @@ pub fn check_extent(
         }
     }
     Ok(())
+}
+
+/// A drawing's `width` or `height` in pixels. The crate's setters silently
+/// keep their default below `floor`, which would also let `check_extent`
+/// judge a size the crate never writes, so such a value is refused.
+pub fn size_opt(map: &Bound<'_, PyDict>, at: &str, key: &str, floor: u32) -> PyResult<Option<u32>> {
+    let v: Option<u32> = opt(map, key)?;
+    match v {
+        Some(px) if px < floor && floor == 1 => {
+            Err(value_err(format!("{at}: '{key}' must be above 0")))
+        }
+        Some(px) if px < floor => Err(value_err(format!(
+            "{at}: '{key}' must be at least {floor}, not {px}"
+        ))),
+        _ => Ok(v),
+    }
 }
 
 /// A drawing's size on one axis for `check_extent`: the key when it was

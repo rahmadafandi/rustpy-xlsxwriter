@@ -89,7 +89,7 @@ fn check_column_count(worksheet: &rust_xlsxwriter::Worksheet, headers: &[String]
 fn local_wall_clock(
     py: Python,
     frame: &Py<PyAny>,
-    names: Option<Vec<String>>,
+    positions: Option<Vec<usize>>,
 ) -> PyResult<Option<Py<PyAny>>> {
     static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
     let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
@@ -98,7 +98,7 @@ fn local_wall_clock(
             .getattr("local_wall_clock")?
             .unbind())
     })?;
-    let out = helper.call1(py, (frame, names))?;
+    let out = helper.call1(py, (frame, positions))?;
     Ok((!out.is_none(py)).then_some(out))
 }
 
@@ -292,10 +292,15 @@ impl CellWriter for ExcelCell<'_> {
     fn write_int(&mut self, i: &Bound<'_, PyInt>) -> PyResult<()> {
         // On a band row `text_fmt` carries the fill, so an unformatted integer
         // column still gets shaded.
-        self.unfilterable.mark_number(self.col);
         let fmt = self.num_fmt(self.col_override.or(self.text_fmt));
-        self.big_ints
-            .write_py(self.worksheet, self.row, self.col, i.as_any(), fmt)
+        // Past 2^53 it goes in as text, which a text filter matches.
+        if self
+            .big_ints
+            .write_py(self.worksheet, self.row, self.col, i.as_any(), fmt)?
+        {
+            self.unfilterable.mark_number(self.col);
+        }
+        Ok(())
     }
 
     fn write_datetime(&mut self, dt: &Bound<'_, PyDateTime>) -> PyResult<()> {
@@ -448,6 +453,12 @@ fn write_worksheet_content(
                         &layout.note_columns.sources(),
                     )?;
                     crate::arrow_writer::check_schema(&schema, selected.as_deref())?;
+                    crate::arrow_writer::refuse_far_object_timestamps(
+                        stream_obj.bind(py),
+                        &schema,
+                        selected.as_deref(),
+                        crate::helpers::calendar_err,
+                    )?;
                     layout
                         .unfilterable
                         .mark_schema(&schema, selected.as_deref());
@@ -469,8 +480,15 @@ fn write_worksheet_content(
                 Err(_) => Vec::new(),
             };
             if !aware.is_empty() {
-                let names = aware.iter().map(|(n, _)| n.clone()).collect();
-                frame = local_wall_clock(py, &frame, Some(names))?
+                // By position: pyarrow names a tuple or bytes label unlike
+                // `str()`. Data fields come first, in frame order, so the
+                // first field of a name is the frame's column.
+                let schema = reader.as_ref().expect("aware is empty otherwise").schema();
+                let positions = aware
+                    .iter()
+                    .map(|(n, _)| schema.index_of(n).expect("a field of this schema"))
+                    .collect();
+                frame = local_wall_clock(py, &frame, Some(positions))?
                     .ok_or_else(|| aware_column_err(&aware))?;
                 reader = crate::arrow_ffi::stream_to_reader(&frame, py);
                 if let Ok(r) = &reader {
@@ -603,8 +621,7 @@ fn write_worksheet_content(
                     return Err(stream_err);
                 }
                 let df = stream_obj.bind(py);
-                // Polars exposes `get_column`; pandas indexes with `[]`.
-                let polars = df.hasattr("get_column")?;
+                let polars = crate::utils::is_polars_frame(df)?;
                 if !df.hasattr("columns")? || !df.hasattr("dtypes")? {
                     return Err(stream_err);
                 }
@@ -1112,13 +1129,6 @@ where
         None => Vec::new(),
     };
     let banding = layout.band_color.is_some();
-    for col in 0..bound_cols.len() {
-        match kind_at(col) {
-            ScalarKind::Bool | ScalarKind::Temporal => layout.unfilterable.mark(col as u16),
-            ScalarKind::Int | ScalarKind::Float => layout.unfilterable.mark_number(col as u16),
-            ScalarKind::Other => {}
-        }
-    }
     for row in 0..nrows {
         let row_u32 = layout.first_data_row() + (first_row + row) as u32;
         let use_band = layout.is_banded(row_u32);
@@ -1177,16 +1187,21 @@ where
 
             match kind {
                 ScalarKind::Int => {
-                    layout.big_ints.write_py(
+                    if layout.big_ints.write_py(
                         worksheet,
                         row_u32,
                         col_u16,
                         &item,
                         col_override.or(text_fmt),
-                    )?;
+                    )? {
+                        layout.unfilterable.mark_number(col_u16);
+                    }
                 }
                 ScalarKind::Float => {
                     let val: f64 = item.extract()?;
+                    if val.is_finite() {
+                        layout.unfilterable.mark_number(col_u16);
+                    }
                     write_num(
                         worksheet,
                         row_u32,
@@ -1399,6 +1414,11 @@ where
     // Auto datetime column formats first, then explicit column_formats
     // override (constant memory: BEFORE writing data rows).
     for (col_idx, kind) in col_kinds.iter().enumerate() {
+        // By dtype, as the Arrow path does, so a 0-row frame is no exception.
+        // Numbers are marked as they are written.
+        if matches!(kind, ScalarKind::Bool | ScalarKind::Temporal) {
+            layout.unfilterable.mark(col_idx as u16);
+        }
         if *kind == ScalarKind::Temporal {
             worksheet
                 .set_column_format(col_idx as u16, datetime_fmt)
@@ -1520,14 +1540,26 @@ fn keyed_get<'py>(
 
 /// Warn about each key of a per-sheet option that is neither `"general"` nor
 /// a sheet name, since [`keyed_get`] would ignore it without a word. Matching
-/// stays exact; a key that differs from a sheet only in case says so.
-fn warn_unknown_sheet_keys<'a>(
-    py: Python,
+/// stays exact; a key that differs from a sheet only in case says so, and a
+/// key that is not a `str` (`1` for sheet `"1"`) never matches.
+fn warn_unknown_sheet_keys<'a, 'py>(
+    py: Python<'py>,
     sheets: &[&str],
-    options: impl IntoIterator<Item = (&'a str, Vec<String>)>,
+    options: impl IntoIterator<Item = (&'a str, Vec<Bound<'py, PyAny>>)>,
 ) -> PyResult<()> {
     for (option, keys) in options {
         for key in keys {
+            let Ok(key) = key.extract::<String>() else {
+                crate::helpers::warn_py(
+                    py,
+                    &format!(
+                        "write_worksheets: {option} has a key that is not a str: {}; \
+                         sheet keys are sheet names, so it is ignored.",
+                        key.repr()?
+                    ),
+                )?;
+                continue;
+            };
             if key == "general" || sheets.contains(&key.as_str()) {
                 continue;
             }
@@ -1622,15 +1654,13 @@ pub fn write_worksheets(
             .iter()
             .map(|(n, _)| n.as_str())
             .collect();
-        let keys = |d: &Option<Bound<'_, pyo3::types::PyDict>>| -> Vec<String> {
-            d.iter()
-                .flat_map(|d| d.keys())
-                .map(|k| k.to_string())
-                .collect()
-        };
+        fn keys<'py>(d: &Option<Bound<'py, pyo3::types::PyDict>>) -> Vec<Bound<'py, PyAny>> {
+            d.iter().flat_map(|d| d.keys()).collect()
+        }
         let freeze_keys = freeze_panes
             .iter()
-            .flat_map(|c| c.per_sheet.keys().cloned())
+            .flat_map(|c| c.per_sheet.keys())
+            .map(|k| pyo3::types::PyString::new(py, k).into_any())
             .collect();
         warn_unknown_sheet_keys(
             py,

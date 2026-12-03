@@ -133,7 +133,7 @@ write_worksheet(
 
 A note lands on the column's **header** cell — where you say what a column
 means without widening it or adding a legend sheet. Pass a dict instead of a
-string for `author`, `width` and `height` (whole pixels), `visible` or
+string for `author`, `width` and `height` (whole pixels, above 0), `visible` or
 `background_color`.
 
 For a note on each data row, name the column that holds the text:
@@ -187,6 +187,6 @@ write_worksheet(
 )
 ```
 
-Also takes `font_color`, `font_size` (1 to 4000 points), `italic`, `valign` (`top`, `middle`,
+Also takes `width` and `height` (pixels, at least 5: the default is 192 × 120), `font_color`, `font_size` (1 to 4000 points), `italic`, `valign` (`top`, `middle`,
 `bottom`), `url` and `alt_text`. `border` is a colour, or `False` for none. A
 textbox is a drawing, not a cell, so it keeps constant-memory mode.

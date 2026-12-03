@@ -110,6 +110,11 @@ class TestUnknownSheetKeys:
                 [("Data", small_records)], io.BytesIO(), freeze_panes={"data": {"row": 1}}
             )
 
+    def test_a_key_that_is_not_a_str_warns(self, small_records):
+        """``1`` prints as sheet ``"1"`` but never matches it."""
+        with pytest.warns(UserWarning, match="column_width has a key that is not a str: 1;"):
+            write_worksheets([("1", small_records)], io.BytesIO(), column_width={1: 30})
+
     def test_general_and_real_sheets_do_not_warn(self, small_records):
         with warnings.catch_warnings():
             warnings.simplefilter("error")

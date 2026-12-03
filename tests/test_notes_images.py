@@ -242,6 +242,12 @@ def test_a_negative_note_size_is_a_value_error(tmp_path, key):
         _write(tmp_path, notes={"revenue": {"text": "x", key: -5}})
 
 
+@pytest.mark.parametrize("key", ["width", "height"])
+def test_a_zero_note_size_is_refused(tmp_path, key):
+    with pytest.raises(ValueError, match=rf"notes\['revenue'\]: '{key}' must be above 0"):
+        _write(tmp_path, notes={"revenue": {"text": "x", key: 0}})
+
+
 def test_a_note_too_tall_for_the_sheet_is_refused(tmp_path):
     with pytest.raises(ValueError, match="'height' makes it 4000000000 px"):
         _write(tmp_path, notes={"revenue": {"text": "x", "height": 4_000_000_000}})

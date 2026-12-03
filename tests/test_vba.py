@@ -100,6 +100,14 @@ def test_a_button_past_excels_limits_is_refused(button, match):
         write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "m", **button}])
 
 
+@pytest.mark.parametrize("key", ["width", "height"])
+def test_a_zero_button_size_is_refused(key):
+    """The crate ignores 0 and keeps its 64 x 20 default, which also slipped
+    past the edge check at the last column or row."""
+    with pytest.raises(ValueError, match=rf"buttons\[0\]: '{key}' must be above 0"):
+        write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "m", key: 0, "col": 16_383}])
+
+
 def test_buttons_without_a_project_warn():
     with pytest.warns(UserWarning, match="no vba_project"):
         write_worksheet(ROWS, io.BytesIO(), buttons=[{"macro": "m"}])

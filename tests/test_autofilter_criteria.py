@@ -329,3 +329,83 @@ def test_an_infinity_in_a_list_matches_the_inf_value_text():
     assert _hidden(_write({"n": [-inf, 1.0]}, rows=rows, inf_value="INF")) == [3, 5]
     with pytest.raises(ValueError, match="without inf_value an infinity is written as a blank"):
         _write({"n": [inf]}, rows=rows)
+
+
+def test_an_infinity_condition_matches_the_inf_value_text():
+    inf = float("inf")
+    rows = [{"n": inf}, {"n": "x"}, {"n": -inf}]
+    spec = {"n": {"criteria": "==", "value": inf}}
+    assert _hidden(_write(spec, rows=rows, inf_value="INF")) == [3, 4]
+    spec = {"n": {"criteria": "==", "value": -inf}}
+    assert _hidden(_write(spec, rows=rows, inf_value="INF")) == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    ["begins_with", "does_not_begin_with", "ends_with", "does_not_end_with", "contains",
+     "does_not_contain"],
+)
+def test_a_text_criteria_with_a_number_value_is_refused_on_numbers(criteria):
+    """The crate matches a number cell only by value, so `contains 5` would
+    hide 15 and 35 too."""
+    rows = [{"n": 15}, {"n": 22}, {"n": 35}]
+    with pytest.raises(ValueError, match="'n' holds numbers"):
+        _write({"n": {"criteria": criteria, "value": 5}}, rows=rows)
+    _write({"n": {"criteria": criteria, "value": 5}}, rows=[{"n": "15"}])
+
+
+BIG = [2**60, 2**60 + 1, 2**61]
+
+
+def _big_ints(kind):
+    if kind == "records":
+        return [{"id": v} for v in BIG]
+    if kind == "fallback":
+        from tests.test_row_layout import _FakeFrame
+
+        return _FakeFrame({"id": BIG}, kinds=["i"])
+    if kind == "pandas":
+        return pytest.importorskip("pandas").DataFrame({"id": BIG}, dtype="uint64")
+    return pytest.importorskip("polars").DataFrame({"id": BIG})
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
+@pytest.mark.parametrize(
+    ("spec", "hidden"),
+    [({"criteria": "!=", "value": 2**60}, [2]),
+     ({"criteria": "begins_with", "value": str(2**60 + 1)}, [2, 4]),
+     ({"criteria": "!=", "value": " "}, []),
+     ([str(2**60 + 1)], [2, 4])],
+)
+def test_ints_past_2_53_are_text_so_text_conditions_filter(kind, spec, hidden):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert _hidden(_write({"id": spec}, rows=_big_ints(kind))) == hidden
+
+
+def _all_nan(kind):
+    nan = float("nan")
+    if kind == "records":
+        return [{"x": nan}] * 3
+    if kind == "fallback":
+        from tests.test_row_layout import _FakeFrame
+
+        return _FakeFrame({"x": [nan] * 3}, kinds=["f"])
+    return pytest.importorskip(kind).DataFrame({"x": [nan] * 3})
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
+def test_an_all_nan_column_holds_only_text(kind):
+    spec = {"x": {"criteria": "!=", "value": "n/a"}}
+    assert _hidden(_write(spec, rows=_all_nan(kind), na_rep="n/a")) == [2, 3, 4]
+
+
+def test_an_empty_fallback_frame_refuses_like_arrow():
+    from tests.test_row_layout import _FakeFrame
+
+    pd = pytest.importorskip("pandas")
+    spec = {"d": {"criteria": ">", "value": 3}}
+    for frame in (_FakeFrame({"d": []}, kinds=["M"]),
+                  pd.DataFrame({"d": pd.Series([], dtype="datetime64[ns]")})):
+        with pytest.raises(ValueError, match="dates, times or booleans"):
+            _write(spec, rows=frame)

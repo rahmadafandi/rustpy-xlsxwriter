@@ -2,10 +2,11 @@
 
 use std::io::{Seek, SeekFrom, Write};
 
+use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
 use pyo3::types::{
     PyDate, PyDateAccess, PyDateTime, PyDelta, PyDeltaAccess, PyInt, PyTime, PyTimeAccess,
-    PyTzInfoAccess,
+    PyTzInfo, PyTzInfoAccess,
 };
 use pyo3::Py;
 
@@ -367,9 +368,14 @@ fn write_csv_rows(
     // (Pandas ≥2.0, Polars). Falls back to the per-object paths below on
     // failure (e.g. empty Null-typed columns).
     if bound.hasattr("__arrow_c_stream__")? {
+        // Only a DataFrame can be read again column by column. Any other
+        // stream may be used up by now, and the records path would find it
+        // empty and write an empty file.
+        let dataframe = bound.hasattr("columns")? && bound.hasattr("dtypes")?;
         match write_csv_via_arrow(
             records,
             py,
+            dataframe,
             target,
             output,
             delim_byte,
@@ -394,11 +400,7 @@ fn write_csv_rows(
             {
                 return Err(e)
             }
-            Err(e) if !target.can_restart() => return Err(e),
-            // Only a DataFrame can be read again column by column. Any other
-            // stream may be used up by now, and the records path would find
-            // it empty and write an empty file.
-            Err(e) if !bound.hasattr("columns")? || !bound.hasattr("dtypes")? => return Err(e),
+            Err(e) if !target.can_restart() || !dataframe => return Err(e),
             Err(_) => {}
         }
         // Part of the file may already be on disk, so the restart has to
@@ -438,7 +440,7 @@ fn write_csv_rows(
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
-        let polars = bound.hasattr("get_column")?;
+        let polars = crate::utils::is_polars_frame(bound)?;
         let series: Vec<Bound<'_, PyAny>> = positions
             .iter()
             .map(|&i| {
@@ -614,6 +616,7 @@ fn write_csv_rows(
 fn write_csv_via_arrow(
     records: &Py<PyAny>,
     py: Python,
+    dataframe: bool,
     target: &mut CsvSink,
     output: &mut Vec<u8>,
     delim: u8,
@@ -626,9 +629,12 @@ fn write_csv_via_arrow(
     // mixed object column) is a quirk of this path: the caller retries the
     // slower one only for errors that are not ValueError. MemoryError,
     // OSError and anything that is not an `Exception` pass through as
-    // raised, so the caller does not retry them.
+    // raised, so the caller does not retry them, and so does every error
+    // when no retry would follow.
+    let retry = dataframe && target.can_restart();
     let reader = crate::arrow_ffi::stream_to_reader(records, py).map_err(|e| {
-        if e.is_instance_of::<pyo3::exceptions::PyException>(py)
+        if retry
+            && e.is_instance_of::<pyo3::exceptions::PyException>(py)
             && !e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py)
             && !e.is_instance_of::<pyo3::exceptions::PyOSError>(py)
         {
@@ -643,6 +649,12 @@ fn write_csv_via_arrow(
         crate::arrow_writer::select_data_columns(records.bind(py), &schema, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
+    crate::arrow_writer::refuse_far_object_timestamps(
+        records.bind(py),
+        &schema,
+        indices.as_deref(),
+        crate::helpers::iso_range_err,
+    )?;
     if header {
         let out = apply_selection(headers, indices.as_ref());
         write_csv_row_strings(output, &out, delim, sanitize);
@@ -695,9 +707,14 @@ fn emit_datetime(output: &mut Vec<u8>, dt: &Bound<PyDateTime>) -> PyResult<()> {
     if !crate::helpers::is_builtin_date(dt.as_any()) {
         check_subclass_year(dt, year)?;
     }
+    emit_datetime_fields(output, dt, year as u32)
+}
+
+/// [`emit_datetime`] with the year given, the other fields read from `dt`.
+fn emit_datetime_fields(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, year: u32) -> PyResult<()> {
     crate::helpers::write_iso_date(
         output,
-        year as u32,
+        year,
         u32::from(dt.get_month()),
         u32::from(dt.get_day()),
     );
@@ -714,6 +731,45 @@ fn emit_datetime(output: &mut Vec<u8>, dt: &Bound<PyDateTime>) -> PyResult<()> {
         emit_utc_offset(output, &dt.call_method0("utcoffset")?)?;
     }
     Ok(())
+}
+
+/// An aware datetime whose UTC value lies outside the years 1 to 9999, which
+/// no `datetime` can hold. It is moved 400 years, a whole Gregorian cycle, so
+/// every month and leap day falls the same; converted; and written with the
+/// year moved back. Year 0 is written, as the Arrow path writes it; past 9999
+/// is refused as there.
+#[cold]
+#[inline(never)]
+fn emit_far_utc(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, loc: Loc<'_>) -> PyResult<()> {
+    let py = dt.py();
+    let year = crate::helpers::true_year(dt.as_any(), dt.get_year())?;
+    let shift = if year < 5000 { 400 } else { -400 };
+    let kwargs = pyo3::types::PyDict::new(py);
+    kwargs.set_item("year", year + shift)?;
+    let moved = dt
+        .call_method("replace", (), Some(&kwargs))?
+        .call_method1("astimezone", (PyTzInfo::utc(py)?,))?;
+    let moved = moved.cast::<PyDateTime>()?;
+    let utc_year = crate::helpers::true_year(moved.as_any(), moved.get_year())? - shift;
+    if !(0..=9999).contains(&utc_year) {
+        let iso = crate::helpers::iso_text(moved.as_any());
+        let note = if crate::helpers::is_builtin_date(dt.as_any()) {
+            ""
+        } else {
+            crate::helpers::WRONG_YEAR_NOTE
+        };
+        // The fields after the year, without the `+00:00` every UTC value
+        // carries, as the Arrow path shows it.
+        let rest = iso.get(4..).unwrap_or_default();
+        let rest = rest.strip_suffix("+00:00").unwrap_or(rest);
+        let value = if utc_year < 0 {
+            format!("-{:04}{rest}", -utc_year)
+        } else {
+            format!("+{utc_year}{rest}")
+        };
+        return Err(crate::helpers::iso_range_err(loc, &value, note));
+    }
+    emit_datetime_fields(output, moved, utc_year as u32)
 }
 
 /// The slow half of the year check in [`emit_datetime`], for a `datetime`
@@ -860,11 +916,24 @@ impl CellWriter for CsvCell<'_> {
     fn write_datetime(&mut self, dt: &Bound<'_, PyDateTime>) -> PyResult<()> {
         // A tzinfo whose `utcoffset()` is None leaves the value naive.
         if self.utc && dt.get_tzinfo().is_some() && !dt.call_method0("utcoffset")?.is_none() {
-            let utc = pyo3::types::PyTzInfo::utc(dt.py())?;
-            let dt = dt.call_method1("astimezone", (utc,))?;
-            // Past 9999 only in UTC: the caller's check sees the original.
-            let loc = self.loc;
-            return emit_datetime(self.output, dt.cast()?).map_err(|e| located(e, &dt, || loc));
+            let py = dt.py();
+            let converted = match dt.call_method1("astimezone", (PyTzInfo::utc(py)?,)) {
+                Ok(converted) => converted,
+                // A built-in datetime cannot leave the years 1 to 9999.
+                Err(e) if e.is_instance_of::<PyOverflowError>(py) => {
+                    return emit_far_utc(self.output, dt, self.loc);
+                }
+                Err(e) => return Err(e),
+            };
+            // A `Timestamp` can, and keeps a placeholder year in its fields,
+            // which `emit_datetime` refuses before writing anything.
+            return emit_datetime(self.output, converted.cast()?).or_else(|e| {
+                if crate::helpers::misread_year(&converted) {
+                    emit_far_utc(self.output, dt, self.loc)
+                } else {
+                    Err(e)
+                }
+            });
         }
         emit_datetime(self.output, dt)
     }

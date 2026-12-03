@@ -299,7 +299,12 @@ def write_worksheet(
             non-blanks (``{"criteria": "!=", "value": " "}``). On a column
             holding numbers, which only match a number, a text condition
             raises, non-blanks included, except equal to a text that does not
-            read as a number; ``[None]`` still picks blanks.
+            read as a number; so does ``contains``, ``begins_with``,
+            ``ends_with`` or a ``does_not_`` form with any value. A column of
+            only missing values, NaN or integers past 2^53, all written as
+            text, does not count as holding numbers. ``[None]`` still picks
+            blanks. With ``inf_value`` set, an infinity in a condition matches
+            that text.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -432,8 +437,8 @@ def write_worksheet(
         notes: Notes on header cells, as ``{column: text}`` — where you say
             what a column means without widening it or adding a legend sheet.
             The value may instead be a dict with ``text`` plus any of
-            ``author``, ``width``, ``height``, ``visible`` and
-            ``background_color``. An unknown column warns and is skipped.
+            ``author``, ``width``, ``height`` (pixels, above 0), ``visible``
+            and ``background_color``. An unknown column warns and is skipped.
         note_columns: Notes on data cells, one per row, as
             ``{column: note_column}``: each row's note on ``column`` is the text in
             ``note_column`` on the same row. A missing, ``None`` or empty value
@@ -471,14 +476,14 @@ def write_worksheet(
                 textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
                             "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
 
-            Also takes ``width`` and ``height`` in pixels, ``font_color``,
+            Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
         buttons: Buttons that run a macro, as a list of dicts placed by
             0-based ``row`` and ``col`` like images. Each needs ``macro``, the
             name of a macro in ``vba_project``, and takes ``caption``,
-            ``width``, ``height`` and ``alt_text``. Without a ``vba_project``
+            ``width``, ``height`` (pixels, above 0) and ``alt_text``. Without a ``vba_project``
             they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
@@ -683,9 +688,10 @@ def write_worksheets(
             did, which makes a missing value indistinguishable from a blank.
         inf_value: Text written for ``inf``; ``-inf`` gets the same text with a
             ``-`` in front, matching Excel's own ``INF``/``-INF``.
-        page_setup: Page and print settings, as one mapping — Excel has about
-            twenty of them and a keyword each would double this signature.
-            Keys: ``landscape``, ``paper_size``, ``margins`` (a dict of
+        page_setup: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is that sheet's page and print settings, as one
+            mapping — Excel has about twenty of them and a keyword each would
+            double this signature. Keys: ``landscape``, ``paper_size``, ``margins`` (a dict of
             ``left``/``right``/``top``/``bottom``/``header``/``footer``, any
             omitted one keeping Excel's default), ``print_area``
             (``(first_row, first_col, last_row, last_col)``), ``repeat_rows``
@@ -698,9 +704,10 @@ def write_worksheets(
             ``scale`` together with ``fit_to_pages``, which Excel cannot honour
             at once, ``scale`` outside 10 to 400, a ``header``/``footer`` over
             255 characters, a negative margin and an inverted range.
-        conditional_formats: Per-column conditional formatting, as
-            ``{column: rule}`` or ``{column: [rule, rule]}``. A rule is a dict
-            with a ``type``:
+        conditional_formats: Per sheet, keyed by sheet name (``"general"``
+            for all). Each value is that sheet's per-column conditional
+            formatting, as ``{column: rule}`` or ``{column: [rule, rule]}``. A
+            rule is a dict with a ``type``:
 
             - ``cell`` — ``criteria`` (``==``, ``!=``, ``>``, ``>=``, ``<``,
               ``<=``, ``between``, ``not_between``) plus ``value``, or ``min``
@@ -738,7 +745,8 @@ def write_worksheets(
             range follows the rows actually written. An unknown column warns
             and is skipped; an unknown type or criteria raises, as do a key
             the rule's type does not use and a NaN or infinite value.
-        sheet_view: How the sheet presents on screen, as one mapping:
+        sheet_view: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is how that sheet presents on screen, as one mapping:
             ``tab_color``, ``gridlines`` (show them on screen), ``zoom``,
             ``right_to_left``, ``hidden``, ``selected``. Kept apart from
             ``page_setup``, which is about paper. An unknown key raises, as
@@ -746,8 +754,9 @@ def write_worksheets(
             workbook whose active sheet is hidden — a ``zoom`` outside 10 to
             400, and hiding every sheet. A hidden first sheet makes the first
             visible one active.
-        ignore_errors: Suppress Excel's green error triangles on a column.
-            A list of column names means ``number_stored_as_text``, which is
+        ignore_errors: Per sheet, keyed by sheet name (``"general"`` for
+            all). Each value suppresses Excel's green error triangles on that
+            sheet's columns. A list of column names means ``number_stored_as_text``, which is
             the reason anyone reaches for this: an ID, SKU or postcode column
             is digits stored as text on purpose. A dict maps a column to one
             error name instead — ``formula_error``, ``formula_differs``,
@@ -757,8 +766,9 @@ def write_worksheets(
             One name per column, never a list: Excel allows a single ignore
             rule per cell. Covers the data rows only, and an unknown column
             warns and is skipped.
-        data_validations: Per-column data validation, as ``{column: rule}``.
-            A rule is a dict with a ``type``:
+        data_validations: Per sheet, keyed by sheet name (``"general"`` for
+            all). Each value is that sheet's per-column data validation, as
+            ``{column: rule}``. A rule is a dict with a ``type``:
 
             - ``list`` — ``values``, a list of strings; this is the dropdown,
               and the reason most people want the feature. Excel caps the
@@ -781,8 +791,9 @@ def write_worksheets(
             ``show_dropdown``. Rules cover the data rows only, never the
             header. An unknown column warns and is skipped; an unknown type or
             criteria raises.
-        outline: Collapsible row and column groups — the +/- brackets in
-            Excel's margin — as one mapping:
+        outline: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is that sheet's collapsible row and column groups — the
+            +/- brackets in Excel's margin — as one mapping:
 
             - ``rows`` — a list of ``{"from": int, "to": int}`` by 0-based
               sheet row, matching ``row_heights``, plus optional ``collapsed``
@@ -792,30 +803,35 @@ def write_worksheets(
               row or column sits on
 
             An unknown column name warns and is skipped.
-        notes: Notes on header cells, as ``{column: text}`` — where you say
-            what a column means without widening it or adding a legend sheet.
+        notes: Per sheet, keyed by sheet name (``"general"`` for all). Each
+            value is that sheet's notes on header cells, as ``{column: text}``
+            — where you say what a column means without widening it or adding
+            a legend sheet.
             The value may instead be a dict with ``text`` plus any of
-            ``author``, ``width``, ``height``, ``visible`` and
+            ``author``, ``width``, ``height`` (pixels, above 0), ``visible`` and
             ``background_color``. An unknown column warns and is skipped.
-        note_columns: Notes on data cells, one per row, as
-            ``{column: note_column}``: each row's note on ``column`` is the text in
+        note_columns: Per sheet, keyed by sheet name (``"general"`` for
+            all). Each value is that sheet's notes on data cells, one per row,
+            as ``{column: note_column}``: each row's note on ``column`` is the text in
             ``note_column`` on the same row. A missing, ``None`` or empty value
             means no note. The note column is read, not written, unless
             ``columns`` names it; in a DataFrame it must be a text column. An
             unknown target column warns and is skipped.
-        cells: Single cells outside the data, keyed by A1 reference, for a
-            title above the header or a line below the data::
+        cells: Per sheet, keyed by sheet name (``"general"`` for all). Each
+            value is that sheet's single cells outside the data, keyed by A1
+            reference, for a title above the header or a line below the data::
 
-                cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
-                       "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+                cells={"Sales": {"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
+                                 "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}}
 
             A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
             needs the sheet buffered.
-        images: Images anchored to cells, as a list of dicts. Each needs
-            ``path`` or ``data`` (raw bytes, for a logo already in memory),
+        images: Per sheet, keyed by sheet name (``"general"`` for all). Each
+            value is that sheet's images anchored to cells, as a list of
+            dicts. Each image needs ``path`` or ``data`` (raw bytes, for a logo already in memory),
             and takes ``row`` and ``col`` (0-based, default 0), ``scale`` or
             the per-axis ``scale_x``/``scale_y``, ``fit_to_cell`` with
             ``keep_aspect_ratio``, ``alt_text`` and ``url``. Images are placed
@@ -828,27 +844,31 @@ def write_worksheets(
             A drawing (image, textbox, button, chart or note)
             placed or sized past Excel's last row or column raises
             ``ValueError``.
-        textboxes: Textboxes floating above the grid, as a list of dicts,
-            placed by 0-based ``row`` and ``col`` like images::
+        textboxes: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is that sheet's textboxes floating above the grid, as a
+            list of dicts, placed by 0-based ``row`` and ``col`` like images::
 
-                textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
-                            "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+                textboxes={"Sales": [{"text": "Figures are provisional", "row": 1, "col": 6,
+                                      "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]}
 
-            Also takes ``width`` and ``height`` in pixels, ``font_color``,
+            Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
             ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
             and ``alt_text``. ``border`` is a colour, or ``False`` for none.
-        buttons: Buttons that run a macro, as a list of dicts placed by
-            0-based ``row`` and ``col`` like images. Each needs ``macro``, the
+        buttons: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is that sheet's buttons that run a macro, as a list of
+            dicts placed by 0-based ``row`` and ``col`` like images. Each needs ``macro``, the
             name of a macro in ``vba_project``, and takes ``caption``,
-            ``width``, ``height`` and ``alt_text``. Without a ``vba_project``
+            ``width``, ``height`` (pixels, above 0) and ``alt_text``. Without a ``vba_project``
             they warn, having no macro to run.
-        sparklines: A one-cell chart per data row, as ``{column: rule}``.
-            The column is one you left empty in the records, and ``from`` and
-            ``to`` name the span each row summarises, two different columns::
+        sparklines: Per sheet, keyed by sheet name (``"general"`` for all).
+            Each value is that sheet's one-cell charts per data row, as
+            ``{column: rule}``. The column is one you left empty in the
+            records, and ``from`` and ``to`` name the span each row
+            summarises, two different columns::
 
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
-                sparklines={"trend": {"from": "q1", "to": "q4"}}
+                sparklines={"Sales": {"trend": {"from": "q1", "to": "q4"}}}
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
             ``color``, ``style``, and the toggles ``high_point``,
@@ -859,11 +879,12 @@ def write_worksheets(
             reaching into the header assembly and column accounting that
             ``formula_columns`` uses, in both row loops, which is far more than
             the feature is worth. An unknown column warns and is skipped.
-        charts: Charts anchored to a cell, as a list of dicts. Each needs a
-            ``type`` and a ``series``::
+        charts: Per sheet, keyed by sheet name (``"general"`` for all). Each
+            value is that sheet's charts anchored to a cell, as a list of
+            dicts. Each chart needs a ``type`` and a ``series``::
 
-                charts=[{"type": "column", "series": ["q1", "q2"],
-                         "categories": "region", "title": "Quarterly"}]
+                charts={"Sales": [{"type": "column", "series": ["q1", "q2"],
+                                   "categories": "region", "title": "Quarterly"}]}
 
             ``series`` is a list of column names, or of dicts with ``values``
             and an optional ``name`` — left out, the series name links to that

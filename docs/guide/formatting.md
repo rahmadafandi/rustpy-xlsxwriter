@@ -188,11 +188,11 @@ them: ignoring case and surrounding spaces, and `None` (or NaN, `pd.NA`,
 `begins_with`, `does_not_begin_with`, `ends_with`, `does_not_end_with`,
 `contains`, `does_not_contain`) and `value`, and Excel allows one more
 condition per column, under `and` or `or`. Filters on several columns all
-apply. Only strings and numbers can be filter values, and a condition's
-number must be finite. An infinity in a list keeps the cells holding the
-`inf_value` text (`-inf` its `-` form), as NaN keeps the `na_rep` text; with no
-`inf_value` an infinity is written blank, so the list raises and `None` picks
-it. An integer past 2^53, written as text, is matched as that text.
+apply. Only strings and numbers can be filter values. An infinity, in a list
+or a condition, matches the cells holding the `inf_value` text (`-inf` its `-`
+form), as NaN in a list keeps the `na_rep` text; with no `inf_value` an
+infinity is written blank, so it raises and `None` in a list picks it. An
+integer past 2^53, written as text, is matched as that text.
 
 Excel does not run a saved filter when it opens the file; it shows whatever
 rows the file left visible. So the rows that do not match are written hidden,
@@ -213,7 +213,11 @@ is fine.
 
 A number cell is only ever matched against a number, so on a column holding
 numbers a text condition raises too: non-blanks, `!=`, `<`, `contains` and the
-rest with a text value would hide every number row. Equal to a text value, or
+rest with a text value would hide every number row, and so would `contains`,
+`begins_with`, `ends_with` and their `does_not_` forms with any value, a number
+included. A column counts as holding numbers only once a number cell is
+written to it: one holding only missing values, NaN, infinities or integers
+past 2^53 holds text, and takes text conditions. Equal to a text value, or
 a list of text values, is allowed, since a number never equals it; one that
 reads as a number, such as `"1"`, raises, as Excel would match it against the
 number 1. Pass the number itself. Blanks (`[None]`) work on any column.

@@ -243,6 +243,13 @@ impl Outline {
                 }
                 .map_err(group_err)?;
             }
+            // A collapsed group marks the column after it with the crate's
+            // own fixed-width entry, which autofit would only widen.
+            if *collapsed && autofit && last + 1 < headers.len() {
+                worksheet
+                    .set_column_autofit_width(last as u16 + 1, DEFAULT_COL_WIDTH)
+                    .map_err(group_err)?;
+            }
             if *collapsed {
                 worksheet.group_columns_collapsed(first as u16, last as u16)
             } else {

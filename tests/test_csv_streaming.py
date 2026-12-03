@@ -152,6 +152,25 @@ def test_an_export_interrupted_or_out_of_memory_is_not_retried(exc):
         write_csv(_ExportRaises(exc("export")), io.BytesIO())
 
 
+class _StreamRaises:
+    """An Arrow producer that is not a DataFrame, so nothing retries it."""
+
+    def __init__(self, exc):
+        self._exc = exc
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        raise self._exc
+
+
+@pytest.mark.parametrize("exc", [ValueError, TypeError, ImportError, KeyError])
+def test_a_stream_export_error_reaches_the_caller_unchanged(exc):
+    """It was wrapped in RuntimeError for a retry that only a DataFrame gets;
+    xlsx raised the original all along."""
+    with pytest.raises(exc) as raised:
+        write_csv(_StreamRaises(exc("boom")), io.BytesIO())
+    assert type(raised.value) is exc
+
+
 def test_error_after_several_chunks_leaves_no_file(tmp_path):
     """A truncated CSV reads as a complete one with fewer rows, so a write
     that fails part-way removes what it wrote."""

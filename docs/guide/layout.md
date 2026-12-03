@@ -151,7 +151,7 @@ this) and pass the path. A button runs one of its macros:
 
 The file must be named `.xlsm`, since Excel refuses macros in any other, and
 a path that is not is refused before anything is written. A button takes
-`macro`, `caption`, `row`, `col`, `width`, `height` and `alt_text`; two at one
+`macro`, `caption`, `row`, `col`, `width`, `height` (pixels, above 0) and `alt_text`; two at one
 cell raise `ValueError`. Buttons without a `vba_project` warn, since they would
 have no macro to run.
 `write_worksheet` and `write_worksheets` take `vba_project` and `buttons` too.

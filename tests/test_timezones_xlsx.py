@@ -108,6 +108,50 @@ def test_category_column_writes_the_local_wall_clock(tmp_path):
     assert value == LOCAL
 
 
+def _category_frames():
+    jakarta = pd.Series([UTC_NOON]).dt.tz_convert("Asia/Jakarta")
+    arrow = jakarta.astype(pd.ArrowDtype(pa.timestamp("us", tz="Asia/Jakarta")))
+    return {
+        # Categories that are a plain ``Index``, not a ``DatetimeIndex``.
+        "arrow-dtype": arrow.astype("category"),
+        "object": pd.Categorical(pd.Series([UTC_NOON.astimezone(PLUS_7)], dtype=object)),
+        # Two offsets: one wall clock each, which renaming would merge.
+        "object-mixed": pd.Categorical(
+            pd.Series([UTC_NOON.astimezone(PLUS_7), LOCAL.replace(tzinfo=dt.timezone.utc)], dtype=object)
+        ),
+    }
+
+
+@pytest.mark.parametrize("kind", ["arrow-dtype", "object", "object-mixed"])
+def test_category_whose_categories_are_not_a_datetime_index(tmp_path, kind):
+    column = _category_frames()[kind]
+    df = pd.DataFrame({"t": column})
+    values = [row[0] for row in _values(tmp_path, df)]
+    assert values == [LOCAL] * len(df)
+    # CSV keeps the instant, as for any DataFrame column.
+    buf = io.BytesIO()
+    write_csv(df, buf)
+    want = [v.astimezone(dt.timezone.utc).isoformat() for v in df["t"]]
+    assert buf.getvalue().decode().splitlines()[1:] == want
+
+
+def test_category_whose_wall_clocks_repeat_at_the_end_of_dst(tmp_path):
+    """01:30 EDT and 01:30 EST are two categories with one wall clock."""
+    times = pd.DatetimeIndex(["2026-11-01 05:30", "2026-11-01 06:30"], tz="UTC").tz_convert("America/New_York")
+    df = pd.DataFrame({"t": pd.Series(times).astype("category")})
+    assert _values(tmp_path, df) == [[dt.datetime(2026, 11, 1, 1, 30)]] * 2
+
+
+@pytest.mark.parametrize(
+    "label, other", [((2024, "ts"), (2024, "v")), (b"ts", b"v")], ids=["tuple", "bytes"]
+)
+def test_object_column_with_a_label_pyarrow_names_its_own_way(tmp_path, label, other):
+    """pyarrow names ``(2024, "ts")`` as ``"('2024', 'ts')"`` and decodes
+    ``b"ts"``, neither of which is ``str(label)``."""
+    df = pd.DataFrame({label: pd.Series([UTC_NOON.astimezone(PLUS_7)], dtype=object), other: [1]})
+    assert _values(tmp_path, df) == [[LOCAL, 1]]
+
+
 def test_nulls_in_an_aware_column(tmp_path):
     df = pl.DataFrame({"t": [UTC_NOON, None]}).with_columns(
         pl.col("t").dt.convert_time_zone("Asia/Jakarta")
@@ -204,7 +248,7 @@ def test_only_aware_columns_are_rewritten():
 def test_other_objects_pass_through_or_report_none():
     table = pa.table({"t": [1]})
     assert local_wall_clock(table) is table
-    assert local_wall_clock(table, ["t"]) is None
+    assert local_wall_clock(table, [0]) is None
 
 
 class _PandasSubclass(pd.DataFrame):

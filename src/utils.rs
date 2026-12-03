@@ -51,3 +51,18 @@ pub fn refuse_unsupported_data(data: &Bound<'_, PyAny>) -> PyResult<()> {
     helper.call1(py, (data,))?;
     Ok(())
 }
+
+/// `true` for a frame read the polars way, by `get_column`. A pandas frame
+/// (`_timezones.frame_kind`) never is: it shows its columns as attributes, so
+/// a column named `get_column` would pass the attribute test.
+pub fn is_polars_frame(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = data.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("frame_kind")?
+            .unbind())
+    })?;
+    Ok(!helper.call1(py, (data,))?.bind(py).eq("pandas")? && data.hasattr("get_column")?)
+}

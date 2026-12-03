@@ -175,7 +175,13 @@ pub const WRONG_YEAR_NOTE: &str =
 /// year the CSV writer refused is re-checked and gets the full message; any
 /// other error is returned as it is.
 pub fn located<'a>(err: PyErr, value: &Bound<'_, PyAny>, loc: impl FnOnce() -> Loc<'a>) -> PyErr {
-    if misread_year(value) {
+    // An error that already names where it came from (the UTC conversion
+    // names the column, and its value is the converted one) is kept.
+    let unplaced = err
+        .value(value.py())
+        .to_string()
+        .starts_with(&format!("{}: ", Loc::Unknown));
+    if unplaced && misread_year(value) {
         iso_range_err(loc(), &iso_text(value), WRONG_YEAR_NOTE)
     } else {
         err
@@ -503,7 +509,7 @@ pub struct BigInts(std::cell::RefCell<std::collections::BTreeMap<u16, usize>>);
 impl BigInts {
     /// Write an integer, as a number when an f64 holds it exactly and as its
     /// digits otherwise. `int` is the magnitude test, `digits` only runs when
-    /// it fails.
+    /// it fails. True when it wrote a number.
     pub fn write(
         &self,
         worksheet: &mut Worksheet,
@@ -512,19 +518,19 @@ impl BigInts {
         int: Option<i64>,
         digits: impl FnOnce() -> PyResult<String>,
         fmt: Option<&Format>,
-    ) -> PyResult<()> {
+    ) -> PyResult<bool> {
         match int {
             Some(v) if v.unsigned_abs() <= MAX_EXACT_INT => {
-                write_number_opt(worksheet, row, col, v as f64, fmt)
+                write_number_opt(worksheet, row, col, v as f64, fmt).map(|()| true)
             }
             _ => {
                 *self.0.borrow_mut().entry(col).or_default() += 1;
-                write_string_opt(worksheet, row, col, &digits()?, fmt)
+                write_string_opt(worksheet, row, col, &digits()?, fmt).map(|()| false)
             }
         }
     }
 
-    /// A Python int, which can be any size.
+    /// A Python int, which can be any size. True when it wrote a number.
     pub fn write_py(
         &self,
         worksheet: &mut Worksheet,
@@ -532,12 +538,12 @@ impl BigInts {
         col: u16,
         value: &Bound<'_, PyAny>,
         fmt: Option<&Format>,
-    ) -> PyResult<()> {
+    ) -> PyResult<bool> {
         let int = value.extract::<i64>().ok();
         // Only a real int is too big; anything else that fails, such as a
         // missing marker, is not one and errors as it used to.
         if int.is_none() && !value.is_instance_of::<pyo3::types::PyInt>() {
-            return write_number_opt(worksheet, row, col, value.extract()?, fmt);
+            return write_number_opt(worksheet, row, col, value.extract()?, fmt).map(|()| true);
         }
         let digits = || Ok(value.str()?.to_str()?.to_owned());
         self.write(worksheet, row, col, int, digits, fmt)

@@ -233,7 +233,8 @@ impl SheetLayout {
                 return Err(value_err(format!(
                     "autofilter: '{column}' holds numbers, and the condition compares with \
                      text, which cannot match a number cell, so it would hide those rows; \
-                     compare with a number (not a numeric string), pick blanks with a list \
+                     compare with a number (not a numeric string) by ==, !=, <, <=, > or >=, \
+                     pick blanks with a list \
                      holding None, or use autofilter=True"
                 )));
             }

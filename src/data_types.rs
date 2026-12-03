@@ -32,7 +32,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
         }
-        if ob.hasattr("get_column")? && ob.hasattr("schema")? {
+        if ob.hasattr("schema")? && crate::utils::is_polars_frame(&ob)? {
             return Ok(WorksheetData::PolarsDataFrame(ob.into_py_any(ob.py())?));
         }
         if ob.hasattr("columns")? {

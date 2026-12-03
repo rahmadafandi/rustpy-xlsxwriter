@@ -270,5 +270,59 @@ def test_csv_fallback_names_the_column_of_a_value_past_9999_in_utc():
     UTC, so the check on the original found nothing and said "a value"."""
     tz = dt.timezone(dt.timedelta(hours=-5))
     df = pd.DataFrame({"x": [dt.datetime(9999, 12, 31, 23, tzinfo=tz)] * 2, "m": [1, "a"]})
-    with pytest.raises(ValueError, match="column 'x': 10000-01-01T04:00:00"):
+    with pytest.raises(ValueError, match=r"column 'x': \+10000-01-01T04:00:00"):
         write_csv(df, io.BytesIO())
+
+
+@pytest.mark.parametrize("box", [lambda v: v, pd.Timestamp], ids=["datetime", "Timestamp"])
+@pytest.mark.parametrize("hours, year", [(-5, 9999), (5, 1)])
+def test_csv_fallback_matches_arrow_where_utc_leaves_the_datetime_range(box, hours, year):
+    """A built-in datetime raised a bare OverflowError in `astimezone`. Year 0
+    in UTC is written, as Arrow writes it; year 10000 is refused, as there."""
+    tz = dt.timezone(dt.timedelta(hours=hours))
+    edge = dt.datetime(year, 12, 31, 23, tzinfo=tz) if year == 9999 else dt.datetime(1, 1, 1, 1, tzinfo=tz)
+    column = pd.Series([box(edge), box(dt.datetime(2020, 1, 1, tzinfo=tz))], dtype=object)
+    arrow, fallback = pd.DataFrame({"x": column}), pd.DataFrame({"x": column, "m": [1, "a"]})
+    if year == 9999:
+        for df in (arrow, fallback):
+            with pytest.raises(ValueError, match=r"column 'x': \+10000-01-01T04:00:00 is"):
+                write_csv(df, io.BytesIO())
+    else:
+        want = ["0000-12-31T20:00:00+00:00", "2019-12-31T19:00:00+00:00"]
+        assert [r.split(",")[0] for r in _csv(arrow)[1:]] == want
+        assert [r.split(",")[0] for r in _csv(fallback)[1:]] == want
+
+
+def test_csv_fallback_shows_a_utc_year_before_0_as_iso_does():
+    """A Timestamp at local year 0, +05:00, is year -1 in UTC. The message
+    showed "+-1-12-31", or was rebuilt from the local value, which reads as
+    inside the years it says it is outside."""
+    np = pytest.importorskip("numpy")
+    v = pd.Timestamp(np.datetime64("0000-01-01T01:00", "s")).tz_localize(
+        dt.timezone(dt.timedelta(hours=5))
+    )
+    df = pd.DataFrame({"x": pd.Series([v, v], dtype=object), "m": [1, "a"]})
+    with pytest.raises(ValueError, match=r"^column 'x': -0001-12-31T20:00:00 is"):
+        write_csv(df, io.BytesIO())
+
+
+@pytest.mark.parametrize("year", ["12000", "0000"])
+@pytest.mark.parametrize("aware", [False, True], ids=["naive", "aware"])
+@pytest.mark.parametrize(
+    "write, wording",
+    [(write_worksheet, "outside Excel's calendar"), (write_csv, "outside the years 0 to 9999")],
+    ids=["xlsx", "csv"],
+)
+def test_arrow_refuses_a_far_timestamp_in_an_object_column(year, aware, write, wording):
+    """pyarrow exported it with its placeholder year, 1971 or 1972, and the
+    Arrow path wrote that without an error; the object paths refuse it."""
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    far = pd.Timestamp(np.datetime64(f"{year}-06-01", "s"))
+    near = pd.Timestamp("2024-01-02")
+    if aware:
+        far, near = far.tz_localize("UTC"), near.tz_localize("UTC")
+    df = pd.DataFrame({"x": pd.Series([near, far], dtype=object), "n": [1, 2]})
+    with pytest.raises(ValueError, match=rf"^column 'x': .*{year}-06-01.*{wording}.*wrong year"):
+        write(df, io.BytesIO())

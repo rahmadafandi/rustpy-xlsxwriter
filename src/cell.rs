@@ -71,7 +71,10 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
     if value.cast::<PyDelta>().is_ok() {
         return Err(refuse(w, "a duration", DURATION_ADVICE));
     }
-    if value.cast::<PyBytes>().is_ok() || value.cast::<PyByteArray>().is_ok() {
+    if value.cast::<PyBytes>().is_ok()
+        || value.cast::<PyByteArray>().is_ok()
+        || value.cast::<pyo3::types::PyMemoryView>().is_ok()
+    {
         return Err(refuse(w, "binary data", CONVERT_ADVICE));
     }
     let ty = value.get_type();
@@ -98,14 +101,20 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
 ///
 /// The year is read first in the value's own unit: the cast to microseconds
 /// that a `datetime` needs overflows silently past about 292,000 years and
-/// wraps back into range. Coarsening to years never overflows.
+/// wraps back into range. Coarsening to years never overflows, except that
+/// numpy has no years-to-unit factor for `ps`, `fs` and `as`; those units
+/// reach only days around 1970, so they skip the check.
 pub fn datetime64_item<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
-    let year = value
-        .call_method1("astype", ("datetime64[Y]",))?
-        .call_method0("item")?;
-    // `item()` gives a `date` for a year it can hold and an int otherwise.
-    if !year.is_none() && year.cast::<PyDate>().is_err() {
-        return Ok(None);
+    match value.call_method1("astype", ("datetime64[Y]",)) {
+        Ok(year) => {
+            let year = year.call_method0("item")?;
+            // `item()` gives a `date` for a year it can hold and an int otherwise.
+            if !year.is_none() && year.cast::<PyDate>().is_err() {
+                return Ok(None);
+            }
+        }
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) => {}
+        Err(e) => return Err(e),
     }
     let item = value
         .call_method1("astype", ("datetime64[us]",))?
@@ -127,6 +136,8 @@ pub fn refuse_nested(item: &Bound<'_, PyAny>, loc: Loc<'_>) -> PyResult<()> {
         "a dict"
     } else if item.cast::<PySet>().is_ok() || item.cast::<PyFrozenSet>().is_ok() {
         "a set"
+    } else if item.cast::<pyo3::types::PyMemoryView>().is_ok() {
+        "binary data"
     // A numpy array has the buffer slot, which keeps the `ndim` lookup off
     // text and numbers; a numpy scalar has it too, with `ndim` 0.
     } else if unsafe { pyo3::ffi::PyObject_CheckBuffer(item.as_ptr()) } != 0

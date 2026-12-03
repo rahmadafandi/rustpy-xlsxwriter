@@ -184,3 +184,11 @@ def test_a_numpy_datetime64_is_a_datetime_in_cells_and_merges():
     assert sheet["D1"].value == datetime.datetime(2024, 1, 2, 3, 4)
     assert sheet["A1"].value == datetime.datetime(2024, 1, 2)
     assert sheet["E1"].value is None
+
+
+def test_a_numpy_datetime64_nat_in_picoseconds_is_blank():
+    """The year check raised OverflowError for ps, fs and as units."""
+    import numpy as np
+
+    sheet = _sheet(header_row=2, cells={"D1": np.datetime64("NaT", "ps")})
+    assert sheet["D1"].value is None

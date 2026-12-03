@@ -109,6 +109,7 @@ fn add_custom(
     cond: FilterCondition,
     map: &Bound<'_, PyDict>,
     column: &str,
+    inf_text: Option<&str>,
 ) -> PyResult<(FilterCondition, bool)> {
     reject_unknown_keys(map, "autofilter", &KEYS)?;
     let (Some(name), Some(raw)) = (map.get_item("criteria")?, map.get_item("value")?) else {
@@ -117,10 +118,22 @@ fn add_custom(
         )));
     };
     let criteria = criteria(&name.extract::<String>()?, column)?;
+    let equal = criteria == FilterCriteria::EqualTo;
     Ok(match value(&raw, column)? {
         Value::Text(s) => {
-            let text = hides_numbers(&raw, &s, criteria == FilterCriteria::EqualTo);
+            let text = hides_numbers(&raw, &s, equal);
             (cond.add_custom_filter(criteria, s.as_str()), text)
+        }
+        // An infinity is written as `inf_value`, so, as in a list, that text
+        // is what its cells hold.
+        Value::Number(n) if n.is_infinite() && inf_text.is_some() => {
+            let reps = crate::helpers::NumReps {
+                na: None,
+                inf: inf_text,
+            };
+            let t = reps.text_for(n).expect("inf_value is set");
+            let text = hides_numbers(&raw, &t, equal);
+            (cond.add_custom_filter(criteria, t.as_ref()), text)
         }
         Value::Number(n) if !n.is_finite() => {
             return Err(value_err(format!(
@@ -128,7 +141,20 @@ fn add_custom(
                  holds; use a finite number, or a list with None to pick blanks"
             )))
         }
-        Value::Number(n) => (cond.add_custom_filter(criteria, n), false),
+        // The crate matches a number cell only by value, so a text criteria
+        // never matches one, whatever the filter value.
+        Value::Number(n) => {
+            let text = matches!(
+                criteria,
+                FilterCriteria::BeginsWith
+                    | FilterCriteria::DoesNotBeginWith
+                    | FilterCriteria::EndsWith
+                    | FilterCriteria::DoesNotEndWith
+                    | FilterCriteria::Contains
+                    | FilterCriteria::DoesNotContain
+            );
+            (cond.add_custom_filter(criteria, n), text)
+        }
     })
 }
 
@@ -207,7 +233,7 @@ fn condition(
         ))
     })?;
     let blanks = is_non_blanks(map)?;
-    let (mut cond, text) = add_custom(FilterCondition::new(), map, column)?;
+    let (mut cond, text) = add_custom(FilterCondition::new(), map, column, inf_text)?;
     let (and, or) = (map.get_item("and")?, map.get_item("or")?);
     let second = match (and, or) {
         (Some(_), Some(_)) => {
@@ -232,7 +258,7 @@ fn condition(
             "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
         )));
     }
-    let (cond, second_text) = add_custom(cond, second, column)?;
+    let (cond, second_text) = add_custom(cond, second, column, inf_text)?;
     Ok((cond, false, text || second_text))
 }
 
@@ -269,8 +295,14 @@ impl Unfilterable {
         }
     }
 
-    /// Mark the Arrow columns, in written order, whose type is a date, time,
-    /// bool or number, a dictionary of one included.
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// Mark the Arrow columns, in written order, whose type is a date, time
+    /// or bool, a dictionary of one included. Numbers are marked as they are
+    /// written: a numeric column can get no number cell, when all its values
+    /// are missing, NaN, or ints past 2^53, which go in as text.
     pub fn mark_schema(&self, schema: &arrow_schema::Schema, indices: Option<&[usize]>) {
         use arrow_schema::DataType as T;
         let fields = schema.fields();
@@ -288,8 +320,6 @@ impl Unfilterable {
                 T::Boolean | T::Date32 | T::Date64 | T::Timestamp(..) | T::Time32(_) | T::Time64(_)
             ) {
                 self.mark(col as u16);
-            } else if dt.is_numeric() {
-                self.mark_number(col as u16);
             }
         }
     }

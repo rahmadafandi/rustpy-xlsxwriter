@@ -383,6 +383,7 @@ MIXED = ["x", 1]
         (pd.Series([{"k": 1}, {"k": 2}]), "is a dict,"),
         (pd.Series([{1}, frozenset([2])]), "is a set,"),
         (pd.Series([np.array([1, 2]), np.array([3])], dtype=object), "is an array,"),
+        (pd.Series([memoryview(b"ab"), memoryview(b"c")]), "is binary data,"),
         (pd.Series([1 + 2j, 3j]), "complex"),
     ],
     ids=[
@@ -394,6 +395,7 @@ MIXED = ["x", 1]
         "dict",
         "set",
         "ndarray",
+        "memoryview",
         "complex",
     ],
 )
@@ -420,6 +422,14 @@ def test_a_datetime64_far_past_9999_is_refused_not_wrapped(tmp_path, unit):
             write([{"a": far}], io.BytesIO())
     with pytest.raises(ValueError, match="outside Excel's date range"):
         write_worksheet([{"a": 1}], str(tmp_path / "c.xlsx"), cells={"C1": far})
+
+
+@pytest.mark.parametrize("value", [b"ab", bytearray(b"ab"), memoryview(b"ab")], ids=type)
+def test_records_refuse_binary_data(value):
+    """A memoryview used to be written as its repr, '<memory at 0x...>'."""
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match=r"record 0, key 'a': .* is binary data"):
+            write([{"a": value}], io.BytesIO())
 
 
 @pytest.mark.parametrize("value", [1 + 2j, "complex128", "complex64"])
@@ -454,3 +464,28 @@ def test_fallback_reads_columns_by_position():
         [1, 2, "x"],
         [3, 4, 5],
     ]
+
+
+@pytest.mark.parametrize("unit", ["ps", "fs", "as"])
+def test_a_datetime64_in_sub_nanosecond_units_is_written(unit):
+    """numpy cannot cast these units to years, and the year check raised
+    OverflowError on every one of them."""
+    value = np.datetime64(123456789 * 1000 ** ["ps", "fs", "as"].index(unit), unit)
+    nat = np.datetime64("NaT", unit)
+    want = ["a,b", "1970-01-01T00:00:00.000123,"]
+    assert _csv([{"a": value, "b": nat}]) == want
+    assert _csv([{"a": np.array(value), "b": np.array(nat)}]) == want
+    df = pd.DataFrame({"a": pd.Series([value], dtype=object), "b": [nat], "m": ["x"]})
+    assert _csv(df) == ["a,b,m", "1970-01-01T00:00:00.000123,,x"]
+    write_worksheet([{"a": value, "b": nat}], io.BytesIO())
+    write_worksheet(df, io.BytesIO())
+
+
+def test_a_pandas_column_named_get_column_is_not_taken_for_polars(tmp_path):
+    """Polars was detected by a `get_column` attribute, which such a pandas
+    frame has: the fallback then called polars methods on it."""
+    df = pd.DataFrame({"get_column": [1, 2], "m": MIXED})
+    assert _csv(df) == ["get_column,m", "1,x", "2,1"]
+    write_worksheet(df, str(tmp_path / "out.xlsx"))
+    sheet = openpyxl.load_workbook(tmp_path / "out.xlsx").active
+    assert [c.value for c in sheet["A"]] == ["get_column", 1, 2]

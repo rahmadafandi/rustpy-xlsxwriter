@@ -17,7 +17,7 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Note, Worksheet};
 
 use crate::format::parse_color;
-use crate::options::{column_index, opt, value_err};
+use crate::options::{column_index, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 6] = [
@@ -63,8 +63,9 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     if let Some(v) = map.get_item("author")? {
         note = note.set_author(v.extract::<String>()?);
     }
-    let width = opt::<u32>(map, "width")?;
-    let height = opt::<u32>(map, "height")?;
+    let at = format!("notes['{column}']");
+    let width = crate::charts::size_opt(map, &at, "width", 1)?;
+    let height = crate::charts::size_opt(map, &at, "height", 1)?;
     if let Some(v) = width {
         note = note.set_width(v);
     }
@@ -73,7 +74,7 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     }
     // The box sits beside its header cell, near the top-left corner.
     crate::charts::check_extent(
-        &format!("notes['{column}']"),
+        &at,
         0,
         0,
         crate::charts::sized("width", width, 128),

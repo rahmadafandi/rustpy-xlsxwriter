@@ -224,6 +224,30 @@ def test_autofit_still_fits_grouped_columns(tmp_path, buffered):
     assert cols[4] == 9.140625
 
 
+@pytest.mark.parametrize("buffered", [False, True])
+def test_autofit_fits_the_column_after_a_collapsed_group(tmp_path, buffered):
+    """The crate marks that column with a default-width entry of its own,
+    which autofit would only ever widen."""
+    rows = [{"a": 1, "b": 2, "c": 3, "d": 4}]
+    cols = r'<col min="(\d+)" max="(\d+)" width="([\d.]+)"'
+    plain = re.findall(cols, _xml(_write(tmp_path, None, rows=rows, autofit=True, dedupe_strings=buffered)))
+    path = _write(
+        tmp_path,
+        {"columns": [{"from": "b", "to": "b", "collapsed": True}]},
+        rows=rows,
+        autofit=True,
+        dedupe_strings=buffered,
+    )
+    xml = _xml(path)
+    widths = {
+        col: w for lo, hi, w in re.findall(cols, xml) for col in range(int(lo), int(hi) + 1)
+    }
+    assert widths == {
+        col: w for lo, hi, w in plain for col in range(int(lo), int(hi) + 1)
+    }
+    assert re.search(r'<col min="3" max="3" [^>]*collapsed="1"', xml)
+
+
 def test_unknown_column_warns_and_is_skipped(tmp_path):
     with pytest.warns(UserWarning, match="unknown column in group 'nope'..'q2'"):
         path = _write(tmp_path, {"columns": [{"from": "nope", "to": "q2"}]})

@@ -48,8 +48,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     };
 
     let mut shape = Shape::textbox().set_text(text);
-    let width: Option<u32> = opt(map, "width")?;
-    let height: Option<u32> = opt(map, "height")?;
+    let width = crate::charts::size_opt(map, &at, "width", 5)?;
+    let height = crate::charts::size_opt(map, &at, "height", 5)?;
     if let Some(w) = width {
         shape = shape.set_width(w);
     }

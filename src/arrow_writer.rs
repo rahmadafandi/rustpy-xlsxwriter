@@ -236,6 +236,54 @@ pub fn aware_timestamp_columns(
     }
 }
 
+/// Refuse a pandas object column holding a `Timestamp` outside the years 1
+/// to 9999, which pyarrow exports with its placeholder year (1971 or 1972)
+/// instead. The object paths refuse it with `err`; this gives the Arrow path
+/// the same error. Only object columns are read, in Python, by
+/// `_timezones.far_timestamp`.
+pub fn refuse_far_object_timestamps(
+    frame: &Bound<'_, PyAny>,
+    schema: &Schema,
+    indices: Option<&[usize]>,
+    err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
+) -> PyResult<()> {
+    let fields = schema.fields();
+    let temporal = |i: &usize| {
+        let dt = match fields[*i].data_type() {
+            DataType::Dictionary(_, v) => v.as_ref(),
+            dt => dt,
+        };
+        matches!(
+            dt,
+            DataType::Timestamp(..) | DataType::Date32 | DataType::Date64
+        )
+    };
+    let positions: Vec<usize> = match indices {
+        Some(ix) => ix.iter().copied().filter(temporal).collect(),
+        None => (0..fields.len()).filter(temporal).collect(),
+    };
+    if positions.is_empty() {
+        return Ok(());
+    }
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = frame.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("far_timestamp")?
+            .unbind())
+    })?;
+    let found: Option<(usize, String)> = helper.call1(py, (frame, positions))?.extract(py)?;
+    match found {
+        Some((i, iso)) => Err(err(
+            crate::helpers::Loc::Column(fields[i].name()),
+            &iso,
+            crate::helpers::WRONG_YEAR_NOTE,
+        )),
+        None => Ok(()),
+    }
+}
+
 /// One column of a batch, ready to read cell by cell.
 ///
 /// For a dictionary column, `values` is the dictionary, `keys` maps each row to
@@ -427,6 +475,60 @@ fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     )
 }
 
+/// Mark the columns of a batch that get a number cell. A missing value, a
+/// NaN, an infinity and an int past 2^53 are written as text, so a numeric
+/// column of only those holds no number. Stops at a column's first number.
+fn mark_numbers(cols: &[Col], num_rows: usize, unfilterable: &crate::filter::Unfilterable) {
+    use crate::helpers::MAX_EXACT_INT;
+    for (c, col) in cols.iter().enumerate() {
+        let numeric = !matches!(
+            col.kind,
+            ColKind::Bool
+                | ColKind::Utf8
+                | ColKind::LargeUtf8
+                | ColKind::Utf8View
+                | ColKind::Date32
+                | ColKind::Date64
+                | ColKind::Timestamp(..)
+                | ColKind::Time(_)
+                | ColKind::Null
+        );
+        if !numeric || unfilterable.has_numbers(c) {
+            continue;
+        }
+        let v = &col.values;
+        let number = |i: usize| match col.kind {
+            ColKind::Int8
+            | ColKind::Int16
+            | ColKind::Int32
+            | ColKind::UInt8
+            | ColKind::UInt16
+            | ColKind::UInt32 => true,
+            ColKind::Int64 => {
+                v.as_primitive::<Int64Type>().value(i).unsigned_abs() <= MAX_EXACT_INT
+            }
+            ColKind::UInt64 => v.as_primitive::<UInt64Type>().value(i) <= MAX_EXACT_INT,
+            ColKind::Float16 => v
+                .as_primitive::<Float16Type>()
+                .value(i)
+                .to_f64()
+                .is_finite(),
+            ColKind::Float32 => v.as_primitive::<Float32Type>().value(i).is_finite(),
+            ColKind::Float64 => v.as_primitive::<Float64Type>().value(i).is_finite(),
+            ColKind::Decimal32(_)
+            | ColKind::Decimal64(_)
+            | ColKind::Decimal128(_)
+            | ColKind::Decimal256(_) => {
+                decimal_at(col, i).is_ok_and(|n| n.is_some_and(f64::is_finite))
+            }
+            _ => false,
+        };
+        if (0..num_rows).any(|r| col.at(r).is_some_and(number)) {
+            unfilterable.mark_number(c as u16);
+        }
+    }
+}
+
 /// Write an Arrow `RecordBatch` starting at `start_row`.
 /// Column types are classified once; each cell dispatches on the cached kind.
 ///
@@ -459,6 +561,9 @@ pub fn write_arrow_batch(
         None => Vec::new(),
     };
     let banding = layout.band_color.is_some();
+    if layout.unfilterable.on() {
+        mark_numbers(&cols, num_rows, &layout.unfilterable);
+    }
 
     for row in 0..num_rows {
         let row_u32 = start_row + row as u32;

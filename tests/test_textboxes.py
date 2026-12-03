@@ -81,6 +81,19 @@ def test_a_textbox_past_excels_limits_is_refused(box, match):
         _drawing([{"text": "x", **box}])
 
 
+@pytest.mark.parametrize("key", ["width", "height"])
+@pytest.mark.parametrize("size", [0, 4])
+def test_a_size_the_crate_would_ignore_is_refused(key, size):
+    """Below 5 px the crate keeps its 192 x 120 default, which also slipped
+    past the edge check at the last column or row."""
+    with pytest.raises(ValueError, match=rf"textboxes\[0\]: '{key}' must be at least 5, not {size}"):
+        _drawing([{"text": "x", key: size, "row": 1_048_574, "col": 16_381}])
+
+
+def test_the_smallest_size_is_kept():
+    assert '<a:ext cx="47625" cy="47625"/>' in _drawing([{"text": "x", "width": 5, "height": 5}])
+
+
 def test_two_at_one_cell_are_refused():
     with pytest.raises(ValueError, match=r"textboxes\[0\] and textboxes\[1\] are both at row 0, col 0"):
         write_worksheet(ROWS, io.BytesIO(), textboxes=[{"text": "one"}, {"text": "two"}])

@@ -69,8 +69,8 @@ impl Buttons {
             if let Some(caption) = opt::<String>(map, "caption")? {
                 button = button.set_caption(caption);
             }
-            let width: Option<u32> = opt(map, "width")?;
-            let height: Option<u32> = opt(map, "height")?;
+            let width = crate::charts::size_opt(map, &at, "width", 1)?;
+            let height = crate::charts::size_opt(map, &at, "height", 1)?;
             if let Some(w) = width {
                 button = button.set_width(w);
             }

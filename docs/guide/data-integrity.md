@@ -179,6 +179,10 @@ a year outside 0 to 9999, which an ISO-8601 date has no digits for: polars can
 hold one, and so can a pandas column with a non-nanosecond unit. That raises
 `ValueError` naming the column (or the record and key) and the date.
 
+A pandas `Timestamp` outside the years 1 to 9999 in an object column raises
+the same way, for xlsx and CSV. pyarrow converts it from a placeholder year,
+so earlier versions wrote it as 1971 or 1972 without an error.
+
 ## Column types a DataFrame can hold
 
 A DataFrame column whose type has no cell to go in raises `ValueError`
