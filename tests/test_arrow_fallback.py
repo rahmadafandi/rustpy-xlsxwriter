@@ -34,6 +34,7 @@ class _Dtype:
             "b": "Boolean",
             "O": "String",
             "M": "Datetime",
+            "T": "Time",
         }[self.kind]
 
 
@@ -296,6 +297,17 @@ def test_real_pandas_without_pyarrow_writes_every_missing_marker_as_na_rep(tmp_p
     ws = openpyxl.load_workbook(path).active
     assert [c.value for c in ws[2]] == [True, 1.5, datetime.datetime(2020, 1, 1), "x"]
     assert [c.value for c in ws[3]] == ["NA"] * 4
+
+
+def test_polars_fallback_leaves_a_time_column_general(tmp_path):
+    """The datetime column format showed its header and empty cells as
+    dates; the cells carry the time format, as on the other paths."""
+    path = tmp_path / "time.xlsx"
+    write_worksheet(_BrokenArrowPolarsFrame({"t": [datetime.time(1, 2, 3), None]}, ["T"]), str(path))
+    ws = openpyxl.load_workbook(path).active
+    assert ws.column_dimensions["A"].number_format == "General"
+    assert ws["A2"].value == datetime.time(1, 2, 3)
+    assert ws["A2"].number_format == "hh:mm:ss"
 
 
 def test_fallback_refuses_a_polars_duration_like_arrow(tmp_path):

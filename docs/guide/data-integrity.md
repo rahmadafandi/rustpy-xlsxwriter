@@ -179,9 +179,15 @@ a year outside 0 to 9999, which an ISO-8601 date has no digits for: polars can
 hold one, and so can a pandas column with a non-nanosecond unit. That raises
 `ValueError` naming the column (or the record and key) and the date.
 
-A pandas `Timestamp` outside the years 1 to 9999 in an object column raises
-the same way, for xlsx and CSV. pyarrow converts it from a placeholder year,
-so earlier versions wrote it as 1971 or 1972 without an error.
+A pandas `Timestamp` outside the years 0 to 9999 raises the same way, for xlsx
+and CSV, from a list of dicts, an object column or a category column with
+object categories. pyarrow converts it from a placeholder year, so earlier
+versions wrote it as 1971 or 1972 without an error. A `Timestamp` in year 0 is
+written to CSV, as a `datetime64` column's year 0 is; earlier versions refused
+it on some paths and wrote it on others. A numpy `datetime64` with a unit
+multiplier, such as `datetime64[10ms]`, in an object column is written
+correctly too: pyarrow ignores the multiplier, so earlier versions wrote 2024
+as 1975, and such a frame is now written column by column instead.
 
 ## Column types a DataFrame can hold
 
@@ -248,7 +254,8 @@ takes the same text with a leading `-`, matching Excel's own `INF`/`-INF`.
 CSV carries no formatting, so every Excel-only option is dropped —
 `float_format`, `column_formats`, `header_format`, freeze panes, merges,
 banding, row heights and formats, `password`, `dedupe_strings`. Only
-`delimiter` and `sanitize_formulas` apply. Switching a target from `.xlsx` to
+`delimiter`, `sanitize_formulas`, `bom`, `columns`, `header`, `na_rep` and
+`inf_value` apply. Switching a target from `.xlsx` to
 `.csv` therefore silently changes the output, so the builder warns and names
 what it discarded:
 

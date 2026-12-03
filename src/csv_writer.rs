@@ -649,12 +649,19 @@ fn write_csv_via_arrow(
         crate::arrow_writer::select_data_columns(records.bind(py), &schema, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
-    crate::arrow_writer::refuse_far_object_timestamps(
+    if crate::arrow_writer::check_object_timestamps(
         records.bind(py),
         &schema,
         indices.as_deref(),
         crate::helpers::iso_range_err,
-    )?;
+    )? {
+        // Not a ValueError, so the caller writes the frame column by column,
+        // unless the target cannot be rewound.
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "pyarrow would export a value of this DataFrame wrongly, and the target \
+             cannot be rewound to write it column by column",
+        ));
+    }
     if header {
         let out = apply_selection(headers, indices.as_ref());
         write_csv_row_strings(output, &out, delim, sanitize);
@@ -700,12 +707,17 @@ fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, san
 /// there are some, and the UTC offset when the value is aware, so that the
 /// text names one instant rather than a wall-clock time in an unknown zone.
 ///
-/// A year the fields cannot hold — a pandas `Timestamp` past 9999 — raises;
-/// see [`crate::helpers::true_year`].
+/// A pandas `Timestamp` in year 0 is written through [`emit_shifted`]; any
+/// other year its fields cannot hold raises. See
+/// [`crate::helpers::true_year`].
 fn emit_datetime(output: &mut Vec<u8>, dt: &Bound<PyDateTime>) -> PyResult<()> {
     let year = dt.get_year();
-    if !crate::helpers::is_builtin_date(dt.as_any()) {
-        check_subclass_year(dt, year)?;
+    if !crate::helpers::is_builtin_date(dt.as_any())
+        && crate::helpers::true_year(dt.as_any(), year)? != year
+    {
+        // The caller knows where the value came from and says so through
+        // `located`, which also rebuilds any error raised for this value.
+        return emit_shifted(output, dt, Loc::Unknown, false);
     }
     emit_datetime_fields(output, dt, year as u32)
 }
@@ -733,61 +745,56 @@ fn emit_datetime_fields(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, year: u32)
     Ok(())
 }
 
-/// An aware datetime whose UTC value lies outside the years 1 to 9999, which
-/// no `datetime` can hold. It is moved 400 years, a whole Gregorian cycle, so
-/// every month and leap day falls the same; converted; and written with the
-/// year moved back. Year 0 is written, as the Arrow path writes it; past 9999
-/// is refused as there.
+/// A datetime whose year (in UTC with `utc`) lies outside the years 1 to
+/// 9999, which no `datetime` can hold and which a `Timestamp` holds with a
+/// placeholder in its fields. It is moved 400 years, a whole Gregorian cycle,
+/// so every month and leap day falls the same; converted; and written with
+/// the year moved back. Year 0 is written, as the Arrow path writes it from a
+/// `datetime64` column; any other year outside 0 to 9999 is refused.
 #[cold]
 #[inline(never)]
-fn emit_far_utc(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, loc: Loc<'_>) -> PyResult<()> {
+fn emit_shifted(
+    output: &mut Vec<u8>,
+    dt: &Bound<PyDateTime>,
+    loc: Loc<'_>,
+    utc: bool,
+) -> PyResult<()> {
     let py = dt.py();
+    let note = if crate::helpers::is_builtin_date(dt.as_any()) {
+        ""
+    } else {
+        crate::helpers::WRONG_YEAR_NOTE
+    };
     let year = crate::helpers::true_year(dt.as_any(), dt.get_year())?;
+    // Past 9999 `replace` cannot move it back into range, and the Arrow path
+    // refuses such a value by its own year too.
+    if year > 9999 {
+        let iso = crate::helpers::iso_text(dt.as_any());
+        return Err(crate::helpers::iso_range_err(loc, &iso, note));
+    }
     let shift = if year < 5000 { 400 } else { -400 };
     let kwargs = pyo3::types::PyDict::new(py);
     kwargs.set_item("year", year + shift)?;
-    let moved = dt
-        .call_method("replace", (), Some(&kwargs))?
-        .call_method1("astimezone", (PyTzInfo::utc(py)?,))?;
+    let mut moved = dt.call_method("replace", (), Some(&kwargs))?;
+    if utc {
+        moved = moved.call_method1("astimezone", (PyTzInfo::utc(py)?,))?;
+    }
     let moved = moved.cast::<PyDateTime>()?;
-    let utc_year = crate::helpers::true_year(moved.as_any(), moved.get_year())? - shift;
-    if !(0..=9999).contains(&utc_year) {
+    let out_year = crate::helpers::true_year(moved.as_any(), moved.get_year())? - shift;
+    if !(0..=9999).contains(&out_year) {
         let iso = crate::helpers::iso_text(moved.as_any());
-        let note = if crate::helpers::is_builtin_date(dt.as_any()) {
-            ""
-        } else {
-            crate::helpers::WRONG_YEAR_NOTE
-        };
         // The fields after the year, without the `+00:00` every UTC value
         // carries, as the Arrow path shows it.
         let rest = iso.get(4..).unwrap_or_default();
         let rest = rest.strip_suffix("+00:00").unwrap_or(rest);
-        let value = if utc_year < 0 {
-            format!("-{:04}{rest}", -utc_year)
+        let value = if out_year < 0 {
+            format!("-{:04}{rest}", -out_year)
         } else {
-            format!("+{utc_year}{rest}")
+            format!("+{out_year}{rest}")
         };
         return Err(crate::helpers::iso_range_err(loc, &value, note));
     }
-    emit_datetime_fields(output, moved, utc_year as u32)
-}
-
-/// The slow half of the year check in [`emit_datetime`], for a `datetime`
-/// subclass. Kept out of line so that the common case, a built-in datetime,
-/// pays one pointer comparison and nothing else.
-#[cold]
-#[inline(never)]
-fn check_subclass_year(dt: &Bound<PyDateTime>, year: i32) -> PyResult<()> {
-    if crate::helpers::true_year(dt.as_any(), year)? != year {
-        // The caller knows where the value came from and says so through
-        // `located`, which rebuilds this message.
-        return Err(crate::helpers::iso_range_err(
-            Loc::Unknown,
-            &crate::helpers::iso_text(dt.as_any()),
-            crate::helpers::WRONG_YEAR_NOTE,
-        ));
-    }
-    Ok(())
+    emit_datetime_fields(output, moved, out_year as u32)
 }
 
 /// The same for a `datetime.time`.
@@ -914,26 +921,37 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_datetime(&mut self, dt: &Bound<'_, PyDateTime>) -> PyResult<()> {
-        // A tzinfo whose `utcoffset()` is None leaves the value naive.
-        if self.utc && dt.get_tzinfo().is_some() && !dt.call_method0("utcoffset")?.is_none() {
-            let py = dt.py();
-            let converted = match dt.call_method1("astimezone", (PyTzInfo::utc(py)?,)) {
-                Ok(converted) => converted,
-                // A built-in datetime cannot leave the years 1 to 9999.
-                Err(e) if e.is_instance_of::<PyOverflowError>(py) => {
-                    return emit_far_utc(self.output, dt, self.loc);
+        if self.utc && dt.get_tzinfo().is_some() {
+            let offset = match dt.call_method0("utcoffset") {
+                Ok(offset) => offset,
+                // A zone such as `Asia/Jakarta` cannot give the offset of a
+                // `Timestamp` outside the years 1 to 9999.
+                Err(_) if crate::helpers::misread_year(dt) => {
+                    return emit_shifted(self.output, dt, self.loc, true);
                 }
                 Err(e) => return Err(e),
             };
-            // A `Timestamp` can, and keeps a placeholder year in its fields,
-            // which `emit_datetime` refuses before writing anything.
-            return emit_datetime(self.output, converted.cast()?).or_else(|e| {
-                if crate::helpers::misread_year(&converted) {
-                    emit_far_utc(self.output, dt, self.loc)
-                } else {
-                    Err(e)
-                }
-            });
+            // A tzinfo whose `utcoffset()` is None leaves the value naive.
+            if !offset.is_none() {
+                let py = dt.py();
+                let converted = match dt.call_method1("astimezone", (PyTzInfo::utc(py)?,)) {
+                    Ok(converted) => converted,
+                    // A built-in datetime cannot leave the years 1 to 9999.
+                    Err(e) if e.is_instance_of::<PyOverflowError>(py) => {
+                        return emit_shifted(self.output, dt, self.loc, true);
+                    }
+                    Err(e) => return Err(e),
+                };
+                // A `Timestamp` can, and keeps a placeholder year in its
+                // fields, which `emit_datetime` refuses before writing.
+                return emit_datetime(self.output, converted.cast()?).or_else(|e| {
+                    if crate::helpers::misread_year(&converted) {
+                        emit_shifted(self.output, dt, self.loc, true)
+                    } else {
+                        Err(e)
+                    }
+                });
+            }
         }
         emit_datetime(self.output, dt)
     }

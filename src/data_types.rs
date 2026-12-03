@@ -81,7 +81,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
         let mut config = FreezePanesConfig::default();
 
         for (key, value) in dict.iter() {
-            let key = key.extract::<String>()?;
+            // Warned and skipped, as `warn_unknown_sheet_keys` does for every
+            // other per-sheet option.
+            let Ok(key) = key.extract::<String>() else {
+                crate::helpers::warn_py(
+                    ob.py(),
+                    &format!(
+                        "write_worksheets: freeze_panes has a key that is not a str: {}; \
+                         sheet keys are sheet names, so it is ignored.",
+                        key.repr()?
+                    ),
+                )?;
+                continue;
+            };
             let Ok(inner_dict) = value.cast::<PyDict>() else {
                 return Err(crate::options::value_err(format!(
                     "freeze_panes['{key}'] must be a dict of 'row' and 'col'"
@@ -89,7 +101,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
             };
             let mut pane = FreezePane::default();
             for inner_key in inner_dict.keys().iter() {
-                let inner_key = inner_key.extract::<String>()?;
+                // A non-str key falls through to the unknown-key error.
+                let inner_key = match inner_key.extract::<String>() {
+                    Ok(k) => k,
+                    Err(_) => inner_key.repr()?.to_string(),
+                };
                 // Extracted at the target width, so an out-of-range value
                 // raises instead of wrapping to a different cell.
                 let at = || format!("freeze_panes['{key}']");

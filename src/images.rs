@@ -261,14 +261,17 @@ impl Cell<'_, '_> {
             None => None,
         };
         let given = given.map(|w| w.extract::<f64>()).transpose()?.filter(valid);
-        Ok(match given.or(self.column_width.filter(valid)) {
-            // The crate's character-width-to-pixel conversion for its
-            // default font, capped at Excel's 255 characters.
-            Some(w) if w < 1.0 => Some((w * 12.0).round() as u32),
-            Some(w) => Some(((w * 7.0).round() as u32 + 5).min(1790)),
-            None if self.autofit => None,
-            None => Some(64),
-        })
+        let given = given.or(self.column_width.filter(valid));
+        Ok(
+            match given.map(|w| w.min(crate::helpers::MAX_COLUMN_WIDTH)) {
+                // The crate's character-width-to-pixel conversion for its
+                // default font, capped at Excel's 255 characters.
+                Some(w) if w < 1.0 => Some((w * 12.0).round() as u32),
+                Some(w) => Some(((w * 7.0).round() as u32 + 5).min(1790)),
+                None if self.autofit => None,
+                None => Some(64),
+            },
+        )
     }
 
     fn height(&self, row: u32) -> u32 {

@@ -184,3 +184,9 @@ def test_vba_project_points_at_an_xlsm_target(tmp_path):
     f = FastExcel(str(tmp_path / "m.csv"), vba_project="vbaProject.bin").sheet("S", ROWS)
     with pytest.warns(UserWarning, match=r"an Excel '\.xlsm' target"):
         f.save()
+
+
+def test_an_empty_password_is_listed_as_ignored(tmp_path):
+    """``password=""`` still protects an xlsx sheet, so CSV drops it."""
+    with pytest.warns(UserWarning, match="ignores Excel-only options: password"):
+        FastExcel(str(tmp_path / "p.csv"), password="").sheet("S", ROWS).save()

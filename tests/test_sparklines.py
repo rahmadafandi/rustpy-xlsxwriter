@@ -57,6 +57,18 @@ def test_follows_header_row(tmp_path):
     assert lines == [("Sheet1!B4:E4", "F4"), ("Sheet1!B5:E5", "F5")]
 
 
+@pytest.mark.parametrize("frame", ["records", "pandas", "polars"])
+@pytest.mark.parametrize("header_row, row", [(0, 2), (3, 5)])
+def test_one_data_row(tmp_path, frame, header_row, row):
+    rows = ROWS[:1]
+    if frame == "pandas":
+        rows = pytest.importorskip("pandas").DataFrame(rows)
+    elif frame == "polars":
+        rows = pytest.importorskip("polars").DataFrame(rows)
+    path = _write(tmp_path, {"trend": {"from": "q1", "to": "q4"}}, rows, header_row=header_row)
+    assert _lines(path) == [(f"Sheet1!B{row}:E{row}", f"F{row}")]
+
+
 def test_span_can_be_narrower(tmp_path):
     assert _lines(_write(tmp_path, {"trend": {"from": "q2", "to": "q3"}}))[0] == (
         "Sheet1!C2:D2",
@@ -115,6 +127,11 @@ def test_point_toggles(tmp_path):
 def test_color(tmp_path):
     path = _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "color": "#FF0000"}})
     assert 'colorSeries rgb="FFFF0000"' in _xml(path)
+
+
+def test_color_survives_a_style(tmp_path):
+    spec = {"trend": {"from": "q1", "to": "q4", "color": "#FF0000", "style": 5}}
+    assert 'colorSeries rgb="FFFF0000"' in _xml(_write(tmp_path, spec))
 
 
 # --- validation -------------------------------------------------------------

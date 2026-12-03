@@ -29,15 +29,32 @@ const KEYS: [&str; 6] = [
     "background_color",
 ];
 
-/// `(column, note)` pairs.
-#[derive(Default)]
-pub struct Notes(Vec<(String, Note)>);
+/// A header note and its box size in pixels, as `charts::sized` gives it.
+struct HeaderNote {
+    column: String,
+    note: Note,
+    width: (&'static str, f64),
+    height: (&'static str, f64),
+}
 
-fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
+#[derive(Default)]
+pub struct Notes(Vec<HeaderNote>);
+
+fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
+    let header_note = |note, width, height| HeaderNote {
+        column: column.to_string(),
+        note,
+        width: crate::charts::sized("width", width, 128),
+        height: crate::charts::sized("height", height, 74),
+    };
     // The short form is just the text, which is what almost every caller
     // wants; the dict form is there for the rest.
     if let Ok(text) = value.extract::<String>() {
-        return Ok(Note::new(text).add_author_prefix(false));
+        return Ok(header_note(
+            Note::new(text).add_author_prefix(false),
+            None,
+            None,
+        ));
     }
     let map = value.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -72,21 +89,34 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Note> {
     if let Some(v) = height {
         note = note.set_height(v);
     }
-    // The box sits beside its header cell, near the top-left corner.
-    crate::charts::check_extent(
-        &at,
-        0,
-        0,
-        crate::charts::sized("width", width, 128),
-        crate::charts::sized("height", height, 74),
-    )?;
     if let Some(v) = map.get_item("visible")? {
         note = note.set_visible(v.extract()?);
     }
     if let Some(v) = map.get_item("background_color")? {
         note = note.set_background_color(parse_color(&v.extract::<String>()?)?);
     }
-    Ok(note)
+    Ok(header_note(note, width, height))
+}
+
+/// Where the crate draws the note of cell `(row, col)`: the top-left cell of
+/// its box and the pixel offsets into that cell. Mirrors `Note::row`,
+/// `Note::col` and the offsets in rust_xlsxwriter's note.rs.
+fn note_origin(row: u32, col: u16) -> (u32, u16, f64, f64) {
+    const ROW_MAX: u32 = 1_048_576;
+    const COL_MAX: u16 = 16_384;
+    let (r, y) = match row {
+        0 => (0, 2.0),
+        _ if row == ROW_MAX - 3 => (ROW_MAX - 7, 16.0),
+        _ if row == ROW_MAX - 2 => (ROW_MAX - 6, 16.0),
+        _ if row == ROW_MAX - 1 => (ROW_MAX - 5, 14.0),
+        _ => (row - 1, 10.0),
+    };
+    let (c, x) = if col >= COL_MAX - 3 {
+        (col - 3, 49.0)
+    } else {
+        (col + 1, 15.0)
+    };
+    (r, c, x, y)
 }
 
 impl Notes {
@@ -101,8 +131,7 @@ impl Notes {
 
         for (key, value) in map.iter() {
             let column: String = key.extract()?;
-            let note = build(&value, &column)?;
-            out.push((column, note));
+            out.push(build(&value, &column)?);
         }
         Ok(Notes(out))
     }
@@ -119,12 +148,20 @@ impl Notes {
         if self.0.is_empty() {
             return Ok(());
         }
-        for (column, note) in &self.0 {
-            let Some(idx) = column_index(headers, column, "notes", py)? else {
+        for n in &self.0 {
+            let Some(idx) = column_index(headers, &n.column, "notes", py)? else {
                 continue;
             };
+            let (row, col, x, y) = note_origin(header_row, idx as u16);
+            crate::charts::check_extent_from(
+                &format!("notes['{}']", n.column),
+                (row, col),
+                (x, y),
+                n.width,
+                n.height,
+            )?;
             worksheet
-                .insert_note(header_row, idx as u16, note)
+                .insert_note(header_row, idx as u16, &n.note)
                 .map_err(xlsx_err)?;
         }
         Ok(())

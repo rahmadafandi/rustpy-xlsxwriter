@@ -159,3 +159,24 @@ def test_a_series_or_lazyframe_is_a_type_error(index):
         write_worksheets([("S", data)], io.BytesIO())
     with pytest.raises(TypeError, match=match):
         write_csv(data, io.BytesIO())
+
+
+def test_a_reused_sheet_name_is_shown_as_written():
+    """The crate lowercases the name it reports; the caller never wrote that."""
+    with pytest.raises(RuntimeError, match="sheet name 'Sales' has already been used$"):
+        FastExcel(io.BytesIO()).sheet("Sales", ROWS).sheet("Sales", ROWS).save()
+
+
+def test_a_name_reused_in_another_case_names_both():
+    with pytest.raises(RuntimeError, match="'sales' has already been used \\(as 'Sales'; .*ignoring case"):
+        FastExcel(io.BytesIO()).sheet("Sales", ROWS).sheet("sales", ROWS).save()
+
+
+def test_a_chartsheet_reusing_a_data_sheet_name_is_shown_as_written():
+    from rustpy_xlsxwriter import write_worksheets
+
+    with pytest.raises(RuntimeError, match="'SALES' has already been used \\(as 'Sales'"):
+        write_worksheets(
+            [("Sales", ROWS)], io.BytesIO(),
+            chartsheets={"SALES": {"source": "Sales", "type": "line", "series": ["a"]}},
+        )

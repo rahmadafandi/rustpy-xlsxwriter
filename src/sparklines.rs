@@ -92,9 +92,6 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
             }
         });
     }
-    if let Some(v) = map.get_item("color")? {
-        sparkline = sparkline.set_sparkline_color(parse_color(&v.extract::<String>()?)?);
-    }
     // The crate drops any other style with only a print to stderr.
     if let Some(v) = opt::<u8>(map, "style")? {
         if !(1..=36).contains(&v) {
@@ -103,6 +100,10 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
             )));
         }
         sparkline = sparkline.set_style(v);
+    }
+    // After the style, which sets its own series color.
+    if let Some(v) = map.get_item("color")? {
+        sparkline = sparkline.set_sparkline_color(parse_color(&v.extract::<String>()?)?);
     }
     for (key, on) in [
         ("high_point", 0),
@@ -203,8 +204,9 @@ impl Sparklines {
             }
 
             // A group takes the whole block — every data row by the span —
-            // and splits it into one chart per row itself. Naming only the
-            // first row is rejected as "must be a 2D range".
+            // and splits it into one chart per row itself, but refuses a
+            // single row as "must be a 2D range"; that one gets a lone
+            // sparkline instead.
             let sparkline = spark.sparkline.clone().set_range((
                 sheet.as_str(),
                 first,
@@ -212,9 +214,12 @@ impl Sparklines {
                 last,
                 to as u16,
             ));
-            worksheet
-                .add_sparkline_group(first, target as u16, last, target as u16, &sparkline)
-                .map_err(xlsx_err)?;
+            if data_rows == 1 {
+                worksheet.add_sparkline(first, target as u16, &sparkline)
+            } else {
+                worksheet.add_sparkline_group(first, target as u16, last, target as u16, &sparkline)
+            }
+            .map_err(xlsx_err)?;
         }
         Ok(())
     }

@@ -874,7 +874,6 @@ class FastExcel:
         """
         workbook_wide = {
             "autofit": self._autofit,
-            "password": self._password,
             "float_format": self._float_format,
             "datetime_format": self._datetime_format,
             "index_columns": self._index_columns,
@@ -888,7 +887,10 @@ class FastExcel:
             "vba_project": self._vba_project,
         }
         names = [name for name, value in workbook_wide.items() if value]
-        # An empty dict still means something here: ``protection={}`` protects.
+        # Empty still means something here: ``password=""`` and
+        # ``protection={}`` both protect the sheet.
+        if self._password is not None:
+            names.append("password")
         if self._protection is not None:
             names.append("protection")
 

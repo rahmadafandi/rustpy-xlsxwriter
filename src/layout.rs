@@ -208,6 +208,7 @@ impl SheetLayout {
             condition,
             blanks,
             text,
+            reps,
         } in &self.filters
         {
             let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
@@ -230,9 +231,15 @@ impl SheetLayout {
                 )));
             }
             if *text && numbers {
+                let reps = if *reps {
+                    " (a missing value or an infinity in it stands for the na_rep or inf_value \
+                     text those cells are written as)"
+                } else {
+                    ""
+                };
                 return Err(value_err(format!(
                     "autofilter: '{column}' holds numbers, and the condition compares with \
-                     text, which cannot match a number cell, so it would hide those rows; \
+                     text{reps}, which cannot match a number cell, so it would hide those rows; \
                      compare with a number (not a numeric string) by ==, !=, <, <=, > or >=, \
                      pick blanks with a list \
                      holding None, or use autofilter=True"

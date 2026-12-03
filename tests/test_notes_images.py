@@ -109,6 +109,39 @@ def test_notes_must_be_a_dict(tmp_path):
         _write(tmp_path, notes=["revenue"])
 
 
+WIDE = [{f"c{i}": i for i in range(16_384)}]
+
+
+# The crate draws a header note one column right of its cell, or three left on
+# the last three columns, so the edge check has to start there, not at A1.
+@pytest.mark.parametrize(
+    "column, note, ok",
+    [
+        ("c16380", {"text": "hi", "width": 300}, False),
+        ("c16383", {"text": "hi", "width": 300}, False),
+        ("c16383", {"text": "hi", "width": 100}, True),
+        ("c16383", "hi", True),
+    ],
+)
+def test_note_edge_check_follows_the_note(tmp_path, column, note, ok):
+    path = tmp_path / "n.xlsx"
+    if ok:
+        write_worksheet(WIDE, str(path), notes={column: note})
+    else:
+        with pytest.raises(ValueError, match=r"notes\['c\d+'\]: 'width'.*last column"):
+            write_worksheet(WIDE, str(path), notes={column: note})
+
+
+def test_note_edge_check_follows_the_header_row(tmp_path):
+    with pytest.raises(ValueError, match="'height'.*last row"):
+        write_worksheet(
+            ROWS[:1],
+            str(tmp_path / "n.xlsx"),
+            notes={"revenue": {"text": "hi", "height": 200}},
+            header_row=1_048_574,
+        )
+
+
 # --- images -----------------------------------------------------------------
 
 
@@ -389,3 +422,12 @@ def test_fit_to_cell_takes_the_autofit_width(tmp_path):
     write_worksheet(rows, str(path), images=[FIT], autofit=True)
     width, height = _extent(path)
     assert width > 200 and height == 20
+
+
+def test_fit_to_cell_in_a_column_wider_than_excels_max(tmp_path):
+    def extent(width):
+        path = tmp_path / "w.xlsx"
+        write_worksheet(ROWS, str(path), column_widths={"revenue": width}, images=[FIT])
+        return _extent(path)
+
+    assert extent(1e10) == extent(255)

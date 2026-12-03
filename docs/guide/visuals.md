@@ -111,7 +111,7 @@ write_worksheet(
 
 `from` and `to` must be different columns. Types: `line` (default), `column`,
 `win_lose`. Also takes `color`, `style` (1 to
-36) and
+36; a `color` given with it replaces the style's line color) and
 the toggles `high_point`, `low_point`, `first_point`, `last_point`, `markers`,
 `negative_points`, `axis`, `right_to_left`.
 

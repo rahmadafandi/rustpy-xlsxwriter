@@ -68,7 +68,8 @@ from rustpy_xlsxwriter import FastExcel
 
 `column_widths` overrides `column_width` per named/positional column, and explicit
 widths win over `autofit=True`. Unknown column names and out-of-range list indices
-emit a warning and are skipped. For `write_worksheets`, pass `column_width` /
+emit a warning and are skipped. A width above 255, Excel's maximum, is written
+as 255. For `write_worksheets`, pass `column_width` /
 `column_widths` as dicts keyed by sheet name (with a `"general"` fallback key).
 
 ## Freeze Panes
@@ -191,8 +192,11 @@ condition per column, under `and` or `or`. Filters on several columns all
 apply. Only strings and numbers can be filter values. An infinity, in a list
 or a condition, matches the cells holding the `inf_value` text (`-inf` its `-`
 form), as NaN in a list keeps the `na_rep` text; with no `inf_value` an
-infinity is written blank, so it raises and `None` in a list picks it. An
-integer past 2^53, written as text, is matched as that text.
+infinity is written blank, so it raises and `None` in a list picks it. A
+blank `inf_value` is written as no cell too, so an infinity in a list then
+picks blanks, and in a condition it raises. On a column holding numbers, an `na_rep` or `inf_value` that reads as a number
+(`"0"`) raises when the filter substitutes it, as an explicit `"0"` does: it
+cannot match the number. An integer past 2^53, written as text, is matched as that text.
 
 Excel does not run a saved filter when it opens the file; it shows whatever
 rows the file left visible. So the rows that do not match are written hidden,

@@ -443,6 +443,7 @@ fn write_worksheet_content(
             // fallback would write it as whatever `str()` makes of it.
             // An unknown name in `columns` is the caller's mistake too, and the
             // fallback would only raise it again later.
+            let mut misread = false;
             let selected: Option<Vec<usize>> = match &reader {
                 Ok(reader) => {
                     let schema = reader.schema();
@@ -453,7 +454,7 @@ fn write_worksheet_content(
                         &layout.note_columns.sources(),
                     )?;
                     crate::arrow_writer::check_schema(&schema, selected.as_deref())?;
-                    crate::arrow_writer::refuse_far_object_timestamps(
+                    misread = crate::arrow_writer::check_object_timestamps(
                         stream_obj.bind(py),
                         &schema,
                         selected.as_deref(),
@@ -470,6 +471,11 @@ fn write_worksheet_content(
                 }
                 Err(_) => None,
             };
+            if misread {
+                reader = Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                    "pyarrow would export a value wrongly",
+                ));
+            }
             // An aware column the dtype pass could not see: a pandas object
             // column of aware datetimes, or an Arrow stream that is not a
             // DataFrame at all. Only this case exports the frame twice.
@@ -1413,13 +1419,15 @@ where
 
     // Auto datetime column formats first, then explicit column_formats
     // override (constant memory: BEFORE writing data rows).
-    for (col_idx, kind) in col_kinds.iter().enumerate() {
+    for (col_idx, (kind, (frame_idx, _))) in col_kinds.iter().zip(&picked).enumerate() {
         // By dtype, as the Arrow path does, so a 0-row frame is no exception.
         // Numbers are marked as they are written.
         if matches!(kind, ScalarKind::Bool | ScalarKind::Temporal) {
             layout.unfilterable.mark(col_idx as u16);
         }
-        if *kind == ScalarKind::Temporal {
+        // A polars Time column's cells carry the time format; the datetime
+        // one would only show its header and empty cells as dates.
+        if *kind == ScalarKind::Temporal && dtypes_list[*frame_idx].to_string() != "Time" {
             worksheet
                 .set_column_format(col_idx as u16, datetime_fmt)
                 .map_err(xlsx_err)?;
@@ -1579,6 +1587,28 @@ fn warn_unknown_sheet_keys<'a, 'py>(
     Ok(())
 }
 
+/// Refuse a sheet name already taken, ignoring case as Excel does. The
+/// crate only finds it at save and names it lowercased, so the caller would
+/// see a name they never wrote.
+fn claim_sheet_name(taken: &mut HashMap<String, String>, name: &str) -> PyResult<()> {
+    match taken.get(&name.to_lowercase()) {
+        None => {
+            taken.insert(name.to_lowercase(), name.to_string());
+            Ok(())
+        }
+        Some(first) => {
+            let first = if first == name {
+                String::new()
+            } else {
+                format!(" (as '{first}'; Excel compares sheet names ignoring case)")
+            };
+            Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+                "Excel write error: sheet name '{name}' has already been used{first}"
+            )))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
 #[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, buttons = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None, chartsheets = None, vba_project = None))]
@@ -1702,8 +1732,10 @@ pub fn write_worksheets(
             ],
         )?;
     }
+    let mut taken = HashMap::new();
     for (sheet_name, records) in records_with_sheet_name {
         ensure_valid_sheet_name(&sheet_name)?;
+        claim_sheet_name(&mut taken, &sheet_name)?;
 
         let dedupe = keyed_extract::<bool>(dedupe_strings.as_ref(), &sheet_name)?.unwrap_or(false);
 
@@ -1800,6 +1832,7 @@ pub fn write_worksheets(
     chartsheets.sort_by_key(|c| c.position.unwrap_or(usize::MAX));
     for sheet in &chartsheets {
         ensure_valid_sheet_name(&sheet.name)?;
+        claim_sheet_name(&mut taken, &sheet.name)?;
         let (headers, header_row, data_rows) = written.get(&sheet.source).ok_or_else(|| {
             crate::options::value_err(format!(
                 "chartsheets['{}']: no data sheet named '{}'",

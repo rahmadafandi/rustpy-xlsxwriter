@@ -350,8 +350,11 @@ pub fn try_cached<W: CellWriter>(
             }
         }
         ColType::Date => {
+            // A datetime (and a `Timestamp`) is a subclass of date and must
+            // miss here, else its time is dropped and a far-year Timestamp's
+            // placeholder year is written. `NaT` is a datetime too.
             if let Ok(d) = value.cast::<PyDate>() {
-                if is_nat(value)? {
+                if value.cast::<PyDateTime>().is_ok() {
                     return Ok(false);
                 }
                 w.write_date(d)?;

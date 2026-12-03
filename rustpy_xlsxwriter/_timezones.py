@@ -200,23 +200,37 @@ def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
     return out
 
 
-def far_timestamp(frame: Any, positions: List[int]) -> Optional[Tuple[int, str]]:
-    """Find a ``Timestamp`` outside the years 1 to 9999 in a pandas object column.
+def misread_timestamp(frame: Any, positions: List[int]) -> Optional[Tuple[int, Any, bool]]:
+    """Find a value in a pandas object column that pyarrow would export wrongly.
 
-    pyarrow converts such a value from its placeholder C-level year, so the
-    Arrow export would hold 1971 or 1972 instead. The writer passes the
-    positions of the timestamp and date fields in the export; only the object
-    columns among them are read. Returns the first column position and value
-    as ISO text, or ``None``.
+    - A ``Timestamp`` outside the years 1 to 9999 is converted from its
+      placeholder C-level year, so the export would hold 1971 or 1972.
+    - A ``datetime64`` with a unit multiplier (``[10ms]``) is converted as if
+      the multiplier were 1.
+
+    The writer passes the positions of the timestamp and date fields in the
+    export; only the object columns among them, and category columns with
+    object categories, are read. Returns the first column position, the
+    value, and whether to refuse it: a year below 0 or past 9999 has no
+    output, and the column-by-column writer handles the rest (CSV writes year
+    0). ``None`` when there is nothing.
     """
     if frame_kind(frame) != "pandas":
         return None
+    import numpy as np
+
     for i in positions:
         column = frame.iloc[:, i]
+        categories = getattr(column.dtype, "categories", None)
+        if categories is not None:
+            column = categories
         if column.dtype != object:
             continue
         for value in column:
             year = getattr(value, "year", None)
-            if isinstance(year, int) and not 1 <= year <= 9999:
-                return i, value.isoformat()
+            if isinstance(year, int):
+                if not 1 <= year <= 9999:
+                    return i, value, not 0 <= year <= 9999
+            elif isinstance(value, np.datetime64) and np.datetime_data(value.dtype)[1] != 1:
+                return i, value, False
     return None

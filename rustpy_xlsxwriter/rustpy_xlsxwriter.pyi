@@ -215,7 +215,7 @@ def write_worksheet(
     row_heights: Optional[Dict[int, float]] = None,
     row_formats: Optional[Dict[int, Format]] = None,
     banded_rows: Optional[str] = None,
-    autofilter: Union[bool, Dict[str, FilterSpec]] = False,
+    autofilter: Optional[Union[bool, Dict[str, FilterSpec]]] = None,
     url_columns: Optional[UrlColumns] = None,
     totals_row: Optional[Dict[str, str]] = None,
     totals_label: Optional[str] = None,
@@ -266,7 +266,8 @@ def write_worksheet(
         float_format: Excel number format for floats (e.g. ``"0.00"``).
         index_columns: Column names that should be rendered **bold**.
         autofit: Automatically adjust column widths (default ``False``).
-        column_width: Uniform width applied to every column.
+        column_width: Uniform width applied to every column. A width above
+            255, Excel's maximum, is written as 255; so is one in ``column_widths``.
         column_widths: Per-column width — a dict keyed by header name or a positional list.
         dedupe_strings: Store repeated strings once in the shared-string table
             instead of inline. Shrinks files with heavily repeated text, at the
@@ -304,7 +305,11 @@ def write_worksheet(
             only missing values, NaN or integers past 2^53, all written as
             text, does not count as holding numbers. ``[None]`` still picks
             blanks. With ``inf_value`` set, an infinity in a condition matches
-            that text.
+            that text; a blank ``inf_value`` is written as no cell, so an
+            infinity in a list then picks blanks and in a condition raises.
+            On a number column, an ``na_rep`` or ``inf_value``
+            that reads as a number raises when substituted, like an explicit
+            ``"0"``.
         url_columns: Columns whose text cells become clickable links. A list
             names them and the cell shows the URL; a dict maps each link column
             to the column holding its display text
@@ -493,7 +498,8 @@ def write_worksheet(
                 sparklines={"trend": {"from": "q1", "to": "q4"}}
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
-            ``color``, ``style``, and the toggles ``high_point``,
+            ``color``, ``style`` (a ``color`` wins over the style's line
+            color), and the toggles ``high_point``,
             ``low_point``, ``first_point``, ``last_point``, ``markers``,
             ``negative_points``, ``axis`` and ``right_to_left``.
 
@@ -871,7 +877,8 @@ def write_worksheets(
                 sparklines={"Sales": {"trend": {"from": "q1", "to": "q4"}}}
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
-            ``color``, ``style``, and the toggles ``high_point``,
+            ``color``, ``style`` (a ``color`` wins over the style's line
+            color), and the toggles ``high_point``,
             ``low_point``, ``first_point``, ``last_point``, ``markers``,
             ``negative_points``, ``axis`` and ``right_to_left``.
 
@@ -977,6 +984,8 @@ def write_worksheets(
         ValueError: Invalid sheet name or unsupported data type.
         TypeError: A sheet's data is a pandas or polars object that is not a
             DataFrame, such as a ``Series`` or a ``LazyFrame``.
+        RuntimeError: Two sheets (data or chart) share a name. Excel compares
+            names ignoring case, so ``"Sales"`` and ``"sales"`` clash.
         OSError: File system error while writing.
 
     Examples:

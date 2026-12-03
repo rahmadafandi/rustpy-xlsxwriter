@@ -115,6 +115,17 @@ class TestUnknownSheetKeys:
         with pytest.warns(UserWarning, match="column_width has a key that is not a str: 1;"):
             write_worksheets([("1", small_records)], io.BytesIO(), column_width={1: 30})
 
+    def test_a_freeze_panes_key_that_is_not_a_str_warns(self, small_records):
+        """The same as every other per-sheet option, not a bare TypeError."""
+        path = io.BytesIO()
+        with pytest.warns(UserWarning, match="freeze_panes has a key that is not a str: 1;"):
+            write_worksheets([("1", small_records)], path, freeze_panes={1: {"row": 1}})
+        assert openpyxl.load_workbook(path)["1"].freeze_panes is None
+
+    def test_a_freeze_pane_field_that_is_not_a_str_names_the_option(self, small_records):
+        with pytest.raises(ValueError, match=r"freeze_panes\['S'\]: unknown key '1'"):
+            write_worksheets([("S", small_records)], io.BytesIO(), freeze_panes={"S": {1: 1}})
+
     def test_general_and_real_sheets_do_not_warn(self, small_records):
         with warnings.catch_warnings():
             warnings.simplefilter("error")

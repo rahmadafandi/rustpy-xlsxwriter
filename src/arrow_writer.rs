@@ -236,17 +236,19 @@ pub fn aware_timestamp_columns(
     }
 }
 
-/// Refuse a pandas object column holding a `Timestamp` outside the years 1
-/// to 9999, which pyarrow exports with its placeholder year (1971 or 1972)
-/// instead. The object paths refuse it with `err`; this gives the Arrow path
-/// the same error. Only object columns are read, in Python, by
-/// `_timezones.far_timestamp`.
-pub fn refuse_far_object_timestamps(
+/// Check the pandas object columns pyarrow exports wrongly: a `Timestamp`
+/// outside the years 1 to 9999 (from its placeholder year, 1971 or 1972) and
+/// a `datetime64` with a unit multiplier. A year below 0 or past 9999 is
+/// refused with `err`, as the object paths refuse it. `Ok(true)` asks the
+/// caller to write the frame column by column instead, which handles the
+/// rest. Only object columns are read, in Python, by
+/// `_timezones.misread_timestamp`.
+pub fn check_object_timestamps(
     frame: &Bound<'_, PyAny>,
     schema: &Schema,
     indices: Option<&[usize]>,
     err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
-) -> PyResult<()> {
+) -> PyResult<bool> {
     let fields = schema.fields();
     let temporal = |i: &usize| {
         let dt = match fields[*i].data_type() {
@@ -263,24 +265,26 @@ pub fn refuse_far_object_timestamps(
         None => (0..fields.len()).filter(temporal).collect(),
     };
     if positions.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
     let py = frame.py();
     let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
         Ok(py
             .import("rustpy_xlsxwriter._timezones")?
-            .getattr("far_timestamp")?
+            .getattr("misread_timestamp")?
             .unbind())
     })?;
-    let found: Option<(usize, String)> = helper.call1(py, (frame, positions))?.extract(py)?;
+    let found: Option<(usize, Bound<'_, PyAny>, bool)> =
+        helper.call1(py, (frame, positions))?.extract(py)?;
     match found {
-        Some((i, iso)) => Err(err(
+        Some((i, value, true)) => Err(err(
             crate::helpers::Loc::Column(fields[i].name()),
-            &iso,
+            &crate::helpers::iso_text(&value),
             crate::helpers::WRONG_YEAR_NOTE,
         )),
-        None => Ok(()),
+        Some(_) => Ok(true),
+        None => Ok(false),
     }
 }
 

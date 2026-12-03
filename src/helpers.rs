@@ -171,29 +171,71 @@ pub const WRONG_YEAR_NOTE: &str =
 ///
 /// The CSV sinks are built per cell, and carrying a location in each cost
 /// the records path about 10%, so the location is attached here, on the
-/// error path only: the caller passes a closure that builds it. A value whose
-/// year the CSV writer refused is re-checked and gets the full message; any
-/// other error is returned as it is.
+/// error path only: the caller passes a closure that builds it. Any error
+/// raised for a value whose year was misread is replaced by the full year
+/// message, since what failed there (often inside pandas) names no place and
+/// is about the wrong year anyway. Other errors are returned as they are.
 pub fn located<'a>(err: PyErr, value: &Bound<'_, PyAny>, loc: impl FnOnce() -> Loc<'a>) -> PyErr {
-    // An error that already names where it came from (the UTC conversion
-    // names the column, and its value is the converted one) is kept.
-    let unplaced = err
+    if !misread_year(value) {
+        return err;
+    }
+    let loc = loc();
+    // Already this message for this value: the UTC conversion builds it
+    // from the converted value, which is the text to keep.
+    if err
         .value(value.py())
         .to_string()
-        .starts_with(&format!("{}: ", Loc::Unknown));
-    if unplaced && misread_year(value) {
-        iso_range_err(loc(), &iso_text(value), WRONG_YEAR_NOTE)
-    } else {
-        err
+        .starts_with(&format!("{loc}: "))
+    {
+        return err;
     }
+    iso_range_err(loc, &iso_text(value), WRONG_YEAR_NOTE)
 }
 
 /// `value.isoformat()`, for an error message.
+///
+/// A `Timestamp` outside the years 1 to 9999 needs care: pandas writes a
+/// negative year with three digits, and for a zone such as `Asia/Jakarta`
+/// both `isoformat()` and `str()` raise. The year is then padded to four
+/// digits, as on the other paths, or the text is built from the fields.
 pub fn iso_text(value: &Bound<'_, PyAny>) -> String {
-    value
+    let text = value
         .call_method0("isoformat")
-        .and_then(|t| t.extract())
-        .unwrap_or_else(|_| value.to_string())
+        .and_then(|t| t.extract::<String>())
+        .or_else(|_| value.str().map(|s| s.to_string()))
+        .unwrap_or_else(|_| fields_text(value).unwrap_or_else(|_| value.to_string()));
+    // `-005-01-01…` to `-0005-01-01…`.
+    match text.strip_prefix('-').and_then(|t| t.split_once('-')) {
+        Some((year, rest)) if year.len() < 4 => format!("-{year:0>4}-{rest}"),
+        _ => text,
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.ffffff]`, then the zone's name, from the fields of a
+/// `Timestamp` that cannot print itself.
+#[cold]
+fn fields_text(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    let get = |name: &str| -> PyResult<i64> { value.getattr(name)?.extract() };
+    let year = get("year")?;
+    let sign = if year < 0 { "-" } else { "" };
+    let mut text = format!(
+        "{sign}{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        year.abs(),
+        get("month")?,
+        get("day")?,
+        get("hour")?,
+        get("minute")?,
+        get("second")?,
+    );
+    let micros = get("microsecond")?;
+    if micros != 0 {
+        text.push_str(&format!(".{micros:06}"));
+    }
+    let tz = value.getattr("tzinfo")?;
+    if !tz.is_none() {
+        text.push_str(&format!(" {}", tz.str()?));
+    }
+    Ok(text)
 }
 
 /// Add a fraction of a second to `dt`.
@@ -947,6 +989,10 @@ pub fn write_bytes_to_target(py: Python, bytes: &[u8], file_or_buffer: Py<PyAny>
     ))
 }
 
+/// Excel's widest column, in characters. The crate caps a wider one itself,
+/// but its pixel conversion overflows `u32` above about 6e8.
+pub const MAX_COLUMN_WIDTH: f64 = 255.0;
+
 /// `true` if `w` is a usable Excel column width (finite, non-negative).
 fn is_valid_width(w: f64) -> bool {
     w.is_finite() && w >= 0.0
@@ -985,7 +1031,7 @@ pub fn apply_column_widths(
         if is_valid_width(w) {
             if ncols > 0 {
                 worksheet
-                    .set_column_range_width(0, ncols - 1, w)
+                    .set_column_range_width(0, ncols - 1, w.min(MAX_COLUMN_WIDTH))
                     .map_err(xlsx_err)?;
             }
         } else {
@@ -1004,7 +1050,7 @@ pub fn apply_column_widths(
             match headers.iter().position(|h| h == &name) {
                 Some(idx) if is_valid_width(width) => {
                     worksheet
-                        .set_column_width(idx as u16, width)
+                        .set_column_width(idx as u16, width.min(MAX_COLUMN_WIDTH))
                         .map_err(xlsx_err)?;
                 }
                 Some(_) => warn_py(
@@ -1029,7 +1075,7 @@ pub fn apply_column_widths(
             }
             if is_valid_width(width) {
                 worksheet
-                    .set_column_width(idx as u16, width)
+                    .set_column_width(idx as u16, width.min(MAX_COLUMN_WIDTH))
                     .map_err(xlsx_err)?;
             } else {
                 warn_py(

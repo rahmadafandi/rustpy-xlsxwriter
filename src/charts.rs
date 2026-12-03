@@ -603,6 +603,18 @@ pub fn check_extent(
     width: (&str, f64),
     height: (&str, f64),
 ) -> PyResult<()> {
+    check_extent_from(at, (row, col), (0.0, 0.0), width, height)
+}
+
+/// `check_extent` for a drawing that starts `offset` (x, y) pixels into its
+/// anchor cell.
+pub fn check_extent_from(
+    at: &str,
+    (row, col): (u32, u16),
+    (x, y): (f64, f64),
+    width: (&str, f64),
+    height: (&str, f64),
+) -> PyResult<()> {
     const LAST_ROW: u32 = 1_048_575;
     const LAST_COL: u16 = 16_383;
     if row > LAST_ROW {
@@ -615,13 +627,19 @@ pub fn check_extent(
             "{at}: 'col' must be 0 to {LAST_COL}, not {col}"
         )));
     }
-    for ((key, px), (start, cell, last, what)) in [
-        (width, (f64::from(col), 64.0, f64::from(LAST_COL), "column")),
-        (height, (f64::from(row), 20.0, f64::from(LAST_ROW), "row")),
+    for ((key, px), (start, offset, cell, last, what)) in [
+        (
+            width,
+            (f64::from(col), x, 64.0, f64::from(LAST_COL), "column"),
+        ),
+        (
+            height,
+            (f64::from(row), y, 20.0, f64::from(LAST_ROW), "row"),
+        ),
     ] {
         // The crate ends a drawing that is an exact multiple of the cell size
         // at offset 0 of the next cell, so that cell must exist too.
-        if start + (px / cell).floor() > last {
+        if start + ((offset + px) / cell).floor() > last {
             // A key is quoted; a phrase such as "the image's own size" is not.
             let by = if key.contains(' ') {
                 key.to_string()

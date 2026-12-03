@@ -17,12 +17,15 @@ const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
 /// One column's condition. `blanks` is set when it only picks blanks or
 /// non-blanks, which the crate also matches against date and bool cells.
 /// `text` is set when it compares with text in a way the crate gets wrong
-/// for a number cell; see [`hides_numbers`].
+/// for a number cell; see [`hides_numbers`]. `reps` is set when that text
+/// came from `na_rep` or `inf_value` standing in for a missing value or an
+/// infinity.
 pub struct Filter {
     pub column: String,
     pub condition: FilterCondition,
     pub blanks: bool,
     pub text: bool,
+    pub reps: bool,
 }
 
 /// What `autofilter` asked for: whether to add the buttons at all, and the
@@ -98,19 +101,20 @@ fn is_missing(item: &Bound<'_, PyAny>) -> PyResult<bool> {
 /// Whether a text filter value would hide number cells Excel shows. The crate
 /// never matches a number cell against text, so only "equal to" a text no
 /// number displays as is safe; non-blanks (`!= " "`) is not.
-fn hides_numbers(item: &Bound<'_, PyAny>, text: &str, equal: bool) -> bool {
-    let numeric =
-        item.is_instance_of::<PyString>() && text.trim().parse::<f64>().is_ok_and(f64::is_finite);
-    !equal || numeric
+/// `is_str` is false for an int past 2^53, matched as its digits, which no
+/// number cell displays.
+fn hides_numbers(is_str: bool, text: &str, equal: bool) -> bool {
+    !equal || is_str && text.trim().parse::<f64>().is_ok_and(f64::is_finite)
 }
 
-/// The condition, and whether it compares with text; see [`hides_numbers`].
+/// The condition, whether it compares with text (see [`hides_numbers`]), and
+/// whether that text is `inf_value`'s.
 fn add_custom(
     cond: FilterCondition,
     map: &Bound<'_, PyDict>,
     column: &str,
     inf_text: Option<&str>,
-) -> PyResult<(FilterCondition, bool)> {
+) -> PyResult<(FilterCondition, bool, bool)> {
     reject_unknown_keys(map, "autofilter", &KEYS)?;
     let (Some(name), Some(raw)) = (map.get_item("criteria")?, map.get_item("value")?) else {
         return Err(value_err(format!(
@@ -121,8 +125,8 @@ fn add_custom(
     let equal = criteria == FilterCriteria::EqualTo;
     Ok(match value(&raw, column)? {
         Value::Text(s) => {
-            let text = hides_numbers(&raw, &s, equal);
-            (cond.add_custom_filter(criteria, s.as_str()), text)
+            let text = hides_numbers(raw.is_instance_of::<PyString>(), &s, equal);
+            (cond.add_custom_filter(criteria, s.as_str()), text, false)
         }
         // An infinity is written as `inf_value`, so, as in a list, that text
         // is what its cells hold.
@@ -132,8 +136,17 @@ fn add_custom(
                 inf: inf_text,
             };
             let t = reps.text_for(n).expect("inf_value is set");
-            let text = hides_numbers(&raw, &t, equal);
-            (cond.add_custom_filter(criteria, t.as_ref()), text)
+            // A blank text is written as no cell, which a custom filter
+            // never matches.
+            if t.trim().is_empty() {
+                return Err(value_err(format!(
+                    "autofilter: the condition for '{column}' compares with {n}, but inf_value \
+                     is blank, so an infinity is written as a blank cell; use a list with \
+                     None to pick blanks"
+                )));
+            }
+            let text = hides_numbers(true, &t, equal);
+            (cond.add_custom_filter(criteria, t.as_ref()), text, text)
         }
         Value::Number(n) if !n.is_finite() => {
             return Err(value_err(format!(
@@ -153,7 +166,7 @@ fn add_custom(
                     | FilterCriteria::Contains
                     | FilterCriteria::DoesNotContain
             );
-            (cond.add_custom_filter(criteria, n), text)
+            (cond.add_custom_filter(criteria, n), text, false)
         }
     })
 }
@@ -171,14 +184,15 @@ fn is_non_blanks(map: &Bound<'_, PyDict>) -> PyResult<bool> {
     )
 }
 
-/// The condition, whether it only picks blanks or non-blanks, and whether
-/// it compares with text; see [`hides_numbers`].
+/// The condition, whether it only picks blanks or non-blanks, whether it
+/// compares with text (see [`hides_numbers`]), and whether that text is
+/// `na_rep`'s or `inf_value`'s.
 fn condition(
     spec: &Bound<'_, PyAny>,
     column: &str,
     na_text: Option<&str>,
     inf_text: Option<&str>,
-) -> PyResult<(FilterCondition, bool, bool)> {
+) -> PyResult<(FilterCondition, bool, bool, bool)> {
     if let Ok(list) = spec.cast::<PyList>() {
         if list.is_empty() {
             return Err(value_err(format!(
@@ -188,43 +202,53 @@ fn condition(
         let mut cond = FilterCondition::new();
         let mut blanks = true;
         let mut text = false;
+        let mut reps = false;
         for item in list.iter() {
             cond = if is_missing(&item)? {
                 // A missing value is written as `na_rep`, so that text is
                 // what its cells hold. The crate takes a blank-looking one
                 // as blank already.
                 match na_text.filter(|t| !t.trim().is_empty()) {
-                    Some(t) => cond.add_list_blanks_filter().add_list_filter(t),
+                    Some(t) => {
+                        reps |= hides_numbers(true, t, true);
+                        cond.add_list_blanks_filter().add_list_filter(t)
+                    }
                     None => cond.add_list_blanks_filter(),
                 }
             } else {
                 blanks = false;
                 match value(&item, column)? {
                     Value::Text(s) => {
-                        text |= hides_numbers(&item, &s, true);
+                        text |= hides_numbers(item.is_instance_of::<PyString>(), &s, true);
                         cond.add_list_filter(s.as_str())
                     }
                     // An infinity is written as `inf_value`, so, as for a
                     // missing value, that text is what its cells hold.
                     Value::Number(n) if n.is_infinite() => {
-                        let reps = crate::helpers::NumReps {
+                        let num_reps = crate::helpers::NumReps {
                             na: None,
                             inf: inf_text,
                         };
-                        let Some(t) = reps.text_for(n) else {
+                        let Some(t) = num_reps.text_for(n) else {
                             return Err(value_err(format!(
                                 "autofilter: '{column}' lists {n}, but without inf_value an \
                                  infinity is written as a blank cell; set inf_value, or use \
                                  None to pick blanks"
                             )));
                         };
-                        cond.add_list_filter(t.as_ref())
+                        // A blank text is written as no cell.
+                        if t.trim().is_empty() {
+                            cond.add_list_blanks_filter()
+                        } else {
+                            reps |= hides_numbers(true, &t, true);
+                            cond.add_list_filter(t.as_ref())
+                        }
                     }
                     Value::Number(n) => cond.add_list_filter(n),
                 }
             };
         }
-        return Ok((cond, blanks, text));
+        return Ok((cond, blanks, text || reps, reps));
     }
 
     let map = spec.cast::<PyDict>().map_err(|_| {
@@ -233,7 +257,7 @@ fn condition(
         ))
     })?;
     let blanks = is_non_blanks(map)?;
-    let (mut cond, text) = add_custom(FilterCondition::new(), map, column, inf_text)?;
+    let (mut cond, text, reps) = add_custom(FilterCondition::new(), map, column, inf_text)?;
     let (and, or) = (map.get_item("and")?, map.get_item("or")?);
     let second = match (and, or) {
         (Some(_), Some(_)) => {
@@ -246,7 +270,7 @@ fn condition(
             cond = cond.add_custom_boolean_or();
             second
         }
-        (None, None) => return Ok((cond, blanks, text)),
+        (None, None) => return Ok((cond, blanks, text, reps)),
     };
     let second = second.cast::<PyDict>().map_err(|_| {
         value_err(format!(
@@ -258,8 +282,8 @@ fn condition(
             "autofilter: Excel allows at most two conditions per column, and '{column}' has more"
         )));
     }
-    let (cond, second_text) = add_custom(cond, second, column, inf_text)?;
-    Ok((cond, false, text || second_text))
+    let (cond, second_text, second_reps) = add_custom(cond, second, column, inf_text)?;
+    Ok((cond, false, text || second_text, reps || second_reps))
 }
 
 /// Columns that got a date, time or bool cell, and columns that got a
@@ -358,12 +382,13 @@ pub fn parse(
         let column: String = key
             .extract()
             .map_err(|_| value_err("autofilter keys must be column names".into()))?;
-        let (condition, blanks, text) = condition(&value, &column, na_text, inf_text)?;
+        let (condition, blanks, text, reps) = condition(&value, &column, na_text, inf_text)?;
         conditions.push(Filter {
             column,
             condition,
             blanks,
             text,
+            reps,
         });
     }
     Ok(Autofilter {

@@ -306,7 +306,7 @@ def test_csv_fallback_shows_a_utc_year_before_0_as_iso_does():
         write_csv(df, io.BytesIO())
 
 
-@pytest.mark.parametrize("year", ["12000", "0000"])
+@pytest.mark.parametrize("year", ["12000", "-0005"])
 @pytest.mark.parametrize("aware", [False, True], ids=["naive", "aware"])
 @pytest.mark.parametrize(
     "write, wording",
@@ -326,3 +326,105 @@ def test_arrow_refuses_a_far_timestamp_in_an_object_column(year, aware, write, w
     df = pd.DataFrame({"x": pd.Series([near, far], dtype=object), "n": [1, 2]})
     with pytest.raises(ValueError, match=rf"^column 'x': .*{year}-06-01.*{wording}.*wrong year"):
         write(df, io.BytesIO())
+
+
+def _T(text):
+    return pd.Timestamp(np.datetime64(text, "s"))
+
+
+def _paths(value):
+    """The same object column through records, Arrow and the fallback (a
+    mixed column makes the Arrow export fail)."""
+    column = pd.Series([value, value], dtype=object)
+    return {
+        "records": [{"t": value}],
+        "arrow": pd.DataFrame({"t": column}),
+        "fallback": pd.DataFrame({"m": pd.Series([1, "x"], dtype=object), "t": column}),
+    }
+
+
+@pytest.mark.parametrize("path", ["records", "arrow", "fallback"])
+@pytest.mark.parametrize("tz", [None, "UTC", "Asia/Jakarta"])
+def test_csv_writes_a_year_0_timestamp_on_every_path(path, tz):
+    """Arrow refused it as "outside the years 0 to 9999", which contradicts
+    itself, while the fallback wrote it; a naive one was refused everywhere,
+    and a zoneinfo one raised pandas' NotImplementedError."""
+    value = _T("0000-06-01T01:02")
+    if tz:
+        try:
+            value = value.tz_localize(tz)
+        except ValueError:
+            # pandas before 3.1 calls this a DST gap in a zoneinfo zone.
+            pytest.skip(f"this pandas cannot localize year 0 to {tz}")
+    want = {
+        None: "0000-06-01T01:02:00",
+        "UTC": "0000-06-01T01:02:00+00:00",
+        # Jakarta's local mean time, +07:07:12; the frame paths write UTC.
+        "Asia/Jakarta": "0000-06-01T01:02:00+07:07:12"
+        if path == "records"
+        else "0000-05-31T17:54:48+00:00",
+    }[tz]
+    assert _csv(_paths(value)[path])[-1].split(",")[-1] == want
+
+
+@pytest.mark.parametrize("path", ["records", "arrow", "fallback"])
+def test_xlsx_refuses_a_year_0_timestamp_on_every_path(path, tmp_path):
+    with pytest.raises(ValueError, match=rf"'t'.*: 0000-06-01T01:02:00 {CALENDAR}"):
+        write_worksheet(_paths(_T("0000-06-01T01:02"))[path], str(tmp_path / "o.xlsx"))
+
+
+@pytest.mark.parametrize("path", ["records", "arrow", "fallback"])
+@pytest.mark.parametrize("tz", ["UTC", "Asia/Jakarta"])
+@pytest.mark.parametrize("write", [write_csv, write_worksheet], ids=["csv", "xlsx"])
+def test_an_aware_far_timestamp_is_refused_naming_its_place(path, tz, write):
+    """The CSV fallback raised pandas' own "year 10100 is out of range", or
+    NotImplementedError for a zoneinfo zone, naming no column; a zoneinfo
+    value printed as "<unprintable Timestamp object>"."""
+    value = _T("10500-03-04T01:00").tz_localize(tz)
+    place = "record 0, key 't'" if path == "records" else "column 't'"
+    with pytest.raises(ValueError, match=rf"^{place}: 10500-03-04T01:00:00[^<]* is outside"):
+        write(_paths(value)[path], io.BytesIO())
+
+
+def test_a_zoneinfo_far_timestamp_is_printed_from_its_fields():
+    value = _T("10500-03-04T01:00").tz_localize("Asia/Jakarta")
+    with pytest.raises(ValueError, match=r"10500-03-04T01:00:00 Asia/Jakarta is outside"):
+        write_csv([{"t": value}], io.BytesIO())
+
+
+@pytest.mark.parametrize("path", ["records", "arrow", "fallback"])
+def test_a_negative_year_shows_four_digits(path):
+    """pandas' isoformat gives "-005-01-01"."""
+    with pytest.raises(ValueError, match=r"-0005-01-01T00:00:00 is outside"):
+        write_csv(_paths(_T("-0005-01-01"))[path], io.BytesIO())
+
+
+@pytest.mark.parametrize("write", [write_csv, write_worksheet], ids=["csv", "xlsx"])
+@pytest.mark.parametrize("aware", [False, True], ids=["naive", "aware"])
+def test_arrow_refuses_a_far_timestamp_in_object_categories(write, aware):
+    """Category columns were skipped, so a far value among object categories
+    was exported as 1972."""
+    far, near = _T("12000-06-01"), _T("2024-01-01")
+    if aware:
+        far, near = far.tz_localize("UTC"), near.tz_localize("Asia/Jakarta")
+    column = pd.Series(pd.Categorical([near, far], categories=pd.Index([near, far], dtype=object)))
+    with pytest.raises(ValueError, match=r"^column 't': 12000-06-01T00:00:00.*wrong year"):
+        write(pd.DataFrame({"t": column}), io.BytesIO())
+
+
+@pytest.mark.parametrize("unit", ["10ms", "10s", "100us"])
+@pytest.mark.parametrize("output", ["csv", "xlsx"])
+def test_datetime64_with_a_unit_multiplier_in_an_object_column(unit, output, tmp_path):
+    """pyarrow ignores the multiplier, so the Arrow path wrote 1975-05-27 for
+    2024; such a column now goes to the column-by-column writer."""
+    import openpyxl
+
+    value = np.datetime64("2024-01-02T03:04:05.120", "ms").astype(f"datetime64[{unit}]")
+    want = value.astype("datetime64[us]").item()
+    assert want.year == 2024
+    df = pd.DataFrame({"x": pd.Series([value], dtype=object)})
+    if output == "csv":
+        assert _csv(df)[1] == want.isoformat()
+    else:
+        write_worksheet(df, str(tmp_path / "o.xlsx"))
+        assert openpyxl.load_workbook(tmp_path / "o.xlsx").active["A2"].value == want

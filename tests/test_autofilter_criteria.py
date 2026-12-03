@@ -340,6 +340,39 @@ def test_an_infinity_condition_matches_the_inf_value_text():
     assert _hidden(_write(spec, rows=rows, inf_value="INF")) == [2, 3]
 
 
+def test_a_blank_inf_value_makes_an_infinity_pick_blanks():
+    """A blank inf_value is written as no cell, so matching "" hid every row."""
+    import pandas as pd
+
+    inf = float("inf")
+    rows = [{"n": inf}, {"n": 1.0}, {"n": 2.0}]
+    for data in (rows, pd.DataFrame(rows)):
+        assert _hidden(_write({"n": [inf]}, rows=data, inf_value="")) == [3, 4]
+        with pytest.raises(ValueError, match="inf_value is blank"):
+            _write({"n": {"criteria": "==", "value": inf}}, rows=data, inf_value="")
+
+
+@pytest.mark.parametrize(
+    "spec, kwargs",
+    [
+        ({"n": [None]}, {"na_rep": "0"}),
+        ({"n": [float("inf")]}, {"inf_value": "0"}),
+        ({"n": {"criteria": "==", "value": float("inf")}}, {"inf_value": "0"}),
+    ],
+)
+def test_a_numeric_na_rep_or_inf_value_is_refused_like_an_explicit_one(spec, kwargs):
+    """The substituted "0" cannot match the number 0, so its row was hidden."""
+    rows = [{"n": 0.0}, {"n": float("nan")}, {"n": float("inf")}, {"n": 3.0}]
+    with pytest.raises(ValueError, match="'n' holds numbers.*na_rep or inf_value"):
+        _write(spec, rows=rows, **kwargs)
+
+
+def test_an_inf_comparison_on_numbers_explains_the_inf_value_text():
+    rows = [{"n": float("inf")}, {"n": 1.0}]
+    with pytest.raises(ValueError, match="stands for the na_rep or inf_value text"):
+        _write({"n": {"criteria": "<", "value": float("inf")}}, rows=rows, inf_value="INF")
+
+
 @pytest.mark.parametrize(
     "criteria",
     ["begins_with", "does_not_begin_with", "ends_with", "does_not_end_with", "contains",
