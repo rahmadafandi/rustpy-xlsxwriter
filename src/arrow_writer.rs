@@ -629,13 +629,27 @@ pub fn write_arrow_batch(
         };
         // On a band row this carries the fill for cells that would otherwise
         // be written unformatted.
-        let text_fmt = pal.text.as_ref();
+        let row_pal = pal;
+        // A date takes its format from the column, which cannot carry a
+        // band or a row's format, so on such a row it rides on the cell.
+        let per_row_date = banding || layout.row_format(row_u32).is_some();
 
         for col_idx in 0..num_cols {
             let col_u16 = col_idx as u16;
             let col = &cols[col_idx];
             let column = &col.values;
-            let col_override = overrides[col_idx].or(text_fmt);
+            // An `index_columns` column takes the bold twin of the palette,
+            // and its dates carry it, since the column's format is bold.
+            let pal = row_pal.for_col(col_idx);
+            let index_col = !std::ptr::eq(pal, row_pal);
+            let own = if index_col {
+                pal.col(col_idx)
+            } else {
+                overrides[col_idx]
+            };
+            let text_fmt = pal.text.as_ref();
+            let per_cell_date = per_row_date || index_col;
+            let col_override = own.or(text_fmt);
 
             // The column's format too, as the records path does.
             let Some(i) = col.at(row) else {
@@ -688,9 +702,9 @@ pub fn write_arrow_batch(
                             row_u32,
                             col_u16,
                             val,
-                            col_override,
+                            own,
+                            text_fmt.or(layout.row_format(row_u32)),
                             url_text,
-                            layout.row_format(row_u32),
                         )
                     } else {
                         write_string_opt(worksheet, row_u32, col_u16, val, col_override)
@@ -725,7 +739,7 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -736,7 +750,7 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -750,7 +764,7 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -773,8 +787,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         days_to_excel_date(days as i64),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -786,8 +800,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         epoch_to_excel_datetime(secs, nanos),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -801,8 +815,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         epoch_to_excel_datetime(secs, nanos),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -816,7 +830,7 @@ pub fn write_arrow_batch(
                         col_u16,
                         crate::helpers::excel_time(h, m, s, ns),
                         true,
-                        overrides[col_idx].unwrap_or(&pal.time),
+                        own.unwrap_or(&pal.time),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -832,7 +846,7 @@ pub fn write_arrow_batch(
                 n_data_cols as u16,
                 row_u32,
                 layout.first_data_row(),
-                None,
+                &row_pal.formula_fmts(n_data_cols, formula_cols.len()),
             )?;
         }
     }

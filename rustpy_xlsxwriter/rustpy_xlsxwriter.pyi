@@ -210,7 +210,7 @@ def write_worksheet(
     column_formats: Optional[ColumnFormats] = None,
     header_format: Optional[Format] = None,
     dedupe_strings: bool = False,
-    header_row: int = 0,
+    header_row: Optional[int] = None,
     merge_ranges: Optional[List[MergeRange]] = None,
     row_heights: Optional[Dict[int, float]] = None,
     row_formats: Optional[Dict[int, Format]] = None,
@@ -451,7 +451,8 @@ def write_worksheet(
             ``note_column`` on the same row. A missing, ``None`` or empty value
             means no note. The note column is read, not written, unless
             ``columns`` names it; in a DataFrame it must be a text column. An
-            unknown target column warns and is skipped.
+            unknown target column warns and is skipped. A note column no
+            record and no DataFrame column holds raises ``ValueError``.
         cells: Single cells outside the data, keyed by A1 reference, for a
             title above the header or a line below the data::
 
@@ -831,7 +832,8 @@ def write_worksheets(
             ``note_column`` on the same row. A missing, ``None`` or empty value
             means no note. The note column is read, not written, unless
             ``columns`` names it; in a DataFrame it must be a text column. An
-            unknown target column warns and is skipped.
+            unknown target column warns and is skipped. A note column no
+            record and no DataFrame column holds raises ``ValueError``.
         cells: Per sheet, keyed by sheet name (``"general"`` for all). Each
             value is that sheet's single cells outside the data, keyed by A1
             reference, for a title above the header or a line below the data::
@@ -1045,8 +1047,8 @@ def write_csv(
             buffer receives the whole file in a single ``write()`` call, so it
             is held in memory first.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
-            A field holding it is quoted. A quote, a line break, a letter or a
-            digit raises ``ValueError``. In a one-column file an empty field
+            A field holding it is quoted. A quote, a line break, a letter, a
+            digit, or ``. - + :`` raises ``ValueError``. In a one-column file an empty field
             is written as ``""``, since readers skip a blank line.
         sanitize_formulas: When ``True``, string fields starting with
             ``= + - @``, a tab or a carriage return are prefixed with ``'`` to

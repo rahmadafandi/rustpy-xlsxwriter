@@ -50,7 +50,14 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
                 "images[{index}]: give 'path' or 'data', not both"
             )))
         }
-        (Some(path), None) => Image::new(extract_as::<std::path::PathBuf>(&path, "path", &at)?),
+        (Some(path), None) => Image::new(path.extract::<std::path::PathBuf>().map_err(|_| {
+            value_err(format!(
+                "{at}: 'path' must be a str or os.PathLike, not {}",
+                path.get_type()
+                    .name()
+                    .map_or_else(|_| "?".into(), |n| n.to_string())
+            ))
+        })?),
         (None, Some(data)) => Image::new_from_buffer(&extract_as::<Vec<u8>>(&data, "data", &at)?),
         (None, None) => {
             return Err(value_err(format!(

@@ -262,3 +262,44 @@ def test_an_aware_property_past_the_calendar_raises_value_error():
         write_worksheet(
             [{"a": 1}], io.BytesIO(), properties={"custom": {"x": dt.datetime(1, 1, 1, tzinfo=tz)}}
         )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"charts": [{"type": "line", "series": {"values": "a"}}]},
+        {"charts": [{"type": "line", "series": ["a"], "style": 300}]},
+        {"images": [{"path": b"x.png"}]},
+        {"table": {"name": "A1"}},
+        {"table": {"name": ""}},
+        {"conditional_formats": {"a": {"type": "top", "value": 0}}},
+    ],
+)
+def test_round9_bad_options_raise_value_error(kwargs):
+    with pytest.raises(ValueError):
+        write_worksheet([{"a": 1}], io.BytesIO(), **kwargs)
+
+
+def test_round9_options_still_accepted():
+    import numpy as np
+
+    write_worksheet([{"a": 1}], io.BytesIO(), images={}, charts={}, textboxes={}, buttons={})
+    write_worksheet([{"a": 1}], io.BytesIO(), textboxes=[{"text": "x", "border": np.bool_(False)}])
+    write_worksheet([], io.BytesIO(), conditional_formats={"a": {"type": "top", "value": 5}})
+
+
+def test_a_second_save_to_a_buffer_is_refused():
+    buf = io.BytesIO()
+    excel = FastExcel(buf, output_format="csv").sheet("A", [{"a": 1}])
+    excel.save()
+    with pytest.raises(RuntimeError, match="append a second copy"):
+        excel.save()
+    assert buf.getvalue() == b"a\n1\n"
+
+
+@pytest.mark.parametrize(
+    "formula",
+    ["=[@[Item '#]]*2", "=SUM(Table1[[#This Row],[Item '#]])", "=COUNTA([Screen 15\"])"],
+)
+def test_structured_references_pass_the_formula_check(formula):
+    write_worksheet([{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula})

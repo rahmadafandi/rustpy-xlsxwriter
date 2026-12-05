@@ -383,3 +383,13 @@ def test_pandas_fallback_writes_aware_columns_as_utc():
     mixed = pd.DataFrame({"t": when.append(when), "o": [1, "x"]})
     assert _csv(mixed) == b"t,o\n2024-01-01T03:00:00+00:00,1\n2024-01-01T03:00:00+00:00,x\n"
     assert _csv(_no_pyarrow(pd)({"t": when})) == arrow
+
+
+@pytest.mark.parametrize("delimiter", [".", "-", "+", ":"])
+def test_a_delimiter_found_in_numbers_and_dates_is_refused(delimiter):
+    import io
+
+    from rustpy_xlsxwriter import write_csv
+
+    with pytest.raises(ValueError, match="numbers, dates and times"):
+        write_csv([{"n": -1.5}], io.BytesIO(), delimiter=delimiter)

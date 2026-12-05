@@ -349,6 +349,8 @@ class FastExcel:
         # Set by a save() that read a sheet's data from a one-shot iterator,
         # which a second save would find empty.
         self._consumed = False
+        # Set by a save() into a buffer, which a second save would append to.
+        self._wrote_buffer = False
 
     def __enter__(self) -> "FastExcel":
         return self
@@ -673,7 +675,8 @@ class FastExcel:
                 ``note_column`` on the same row. A missing, ``None`` or empty value
                 means no note. The note column is read, not written, unless
                 ``columns`` names it; in a DataFrame it must be a text column. An
-                unknown target column warns and is skipped.
+                unknown target column warns and is skipped. A note column no
+                record and no DataFrame column holds raises ``ValueError``.
             cells: Single cells outside the data, keyed by A1 reference, for a
                 title above the header or a line below the data::
 
@@ -898,7 +901,13 @@ class FastExcel:
         # An empty container does nothing in xlsx either. Not ``if value``: an
         # array-like such as ``df.columns`` has no truth value.
         def does_something(value: Any) -> bool:
-            return not (isinstance(value, (dict, list, tuple)) and not value)
+            if isinstance(value, (dict, list, tuple)):
+                return bool(value)
+            # An array-like (a pandas Index) by its length.
+            try:
+                return len(value) > 0
+            except TypeError:
+                return True
 
         def is_set(value: Any) -> bool:
             if value is None or value is False or (isinstance(value, (int, str)) and not value):
@@ -941,17 +950,24 @@ class FastExcel:
                 is invalid, or a value cannot be written.
             TypeError: If a sheet's data is not a list of dicts, a DataFrame
                 or an Arrow table.
-            RuntimeError: If an earlier save read a sheet's data from an
-                iterator or Arrow stream, which would now write that sheet
-                empty, or two sheets share a name (compared ignoring case).
+            RuntimeError: If an earlier save may have read a sheet's data
+                from an iterator or Arrow stream, which would now write that
+                sheet empty; if an earlier save wrote to a buffer, which a
+                second save would append to; or if two sheets share a name
+                (compared ignoring case).
             OSError: If there are filesystem errors while writing.
         """
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
             raise RuntimeError(
-                "an earlier save() read a sheet's data from an iterator or Arrow stream, so saving again "
-                "would write that sheet empty; build a new FastExcel with fresh data."
+                "an earlier save() may have read a sheet's data from an iterator or Arrow stream, so "
+                "saving again could write that sheet empty; build a new FastExcel with fresh data."
+            )
+        if self._wrote_buffer:
+            raise RuntimeError(
+                "an earlier save() wrote to this buffer, and saving again would append a second "
+                "copy; build a new FastExcel, or save to a fresh buffer."
             )
         self._save_called = True
         self._saved = False
@@ -989,6 +1005,7 @@ class FastExcel:
                 inf_value=self._inf_value,
             )
             self._saved = True
+            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
             return
 
         # One path for one sheet and for many: ``write_worksheets`` takes the
@@ -1044,6 +1061,7 @@ class FastExcel:
             **per_sheet,
         )
         self._saved = True
+        self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
 
 
 # ---------------------------------------------------------------------------

@@ -288,8 +288,8 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
 
     That path reads each column as Python values, and Python has no date
     outside those years: polars raises or aborts converting one. Only the
-    columns at ``positions`` are checked; an aware column by its local year,
-    which is the one the conversion uses.
+    columns at ``positions`` are checked; an aware column by its local year
+    and its UTC year, both of which the conversion passes through.
     """
     if frame_kind(frame) == "pandas" or not hasattr(frame, "get_column"):
         return
@@ -299,9 +299,12 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
     for i in positions:
         if dtypes[i] != pl.Date and not isinstance(dtypes[i], pl.Datetime):
             continue
-        years = frame.to_series(i).dt.year()
-        low, high = years.min(), years.max()
-        if low is not None and (low < 1 or high > 9999):
+        # Renamed: a name like ``^d.*$`` would be read as a regex.
+        column = frame.to_series(i).alias("_")
+        years = [column.dt.year()]
+        if getattr(dtypes[i], "time_zone", None) is not None:
+            years.append(column.dt.convert_time_zone("UTC").dt.year())
+        if any(y.min() is not None and (y.min() < 1 or y.max() > 9999) for y in years):
             raise ValueError(
                 f"column '{names[i]}' holds a date outside the years 1 to 9999. This frame "
                 "is written column by column, because another column (such as a polars "

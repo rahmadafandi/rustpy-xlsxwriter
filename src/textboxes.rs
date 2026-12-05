@@ -3,7 +3,7 @@
 //! like images, since they belong to no column.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict};
+use pyo3::types::{PyAnyMethods, PyDict, PyString};
 use rust_xlsxwriter::{
     Shape, ShapeFont, ShapeFormat, ShapeLine, ShapeSolidFill, ShapeText,
     ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Worksheet,
@@ -61,7 +61,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
         format = format.set_solid_fill(&ShapeSolidFill::new().set_color(c));
     }
     match map.get_item("border")? {
-        Some(v) if v.cast::<PyBool>().is_ok() => {
+        // numpy's bool too, which is no PyBool.
+        Some(v) if !v.is_instance_of::<PyString>() && v.extract::<bool>().is_ok() => {
             if !v.extract::<bool>()? {
                 format = format.set_no_line();
             }

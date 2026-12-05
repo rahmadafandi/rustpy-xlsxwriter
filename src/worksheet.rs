@@ -183,14 +183,34 @@ enum DateCol {
     Dates,
 }
 
-/// General as a format of its own: the default format is the one a cell
-/// leaves unset, and so would still inherit the column's.
-fn general_fmt() -> &'static Format {
-    static GENERAL: std::sync::OnceLock<Format> = std::sync::OnceLock::new();
-    GENERAL.get_or_init(|| Format::new().set_num_format("General"))
+/// Which of `headers` are `index_columns`, paired with the bold format their
+/// cells take; `None` when there are none.
+fn index_mask<'f>(
+    index_columns: Option<&Vec<String>>,
+    headers: &[String],
+    bold: &'f Format,
+) -> Option<(Vec<bool>, &'f Format)> {
+    let names = index_columns?;
+    Some((headers.iter().map(|h| names.contains(h)).collect(), bold))
 }
 
 impl<'a> ExcelCell<'a> {
+    /// Step to column `col`, taking its formats from the row's palette: the
+    /// column override (which wins over float_fmt / datetime_fmt), and the
+    /// bold twin for an `index_columns` column, whose datetimes then carry
+    /// their format, since the column's bold one cannot also be a date's.
+    fn select(&mut self, pal: &'a crate::format::RowPalette, col: usize, banding: bool) {
+        let p = pal.for_col(col);
+        self.col = col as u16;
+        self.col_override = p.col(col);
+        self.text_fmt = p.text.as_ref();
+        self.float_fmt = p.float.as_ref();
+        self.datetime_fmt = &p.datetime;
+        self.time_fmt = &p.time;
+        self.general = &p.general;
+        self.per_cell_datetime = banding || !std::ptr::eq(p, pal);
+    }
+
     fn put_datetime(&mut self, excel_dt: &rust_xlsxwriter::ExcelDateTime) -> PyResult<()> {
         self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.datetime_fmt);
@@ -241,11 +261,10 @@ impl<'a> ExcelCell<'a> {
                 self.col,
                 s,
                 // A column format has to win here exactly as it does for a
-                // plain string; passing only text_fmt silently dropped
-                // `column_formats` on any url column.
-                self.col_override.or(self.text_fmt),
+                // plain string.
+                self.col_override,
+                self.text_fmt.or(self.row_fmt),
                 self.url_text.as_deref(),
-                self.row_fmt,
             )
             .map_err(|e| string_err(e, s, self.loc()));
         }
@@ -564,6 +583,7 @@ fn write_worksheet_content(
                         float_fmt.as_ref(),
                         &datetime_fmt,
                         layout.band_color.as_deref(),
+                        index_mask(index_columns, &final_headers, &bold_fmt),
                     )?;
                     let url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
@@ -807,6 +827,7 @@ fn write_worksheet_content(
                         float_fmt.as_ref(),
                         &datetime_fmt,
                         layout.band_color.as_deref(),
+                        index_mask(index_columns, &final_headers, &bold_fmt),
                     )?);
                     url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
@@ -833,14 +854,13 @@ fn write_worksheet_content(
                 } else {
                     plain
                 };
-                let (merged, merged_general);
-                let (pal, general) = match layout.row_format(row_u32) {
+                let merged;
+                let pal = match layout.row_format(row_u32) {
                     Some(row_fmt) => {
                         merged = pal.with_row_format(row_fmt);
-                        merged_general = general_fmt().merge(row_fmt);
-                        (&merged, &merged_general)
+                        &merged
                     }
-                    None => (pal, general_fmt()),
+                    None => pal,
                 };
                 // Everything but `col`/`col_override` is fixed for the row,
                 // so build the sink once and step it across the columns
@@ -864,7 +884,7 @@ fn write_worksheet_content(
                     big_ints: &layout.big_ints,
                     unfilterable: &layout.unfilterable,
                     row_fmt: layout.row_format(row_u32),
-                    general,
+                    general: &pal.general,
                 };
 
                 if fill_gaps {
@@ -908,9 +928,7 @@ fn write_worksheet_content(
                     }
                     let cached = col_types.get(col).copied().unwrap_or(ColType::Unknown);
 
-                    sink.col = col as u16;
-                    // Column format override: wins over float_fmt / datetime_fmt.
-                    sink.col_override = pal.col(col);
+                    sink.select(pal, col, banding);
                     let url_col = url_cols.get(col).copied().unwrap_or_default();
                     sink.is_url = url_col.link;
                     // Display text lives in another column of this same row,
@@ -936,8 +954,7 @@ fn write_worksheet_content(
                 // banding the cell would be blank anyway, so it is skipped.
                 if fill_gaps {
                     for col in (0..n_data_cols).filter(|&c| !filled[c]) {
-                        sink.col = col as u16;
-                        sink.col_override = pal.col(col);
+                        sink.select(pal, col, banding);
                         sink.is_url = false;
                         sink.write_none()?;
                     }
@@ -955,14 +972,15 @@ fn write_worksheet_content(
                         n_data_cols as u16,
                         row_u32,
                         first_data_row,
-                        None,
+                        &pal.formula_fmts(n_data_cols, formula_cols.len()),
                     )?;
                 }
                 data_rows = row_idx as u32 + 1;
             }
             if let Some(i) = note_seen.iter().position(|seen| !seen) {
                 return Err(crate::options::value_err(format!(
-                    "note_columns: '{}' is in no record",
+                    "note_columns on sheet '{}': '{}' is in no record",
+                    worksheet.name(),
                     note_targets[i].1
                 )));
             }
@@ -1202,25 +1220,31 @@ where
         } else {
             &plain_cols
         };
-        let (merged, merged_cols, merged_general);
-        let (pal, overrides, general) = match layout.row_format(row_u32) {
+        let (merged, merged_cols);
+        let (row_pal, overrides) = match layout.row_format(row_u32) {
             Some(row_fmt) => {
                 merged = pal.with_row_format(row_fmt);
                 merged_cols = (0..bound_cols.len())
                     .map(|c| merged.col(c))
                     .collect::<Vec<_>>();
-                merged_general = general_fmt().merge(row_fmt);
-                (&merged, &merged_cols, &merged_general)
+                (&merged, &merged_cols)
             }
-            None => (pal, overrides, general_fmt()),
+            None => (pal, overrides),
         };
         let row_fmt = layout.row_format(row_u32);
-        let text_fmt = pal.text.as_ref();
 
         for (col_idx, col_list) in bound_cols.iter().enumerate() {
             let col_u16 = col_idx as u16;
             let item = col_list.get(row)?;
-            let col_override = overrides[col_idx];
+            // An `index_columns` column takes the bold twin of the palette.
+            let pal = row_pal.for_col(col_idx);
+            let index_col = !std::ptr::eq(pal, row_pal);
+            let col_override = if index_col {
+                pal.col(col_idx)
+            } else {
+                overrides[col_idx]
+            };
+            let text_fmt = pal.text.as_ref();
             let url_col = url_cols.get(col_idx).copied().unwrap_or_default();
             // Display text sits in another column of this same row.
             let url_text: Option<String> = match url_col.text_col {
@@ -1299,7 +1323,7 @@ where
                     // With banding the shade has to ride on the cell, since a
                     // column format cannot alternate between rows.
                     // A row format rides on the cell for the same reason.
-                    let dt_fmt = (banding || row_fmt.is_some())
+                    let dt_fmt = (banding || row_fmt.is_some() || index_col)
                         .then(|| col_override.unwrap_or(&pal.datetime));
                     let loc = || Loc::Column(headers.get(col_idx).map_or("?", String::as_str));
                     if let Ok(dt) = item.cast::<PyDateTime>() {
@@ -1336,7 +1360,7 @@ where
                         time_fmt: &pal.time,
                         col_override,
                         date_cols: &mut *date_cols,
-                        per_cell_datetime: banding,
+                        per_cell_datetime: banding || index_col,
                         headers,
                         record: None,
                         reps: layout.reps(),
@@ -1345,7 +1369,7 @@ where
                         big_ints: &layout.big_ints,
                         unfilterable: &layout.unfilterable,
                         row_fmt,
-                        general,
+                        general: &pal.general,
                     };
                     classify_and_write(&item, &mut sink)?;
                 }
@@ -1358,7 +1382,7 @@ where
                 n_data_cols as u16,
                 row_u32,
                 layout.first_data_row(),
-                None,
+                &row_pal.formula_fmts(n_data_cols, formula_cols.len()),
             )?;
         }
     }
@@ -1522,6 +1546,7 @@ where
         float_fmt,
         datetime_fmt,
         layout.band_color.as_deref(),
+        index_mask(index_columns, final_headers, bold_fmt),
     )?;
 
     let url_cols = crate::helpers::resolve_url_columns(url_columns, final_headers, py)?;
@@ -1541,15 +1566,20 @@ where
         let len = BLOCK.min(nrows - start);
         let col_lists: Vec<Py<PyAny>> = series
             .iter()
-            .map(|s| {
-                let block = if polars {
-                    s.call_method1("slice", (start, len))?
-                } else {
-                    let rows =
-                        pyo3::types::PySlice::new(py, start as isize, (start + len) as isize, 1);
-                    s.getattr("iloc")?.get_item(rows)?
-                };
-                Ok(block.call_method0(to_list_method)?.unbind())
+            .zip(&headers)
+            .map(|(s, name)| {
+                if polars {
+                    return Ok(s
+                        .call_method1("slice", (start, len))?
+                        .call_method0(to_list_method)
+                        .map_err(|e| crate::utils::polars_read_err(e, name))?
+                        .unbind());
+                }
+                let rows = pyo3::types::PySlice::new(py, start as isize, (start + len) as isize, 1);
+                Ok(s.getattr("iloc")?
+                    .get_item(rows)?
+                    .call_method0(to_list_method)?
+                    .unbind())
             })
             .collect::<PyResult<_>>()?;
         write_df_rows(

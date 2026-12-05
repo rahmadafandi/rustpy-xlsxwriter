@@ -68,6 +68,28 @@ pub fn refuse_polars_far_years(frame: &Bound<'_, PyAny>, positions: &[usize]) ->
     Ok(())
 }
 
+/// A polars column that could not be read as Python values (a date outside
+/// the years 1 to 9999 nested in a list or struct, say), as a `ValueError`
+/// naming the column. polars raises `ValueError` or `OverflowError`, or
+/// aborts with a `PanicException`, which `except Exception` would not catch.
+pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
+    let wrap = Python::attach(|py| {
+        err.is_instance_of::<pyo3::exceptions::PyValueError>(py)
+            || err.is_instance_of::<pyo3::exceptions::PyOverflowError>(py)
+            || err
+                .get_type(py)
+                .name()
+                .is_ok_and(|n| n == "PanicException")
+    });
+    if !wrap {
+        return err;
+    }
+    crate::options::value_err(format!(
+        "column '{column}' could not be read value by value: {}",
+        crate::data_validation::message(&err)
+    ))
+}
+
 /// `true` for a frame read the polars way, by `get_column`. A pandas frame
 /// (`_timezones.frame_kind`) never is: it shows its columns as attributes, so
 /// a column named `get_column` would pass the attribute test.

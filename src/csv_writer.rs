@@ -89,11 +89,17 @@ impl CsvSink {
 
     fn write_out(&mut self, output: &[u8]) -> PyResult<()> {
         if let CsvSink::Path { path, open } = self {
-            let f = match open {
-                Some(f) => f,
-                None => open.insert(Self::open_target(path)?),
-            };
-            f.file.write_all(output).map_err(io_err)?;
+            // Without the GIL: a FIFO blocks until it is read, and its reader
+            // may be a thread of this process.
+            Python::attach(|py| {
+                py.detach(|| {
+                    let f = match open {
+                        Some(f) => f,
+                        None => open.insert(Self::open_target(path)?),
+                    };
+                    f.file.write_all(output).map_err(io_err)
+                })
+            })?;
         }
         Ok(())
     }
@@ -296,12 +302,16 @@ pub fn write_csv(
         ));
     }
     let delim_byte = delim_bytes[0];
-    // A quote or line break as the separator, or a letter or digit that turns
-    // up inside values, makes a file no reader can split back into fields.
-    if matches!(delim_byte, b'"' | b'\r' | b'\n') || delim_byte.is_ascii_alphanumeric() {
+    // A quote or line break as the separator, or a character that turns up
+    // inside written numbers, dates and times (which are never quoted), makes
+    // a file no reader can split back into fields.
+    if matches!(delim_byte, b'"' | b'\r' | b'\n' | b'.' | b'-' | b'+' | b':')
+        || delim_byte.is_ascii_alphanumeric()
+    {
         return Err(value_err(format!(
-            "CSV delimiter cannot be {delim:?}: a quote, a line break, a letter or a digit \
-             makes the fields impossible to tell apart"
+            "CSV delimiter cannot be {delim:?}: a quote, a line break, a letter, a digit, or \
+             '.', '-', '+' or ':' (which numbers, dates and times hold) makes the fields \
+             impossible to tell apart"
         )));
     }
 
@@ -463,10 +473,12 @@ fn write_csv_rows(
             let len = BLOCK.min(nrows - start);
             let blocks: Vec<Bound<pyo3::types::PyList>> = series
                 .iter()
-                .map(|s| {
+                .zip(&columns)
+                .map(|(s, name)| {
                     let block = if polars {
                         s.call_method1("slice", (start, len))?
-                            .call_method0("to_list")?
+                            .call_method0("to_list")
+                            .map_err(|e| crate::utils::polars_read_err(e, name))?
                     } else {
                         let rows = pyo3::types::PySlice::new(
                             py,

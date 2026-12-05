@@ -77,13 +77,27 @@ pub fn formula_problem(formula: &str) -> Option<String> {
     // Excel quotes strings with `"` (a literal quote inside is doubled) and
     // wraps sheet names containing spaces or punctuation in `'`. Parentheses
     // inside either are text, not structure — `='Sheet (1)'!A1` is valid.
+    // Inside a structured reference's brackets (`[@[Item '#]]`) neither
+    // quote opens anything: `'` escapes the next character and `"` is text.
     let mut in_double = false;
     let mut in_single = false;
+    let mut brackets: u32 = 0;
     let chars: Vec<char> = body.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        if brackets > 0 {
+            match c {
+                '\'' => i += 1,
+                '[' => brackets += 1,
+                ']' => brackets -= 1,
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
         match c {
+            '[' if !in_double && !in_single => brackets = 1,
             '"' if !in_single => {
                 if in_double && chars.get(i + 1) == Some(&'"') {
                     i += 1; // an escaped quote inside a string
@@ -190,13 +204,13 @@ pub fn write_formula_row(
     first_col: u16,
     row: u32,
     first_data_row: u32,
-    fmt: Option<&Format>,
+    fmts: &[Option<&Format>],
 ) -> PyResult<()> {
     for (offset, column) in columns.iter().enumerate() {
         // A1 notation is 1-based.
         let formula = column.render(row + 1, first_data_row + 1);
         let col = first_col + offset as u16;
-        match fmt {
+        match fmts.get(offset).copied().flatten() {
             Some(f) => worksheet
                 .write_formula_with_format(row, col, formula.as_str(), f)
                 .map_err(xlsx_err)?,

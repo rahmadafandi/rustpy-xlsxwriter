@@ -93,13 +93,13 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
         });
     }
     // The crate drops any other style with only a print to stderr.
-    if let Some(v) = opt_at::<u8>(map, "style", what)? {
+    if let Some(v) = opt_at::<i64>(map, "style", what)? {
         if !(1..=36).contains(&v) {
             return Err(value_err(format!(
                 "sparklines: '{column}' style must be 1 to 36, not {v}"
             )));
         }
-        sparkline = sparkline.set_style(v);
+        sparkline = sparkline.set_style(v as u8);
     }
     // After the style, which sets its own series color.
     if let Some(v) = opt_at::<String>(map, "color", what)? {

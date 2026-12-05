@@ -204,3 +204,27 @@ def test_a_far_year_beside_an_object_column_raises_value_error():
     for write in (write_csv, write_worksheet):
         with pytest.raises(ValueError, match="column 'a' holds a date outside"):
             write(frame, io.BytesIO())
+
+
+def test_far_year_checks_on_the_fallback_handle_regex_names_and_utc_years():
+    import datetime as dt
+    import io
+
+    from rustpy_xlsxwriter import write_csv
+
+    o = pl.Series("o", [object()], dtype=pl.Object)
+    d = pl.Series("d", [19000], dtype=pl.Int32).cast(pl.Date).alias("^d.*$")
+    write_worksheet(pl.DataFrame([d, o]), io.BytesIO())
+    write_csv(pl.DataFrame([d, o]), io.BytesIO())
+
+    t = pl.Series("t", [dt.datetime(9999, 12, 31, 22)]).dt.replace_time_zone("America/New_York")
+    with pytest.raises(ValueError, match="column 't'"):
+        write_csv(pl.DataFrame([o, t]), io.BytesIO())
+
+    s = (
+        pl.DataFrame({"a": pl.Series([3_000_000], dtype=pl.Int32).cast(pl.Date)})
+        .select(pl.struct("a").alias("s"))
+        .to_series()
+    )
+    with pytest.raises(ValueError, match="column 's'"):
+        write_worksheet(pl.DataFrame([o, s]), io.BytesIO())

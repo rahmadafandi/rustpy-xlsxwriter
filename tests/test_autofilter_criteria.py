@@ -517,3 +517,9 @@ def test_a_wildcard_or_padded_condition_value_is_refused(value):
         write_worksheet(
             [{"a": "abc"}], io.BytesIO(), autofilter={"a": {"criteria": "==", "value": value}}
         )
+
+
+def test_a_wildcard_under_greater_than_is_kept():
+    write_worksheet(
+        [{"a": "abc"}], io.BytesIO(), autofilter={"a": {"criteria": ">", "value": "a*"}}
+    )

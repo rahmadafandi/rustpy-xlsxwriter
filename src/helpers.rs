@@ -369,6 +369,11 @@ pub fn write_header(
 ) -> PyResult<()> {
     // A cell's own format replaces its row's, so the row's goes into it.
     let with_row = |fmt| with_row_format(fmt, row_fmt);
+    if index_columns.is_some_and(|cols| cols.iter().any(|c| c == header)) {
+        worksheet
+            .set_column_format(col, bold_fmt)
+            .map_err(xlsx_err)?;
+    }
     if let Some(fmt) = header_fmt {
         worksheet
             .write_string_with_format(row, col, header, &with_row(fmt))
@@ -381,13 +386,6 @@ pub fn write_header(
             .map_err(xlsx_err)?;
     } else {
         worksheet.write_string(row, col, header).map_err(xlsx_err)?;
-    }
-    if let Some(cols) = index_columns {
-        if cols.iter().any(|c| c == header) {
-            worksheet
-                .set_column_format(col, bold_fmt)
-                .map_err(xlsx_err)?;
-        }
     }
     Ok(())
 }
@@ -633,19 +631,21 @@ pub fn write_url_or_text(
     row: u32,
     col: u16,
     val: &str,
-    fmt: Option<&Format>,
+    col_fmt: Option<&Format>,
+    plain: Option<&Format>,
     text: Option<&str>,
-    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
-    // Without a format the crate gives the link its own style, which would
-    // replace a `row_formats` entry; so the row's goes into that style.
+    // `col_fmt` is the column's own format, which replaces the link style as
+    // the crate does for any explicit format. `plain` is what a cell with no
+    // format of its own carries on this row (a band, a row format): that goes
+    // into the link style rather than replacing it.
     let styled;
-    let fmt = match (fmt, row_fmt) {
-        (None, Some(r)) => {
-            styled = Format::new().set_hyperlink().merge(r);
+    let fmt = match (col_fmt, plain) {
+        (None, Some(p)) => {
+            styled = Format::new().set_hyperlink().merge(p);
             Some(&styled)
         }
-        _ => fmt,
+        _ => col_fmt,
     };
     // Display text rides on the Url itself rather than a second write, which
     // would overwrite the format the first one applied.
@@ -660,7 +660,7 @@ pub fn write_url_or_text(
     if wrote {
         return Ok(());
     }
-    write_string_opt(worksheet, row, col, val, fmt)
+    write_string_opt(worksheet, row, col, val, col_fmt.or(plain))
 }
 
 /// One column's link settings.

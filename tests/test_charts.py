@@ -309,7 +309,7 @@ def test_a_stock_series_takes_its_color_on_the_line(tmp_path):
 
 @pytest.mark.parametrize(
     "style, match",
-    [(0, "1 to 48"), (49, "1 to 48"), (300, "'style' is out of range"), (-1, "'style' is out of range")],
+    [(0, "1 to 48"), (49, "1 to 48"), (300, "1 to 48"), (-1, "1 to 48")],
 )
 def test_a_style_out_of_range_is_refused(tmp_path, style, match):
     with pytest.raises(ValueError, match=match):

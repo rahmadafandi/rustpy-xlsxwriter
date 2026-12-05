@@ -283,6 +283,17 @@ fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
     let criteria = get(map, "criteria")?.unwrap_or_else(|| "top".to_string());
     crate::data_validation::not_bool(map, "value", "conditional_formats")?;
     let n: u16 = get(map, "value")?.unwrap_or(10);
+    // Excel's ranges, which the crate checks only once there are rows.
+    let max = if criteria.ends_with("_percent") {
+        100
+    } else {
+        1000
+    };
+    if !(1..=max).contains(&n) {
+        return Err(value_err(format!(
+            "conditional_formats: a '{criteria}' rule's value must be 1 to {max}, not {n}"
+        )));
+    }
     Ok(match criteria.as_str() {
         "top" => ConditionalFormatTopRule::Top(n),
         "bottom" => ConditionalFormatTopRule::Bottom(n),

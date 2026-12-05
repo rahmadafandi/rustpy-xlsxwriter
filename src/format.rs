@@ -368,7 +368,14 @@ pub struct RowPalette {
     /// For times of day. A time is a fraction of a day, so the datetime format
     /// would show it as a date in January 1900.
     pub time: XlsxFormat,
+    /// For a number in a column whose cells inherit a datetime column
+    /// format: General as a format of its own, since the default format is
+    /// the one a cell leaves unset.
+    pub general: XlsxFormat,
     pub cols: Vec<Option<Format>>,
+    /// The `index_columns` mask and this palette with bold merged into every
+    /// format, for those columns; see [`RowPalette::for_col`].
+    pub index: Option<(Vec<bool>, Box<RowPalette>)>,
 }
 
 /// Number format for time-of-day cells. `column_formats` overrides it, for
@@ -381,6 +388,49 @@ impl RowPalette {
         col_override(&self.cols, idx)
     }
 
+    /// The palette for column `idx`: the bold one for an `index_columns`
+    /// column, whose cells would otherwise lose the column's bold to their
+    /// own formats.
+    pub fn for_col(&self, idx: usize) -> &RowPalette {
+        match &self.index {
+            Some((mask, bold)) if mask.get(idx).copied().unwrap_or(false) => bold,
+            _ => self,
+        }
+    }
+
+    /// This palette with `bold` merged into every format, the cell's own
+    /// properties winning. Cells that would carry no format get `bold`.
+    fn with_bold(&self, bold: &XlsxFormat) -> RowPalette {
+        let merged = |f: &Option<XlsxFormat>| {
+            Some(f.as_ref().map_or_else(|| bold.clone(), |f| f.merge(bold)))
+        };
+        RowPalette {
+            text: merged(&self.text),
+            float: merged(&self.float),
+            datetime: self.datetime.merge(bold),
+            time: self.time.merge(bold),
+            general: self.general.merge(bold),
+            cols: self
+                .cols
+                .iter()
+                .map(|c| {
+                    c.as_ref().map(|f| Format {
+                        inner: f.inner.merge(bold),
+                    })
+                })
+                .collect(),
+            index: None,
+        }
+    }
+
+    /// Formats for the `count` formula columns after the `first` data
+    /// columns: each column's own, or the row's band and row format.
+    pub fn formula_fmts(&self, first: usize, count: usize) -> Vec<Option<&XlsxFormat>> {
+        (first..first + count)
+            .map(|c| self.col(c).or(self.text.as_ref()))
+            .collect()
+    }
+
     /// This palette for a row with a `row_formats` entry. A cell written
     /// with its own format ignores the row's, so the row's is merged into
     /// each format here; the cell's own properties win. Built per such row,
@@ -391,6 +441,9 @@ impl RowPalette {
             float: self.float.as_ref().map(|f| f.merge(row)),
             datetime: self.datetime.merge(row),
             time: self.time.merge(row),
+            // General only stops a datetime column format being inherited,
+            // so a number format of the row's wins over it.
+            general: row.merge(&self.general),
             cols: self
                 .cols
                 .iter()
@@ -400,6 +453,10 @@ impl RowPalette {
                     })
                 })
                 .collect(),
+            index: self
+                .index
+                .as_ref()
+                .map(|(mask, bold)| (mask.clone(), Box::new(bold.with_row_format(row)))),
         }
     }
 }
@@ -410,44 +467,57 @@ pub fn build_palettes(
     float_fmt: Option<&XlsxFormat>,
     datetime_fmt: &XlsxFormat,
     band_color: Option<&str>,
+    index: Option<(Vec<bool>, &XlsxFormat)>,
 ) -> PyResult<(RowPalette, Option<RowPalette>)> {
-    let plain = RowPalette {
+    let general = XlsxFormat::new().set_num_format("General");
+    let mut plain = RowPalette {
         text: None,
         float: float_fmt.cloned(),
         datetime: datetime_fmt.clone(),
         time: XlsxFormat::new().set_num_format(TIME_FORMAT),
+        general: general.clone(),
         cols: col_formats.to_vec(),
+        index: None,
     };
 
-    let Some(color) = band_color else {
-        return Ok((plain, None));
-    };
-    let fill = parse_color(color)?;
-
-    let banded = RowPalette {
-        text: Some(XlsxFormat::new().set_background_color(fill)),
-        // A sheet with no float format still needs a shaded twin for its
-        // numeric cells, hence `unwrap_or_default` rather than `map`.
-        float: Some(
-            float_fmt
-                .cloned()
-                .unwrap_or_default()
-                .set_background_color(fill),
-        ),
-        datetime: datetime_fmt.clone().set_background_color(fill),
-        time: XlsxFormat::new()
-            .set_num_format(TIME_FORMAT)
-            .set_background_color(fill),
-        cols: col_formats
-            .iter()
-            .map(|c| {
-                c.as_ref().map(|f| Format {
-                    inner: f.inner.clone().set_background_color(fill),
-                })
+    let mut banded = match band_color {
+        None => None,
+        Some(color) => {
+            let fill = parse_color(color)?;
+            Some(RowPalette {
+                text: Some(XlsxFormat::new().set_background_color(fill)),
+                // A sheet with no float format still needs a shaded twin for
+                // its numeric cells, hence `unwrap_or_default` rather than `map`.
+                float: Some(
+                    float_fmt
+                        .cloned()
+                        .unwrap_or_default()
+                        .set_background_color(fill),
+                ),
+                datetime: datetime_fmt.clone().set_background_color(fill),
+                time: XlsxFormat::new()
+                    .set_num_format(TIME_FORMAT)
+                    .set_background_color(fill),
+                general: general.set_background_color(fill),
+                cols: col_formats
+                    .iter()
+                    .map(|c| {
+                        c.as_ref().map(|f| Format {
+                            inner: f.inner.clone().set_background_color(fill),
+                        })
+                    })
+                    .collect(),
+                index: None,
             })
-            .collect(),
+        }
     };
-    Ok((plain, Some(banded)))
+    if let Some((mask, bold)) = index.filter(|(mask, _)| mask.contains(&true)) {
+        plain.index = Some((mask.clone(), Box::new(plain.with_bold(bold))));
+        if let Some(b) = banded.as_mut() {
+            b.index = Some((mask, Box::new(b.with_bold(bold))));
+        }
+    }
+    Ok((plain, banded))
 }
 
 /// Borrow the inner `rust_xlsxwriter::Format` for column `idx`, if one was

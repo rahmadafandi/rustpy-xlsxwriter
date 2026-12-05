@@ -80,7 +80,8 @@ pub fn color_at(s: &str, what: &str) -> PyResult<rust_xlsxwriter::Color> {
 /// Refuse one dict where a list of dicts is expected: iterating it would
 /// walk its keys and complain about the first one.
 pub fn refuse_dict(spec: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
-    if spec.is_instance_of::<PyDict>() {
+    // An empty dict holds nothing to misread.
+    if spec.is_instance_of::<PyDict>() && spec.len()? > 0 {
         return Err(value_err(format!(
             "{what} must be a list of dicts, not a dict; wrap it in a list"
         )));

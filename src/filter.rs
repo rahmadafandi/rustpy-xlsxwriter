@@ -201,12 +201,30 @@ fn add_custom(
 /// crate trims the value, so a blank or space-padded one matches something
 /// else. `!= " "` (non-blanks) is Excel's own form and is kept.
 fn check_text(s: &str, criteria: FilterCriteria, column: &str) -> PyResult<()> {
-    if s.contains(['*', '?', '~']) {
+    // Only the equality and text criteria take wildcards, not `>` and `<`.
+    let wild = matches!(
+        criteria,
+        FilterCriteria::EqualTo | FilterCriteria::NotEqualTo
+    );
+    let text = matches!(
+        criteria,
+        FilterCriteria::BeginsWith
+            | FilterCriteria::DoesNotBeginWith
+            | FilterCriteria::EndsWith
+            | FilterCriteria::DoesNotEndWith
+            | FilterCriteria::Contains
+            | FilterCriteria::DoesNotContain
+    );
+    if (wild || text) && s.contains(['*', '?', '~']) {
+        let instead = if wild {
+            "use begins_with, ends_with or contains, or a list of exact values"
+        } else {
+            "use a list of exact values"
+        };
         return Err(value_err(format!(
             "autofilter: the condition for '{column}' has '*', '?' or '~' in {s:?}, which \
              Excel reads as wildcards, so the rows hidden in the file would not match \
-             Excel's filter; use begins_with, ends_with or contains, or a list of exact \
-             values"
+             Excel's filter; {instead}"
         )));
     }
     let non_blanks = criteria == FilterCriteria::NotEqualTo && s == " ";

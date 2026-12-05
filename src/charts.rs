@@ -289,6 +289,13 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
             "{chart}: 'series' must be a list of column names or dicts, not a string"
         )));
     }
+    // A dict iterates by key, each taken for a column name.
+    if value.is_instance_of::<PyDict>() {
+        return Err(value_err(format!(
+            "{chart}: 'series' must be a list of column names or dicts, not a dict; wrap it \
+             in a list"
+        )));
+    }
     let mut out = Vec::new();
     for item in value.try_iter().map_err(|_| {
         value_err(format!(
@@ -326,9 +333,12 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
                 .map(|v| color("color", v))
                 .transpose()?,
             point_colors: match map.get_item("point_colors")? {
-                Some(list) if list.is_instance_of::<PyString>() => {
+                Some(list)
+                    if list.is_instance_of::<PyString>() || list.is_instance_of::<PyDict>() =>
+                {
                     return Err(value_err(format!(
-                        "{at}: 'point_colors' must be a list of colors, not a string"
+                        "{at}: 'point_colors' must be a list of colors, not {}",
+                        list.get_type().name()?
                     )))
                 }
                 Some(list) => list
@@ -429,7 +439,8 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         )));
     }
 
-    let style: Option<u8> = opt_at(map, "style", chart)?;
+    // Wide, so an out-of-range value gets the message below.
+    let style: Option<i64> = opt_at(map, "style", chart)?;
     if let Some(s) = style {
         if !(1..=48).contains(&s) {
             return Err(value_err(format!(
@@ -453,7 +464,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         y2_axis: text("y2_axis")?,
         width: size("width")?,
         height: size("height")?,
-        style,
+        style: style.map(|s| s as u8),
         legend: opt_at(map, "legend", chart)?,
     };
     // Said before any row is written; a stacked chart is checked again once

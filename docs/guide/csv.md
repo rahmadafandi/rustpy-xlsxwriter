@@ -22,8 +22,9 @@ write_csv(records, "output.csv", delimiter=";")  # custom delimiter
 `output_format` accepts `"xlsx"`, `"csv"` or `"tsv"` and overrides the
 extension, so a `.txt` target can hold CSV. For any other delimiter, call
 `write_csv` directly. A field that contains the delimiter, a quote or a line
-break is quoted. A quote, a line break, a letter or a digit as the delimiter
-raises `ValueError`, since no reader could split such a file back into fields.
+break is quoted. A quote, a line break, a letter, a digit, or one of `.`, `-`,
+`+` and `:` (which numbers, dates and times hold) as the delimiter raises
+`ValueError`, since no reader could split such a file back into fields.
 In a one-column file an empty field is written as `""`, as pandas and Python's
 `csv` module do: left bare it would be a blank line, which readers skip.
 

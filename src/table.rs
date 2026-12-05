@@ -77,6 +77,13 @@ pub fn parse(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Table>> {
 
     let mut table = Table::new();
     if let Some(name) = opt_at::<String>(map, "name", "table")? {
+        // Checked here, as the crate checks it only for a table it writes,
+        // and takes an empty name for its own default.
+        if name.is_empty() {
+            return Err(value_err("table: 'name' is empty".to_string()));
+        }
+        rust_xlsxwriter::utility::check_name(&name)
+            .map_err(|e| value_err(format!("table: 'name' {name:?} is invalid: {e}")))?;
         table = table.set_name(name);
     }
     if let Some(style) = opt_at::<String>(map, "style", "table")? {

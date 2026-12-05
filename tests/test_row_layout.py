@@ -664,3 +664,71 @@ def test_row_format_reaches_numbers_after_dates_cells_merges_and_links(tmp_path)
     path = tmp_path / "c.xlsx"
     write_worksheet([{"u": "https://example.org"}], str(path), url_columns=["u"], row_formats={1: red})
     assert _cell_fills(path, ["A2"]) == ["FFFF0000"]
+
+
+def test_arrow_dates_on_a_row_format_row_keep_the_column_format(tmp_path):
+    import pandas as pd
+
+    path = tmp_path / "d.xlsx"
+    frame = pd.DataFrame({"d": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"])})
+    write_worksheet(
+        frame,
+        str(path),
+        column_formats={"d": Format().set_num_format("dd/mm/yyyy")},
+        row_formats={2: Format().set_bold()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"A{i}"].number_format for i in (2, 3, 4)] == ["dd/mm/yyyy"] * 3
+    assert ws["A3"].font.b
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_links_keep_their_style_on_band_rows_and_text_stays_plain(tmp_path, arrow):
+    import pandas as pd
+
+    def data(rows):
+        return pd.DataFrame(rows) if arrow else rows
+
+    path = tmp_path / "l.xlsx"
+    write_worksheet(data([{"u": "https://a.org"}] * 3), str(path), url_columns=["u"], banded_rows=BAND)
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"A{i}"].font.u for i in (2, 3, 4)] == ["single"] * 3
+    assert ws["A3"].fill.fgColor.rgb == BAND_ARGB
+
+    path = tmp_path / "t.xlsx"
+    write_worksheet(
+        data([{"u": "not a url"}, {"u": "x"}]), str(path), url_columns=["u"], row_formats={1: Format().set_bold()}
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A2"].font.u is None and ws["A2"].font.b
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_formula_columns_are_banded(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"a": 1}, {"a": 2}]
+    path = tmp_path / "f.xlsx"
+    write_worksheet(
+        pd.DataFrame(rows) if arrow else rows, str(path), banded_rows=BAND, formula_columns={"t": "=A{row}*2"}
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B3"].fill.fgColor.rgb == BAND_ARGB
+
+
+@pytest.mark.parametrize("kwargs", [{"header_format": Format().set_italic()}, {"float_format": "0.00"}, {"banded_rows": BAND}, {}])
+def test_index_columns_stay_bold(tmp_path, kwargs):
+    import pandas as pd
+    import polars as pl
+
+    rows = [
+        {"n": "a", "x": 1.5, "d": datetime.date(2024, 1, 1)},
+        {"n": "b", "x": 2.5, "d": datetime.date(2024, 1, 2)},
+    ]
+    frames = [rows, pd.DataFrame(rows).astype({"d": "datetime64[s]"}), pl.DataFrame(rows)]
+    for data in frames:
+        path = tmp_path / "i.xlsx"
+        write_worksheet(data, str(path), index_columns=["n", "x", "d"], **kwargs)
+        ws = openpyxl.load_workbook(path).active
+        assert all(ws[c].font.b for c in ("A2", "B2", "C2", "A3", "B3", "C3"))
+        assert ws["C2"].is_date
