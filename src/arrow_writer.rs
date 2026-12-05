@@ -690,6 +690,7 @@ pub fn write_arrow_batch(
                             val,
                             col_override,
                             url_text,
+                            layout.row_format(row_u32),
                         )
                     } else {
                         write_string_opt(worksheet, row_u32, col_u16, val, col_override)

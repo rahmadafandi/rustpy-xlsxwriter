@@ -233,6 +233,12 @@ blank against a condition, so such a condition on a column with blank cells
 rather than open with those rows hidden. Give the blanks a value with
 `na_rep`, or list the values to show.
 
+A condition value with `*`, `?` or `~` raises too: Excel reads them as
+wildcards, where the hidden rows are worked out matching them literally. Use
+`begins_with`, `ends_with` or `contains`, or a list of exact values. So does a
+blank or space-padded text value, other than `" "` in non-blanks, since the
+hidden rows are worked out with the spaces trimmed.
+
 ## Excel tables
 
 `table=True` turns the header and data into an Excel table: filter buttons,

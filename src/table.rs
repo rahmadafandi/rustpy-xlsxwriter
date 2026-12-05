@@ -13,7 +13,7 @@ use pyo3::types::{PyAnyMethods, PyBool, PyDict};
 use rust_xlsxwriter::{Formula, Table, TableColumn, TableFunction, TableStyle};
 
 use crate::formula::TotalsCell;
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{opt_at, reject_unknown_keys, value_err};
 
 const KEYS: [&str; 7] = [
     "name",
@@ -76,10 +76,10 @@ pub fn parse(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Table>> {
     reject_unknown_keys(map, "table", &KEYS)?;
 
     let mut table = Table::new();
-    if let Some(name) = opt::<String>(map, "name")? {
+    if let Some(name) = opt_at::<String>(map, "name", "table")? {
         table = table.set_name(name);
     }
-    if let Some(style) = opt::<String>(map, "style")? {
+    if let Some(style) = opt_at::<String>(map, "style", "table")? {
         table = table.set_style(parse_style(&style)?);
     }
     let flags: [(&str, TableFlag); 5] = [
@@ -90,7 +90,7 @@ pub fn parse(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Table>> {
         ("autofilter", Table::set_autofilter),
     ];
     for (key, set) in flags {
-        if let Some(on) = opt::<bool>(map, key)? {
+        if let Some(on) = opt_at::<bool>(map, key, "table")? {
             table = set(table, on);
         }
     }

@@ -281,20 +281,30 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
             elif kind != "date" and isinstance(value, dt.date):
                 return i, value, False
     return None
-    import numpy as np
 
+
+def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
+    """Refuse a polars date outside the years 1 to 9999 on the column-by-column path.
+
+    That path reads each column as Python values, and Python has no date
+    outside those years: polars raises or aborts converting one. Only the
+    columns at ``positions`` are checked; an aware column by its local year,
+    which is the one the conversion uses.
+    """
+    if frame_kind(frame) == "pandas" or not hasattr(frame, "get_column"):
+        return
+    import polars as pl
+
+    names, dtypes = frame.columns, frame.dtypes
     for i in positions:
-        column = frame.iloc[:, i]
-        categories = getattr(column.dtype, "categories", None)
-        if categories is not None:
-            column = categories
-        if column.dtype != object:
+        if dtypes[i] != pl.Date and not isinstance(dtypes[i], pl.Datetime):
             continue
-        for value in column:
-            year = getattr(value, "year", None)
-            if isinstance(year, int):
-                if not 1 <= year <= 9999:
-                    return i, value, not 0 <= year <= 9999
-            elif isinstance(value, np.datetime64) and np.datetime_data(value.dtype)[1] != 1:
-                return i, value, False
-    return None
+        years = frame.to_series(i).dt.year()
+        low, high = years.min(), years.max()
+        if low is not None and (low < 1 or high > 9999):
+            raise ValueError(
+                f"column '{names[i]}' holds a date outside the years 1 to 9999. This frame "
+                "is written column by column, because another column (such as a polars "
+                "Object column) cannot go through Arrow, and that path cannot read such a "
+                "date. Convert that other column to a string or a number first."
+            )

@@ -44,6 +44,16 @@ impl FormulaColumn {
     }
 }
 
+/// [`formula_problem`] as the `ValueError` for option `what`.
+pub fn check_formula(formula: &str, what: &str) -> PyResult<()> {
+    match formula_problem(formula) {
+        Some(problem) => Err(value_err(format!(
+            "{what}: the formula looks malformed: {problem}. Formula: {formula}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Structural check on a formula: balanced parentheses and quotes, and some
 /// content after the `=`.
 ///

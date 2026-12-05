@@ -89,7 +89,7 @@ def test_note_survives_constant_memory(tmp_path):
 
 
 def test_note_unknown_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match="notes: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match="notes on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, notes={"nope": "hi"})
     assert not _parts(path, "comments")
 

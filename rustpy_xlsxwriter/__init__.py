@@ -482,7 +482,7 @@ class FastExcel:
         """Add a worksheet with data.
 
         Args:
-            name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\``, no ``'`` at
+            name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\`` or NUL, no ``'`` at
                 either end); see :func:`validate_sheet_name`.
             data: A list of dicts, a generator of dicts, a *pandas* or
                 *polars* ``DataFrame``, or an Arrow table or stream
@@ -516,7 +516,8 @@ class FastExcel:
             row_formats: ``{row_index: Format}`` applied to the whole row — the
                 way to put a bottom border under the header or a top border
                 above a totals row. A cell carrying its own format (a number
-                format, a column format, a band) wins over the row's.
+                format, a column format, a band) gets the row's merged in, its
+                own properties winning.
             banded_rows: Background colour (``"#F2F2F2"`` or a name) shaded onto
                 every other data row, starting with the second. Applied per cell
                 rather than per row, so columns with their own number format
@@ -860,6 +861,8 @@ class FastExcel:
         # count the old entry in the position below.
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
+        if not isinstance(chart, dict):
+            raise ValueError(f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}")
         position = len(self._sheets) + len(self._chartsheets)
         given = [key for key in ("source", "position") if key in chart]
         if given:

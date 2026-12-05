@@ -56,7 +56,7 @@ def test_a_missing_note_column_is_an_error_in_a_dataframe():
 
 
 def test_an_unknown_target_warns():
-    with pytest.warns(UserWarning, match="note_columns: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match="note_columns on sheet 'Sheet1': unknown column 'nope'"):
         write_worksheet(ROWS, io.BytesIO(), note_columns={"nope": "why"})
 
 
@@ -117,3 +117,10 @@ def test_an_all_none_note_column_is_no_notes():
 def test_a_note_column_cannot_have_notes_itself(spec):
     with pytest.raises(ValueError, match="holds notes, so it is not written"):
         write_worksheet(ROWS, io.BytesIO(), note_columns=spec)
+
+
+def test_a_note_column_in_no_record_raises():
+    import io
+
+    with pytest.raises(ValueError, match="'whyy' is in no record"):
+        write_worksheet([{"a": 1, "why": "x"}], io.BytesIO(), note_columns={"a": "whyy"})

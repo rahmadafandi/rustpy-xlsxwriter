@@ -147,6 +147,7 @@ fn add_custom(
     let blank = matches_blank(criteria, &raw);
     let (cond, text, reps) = match value(&raw, column)? {
         Value::Text(s) => {
+            check_text(&s, criteria, column)?;
             let text = hides_numbers(raw.is_instance_of::<PyString>(), &s, equal);
             (cond.add_custom_filter(criteria, s.as_str()), text, false)
         }
@@ -167,6 +168,7 @@ fn add_custom(
                      None to pick blanks"
                 )));
             }
+            check_text(&t, criteria, column)?;
             let text = hides_numbers(true, &t, equal);
             (cond.add_custom_filter(criteria, t.as_ref()), text, text)
         }
@@ -192,6 +194,30 @@ fn add_custom(
         }
     };
     Ok((cond, text, reps, blank))
+}
+
+/// Refuse a text the crate's hidden-row pass matches differently from Excel:
+/// `*`, `?` and `~` are wildcards to Excel but literal to the crate, and the
+/// crate trims the value, so a blank or space-padded one matches something
+/// else. `!= " "` (non-blanks) is Excel's own form and is kept.
+fn check_text(s: &str, criteria: FilterCriteria, column: &str) -> PyResult<()> {
+    if s.contains(['*', '?', '~']) {
+        return Err(value_err(format!(
+            "autofilter: the condition for '{column}' has '*', '?' or '~' in {s:?}, which \
+             Excel reads as wildcards, so the rows hidden in the file would not match \
+             Excel's filter; use begins_with, ends_with or contains, or a list of exact \
+             values"
+        )));
+    }
+    let non_blanks = criteria == FilterCriteria::NotEqualTo && s == " ";
+    if !non_blanks && (s.is_empty() || s.trim() != s) {
+        return Err(value_err(format!(
+            "autofilter: the condition for '{column}' compares with {s:?}, a blank or \
+             space-padded text the file's hidden rows cannot match as Excel does; use a \
+             list with None to pick blanks, or drop the spaces"
+        )));
+    }
+    Ok(())
 }
 
 /// `{"criteria": "!=", "value": " "}`, Excel's own form of "non-blanks".

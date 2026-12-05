@@ -618,3 +618,49 @@ def test_row_index_past_last_row_names_the_option():
         value = 20 if option == "row_heights" else Format()
         with pytest.raises(ValueError, match=f"{option}: row 2000000 is past"):
             write_worksheet([{"a": 1}], io.BytesIO(), **{option: {2_000_000: value}})
+
+
+def _cell_fills(path, cells):
+    ws = openpyxl.load_workbook(path).active
+    return [ws[c].fill.fgColor.rgb for c in cells]
+
+
+def test_row_format_on_the_first_date_stays_on_its_row(tmp_path):
+    from unittest import mock
+
+    import pandas as pd
+
+    red = Format().set_background_color("#FF0000")
+    recs = [{"d": datetime.datetime(2024, 1, i + 1)} for i in range(4)]
+    frames = [pd.DataFrame(recs).astype(object), pd.DataFrame(recs)]
+    for data in [recs, *frames]:
+        path = tmp_path / "rf.xlsx"
+        with mock.patch.object(
+            pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("no pyarrow"), create=True
+        ):
+            write_worksheet(data, str(path), row_formats={1: red})
+        assert _cell_fills(path, ["A1", "A2", "A3", "A4"]) == [NO_FILL, "FFFF0000", NO_FILL, NO_FILL]
+
+
+def test_row_format_reaches_numbers_after_dates_cells_merges_and_links(tmp_path):
+    red = Format().set_background_color("#FF0000")
+    path = tmp_path / "a.xlsx"
+    write_worksheet(
+        [{"m": datetime.date(2024, 1, 1)}, {"m": 5}], str(path), row_formats={2: red}
+    )
+    assert _cell_fills(path, ["A3"]) == ["FFFF0000"]
+
+    path = tmp_path / "b.xlsx"
+    write_worksheet(
+        [{"a": 1, "b": 2}],
+        str(path),
+        header_row=2,
+        row_formats={0: red, 1: red},
+        cells={"C1": datetime.date(2024, 1, 1), "D1": {"value": "x", "format": Format().set_bold()}},
+        merge_ranges=[(1, 0, 1, 1, "Banner", Format().set_bold())],
+    )
+    assert _cell_fills(path, ["C1", "D1", "A2"]) == ["FFFF0000"] * 3
+
+    path = tmp_path / "c.xlsx"
+    write_worksheet([{"u": "https://example.org"}], str(path), url_columns=["u"], row_formats={1: red})
+    assert _cell_fills(path, ["A2"]) == ["FFFF0000"]

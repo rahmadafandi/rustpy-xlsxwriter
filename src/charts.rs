@@ -21,8 +21,7 @@ use rust_xlsxwriter::{
     Worksheet,
 };
 
-use crate::format::parse_color;
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{color_at, extract_as, key_str, opt_at, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
 const SERIES_KEYS: [&str; 7] = [
@@ -132,8 +131,8 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
     let kind: String = match map {
         Some(m) => m
             .get_item("type")?
-            .ok_or_else(|| value_err(format!("{at}: a trendline dict needs 'type'")))?
-            .extract()?,
+            .ok_or_else(|| value_err(format!("{at}: a trendline dict needs 'type'")))
+            .and_then(|v| extract_as(&v, "type", &format!("{at} trendline")))?,
         None => value
             .extract()
             .map_err(|_| value_err(format!("{at}: 'trendline' must be a type name or a dict")))?,
@@ -149,7 +148,7 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
     // with the limits it actually holds.
     let number = |key: &str, max: u8| -> PyResult<u8> {
         let n: i64 = match map {
-            Some(m) => opt(m, key)?,
+            Some(m) => opt_at(m, key, &format!("{at} trendline"))?,
             None => None,
         }
         .unwrap_or(2);
@@ -184,14 +183,15 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
     };
     let mut out = ChartTrendline::new();
     out.set_type(trend);
+    let what = format!("{at} trendline");
     if let Some(v) = get("name")? {
-        out.set_name(v.extract::<String>()?);
+        out.set_name(extract_as::<String>(&v, "name", &what)?);
     }
     if let Some(v) = get("equation")? {
-        out.display_equation(v.extract()?);
+        out.display_equation(extract_as(&v, "equation", &what)?);
     }
     if let Some(v) = get("r_squared")? {
-        out.display_r_squared(v.extract()?);
+        out.display_r_squared(extract_as(&v, "r_squared", &what)?);
     }
     Ok(out)
 }
@@ -205,9 +205,9 @@ fn error_bars(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartErrorBars> {
     let (kind, size): (String, Option<f64>) = match map {
         Some(m) => (
             m.get_item("type")?
-                .ok_or_else(|| value_err(format!("{at}: an error_bars dict needs 'type'")))?
-                .extract()?,
-            opt(m, "value")?,
+                .ok_or_else(|| value_err(format!("{at}: an error_bars dict needs 'type'")))
+                .and_then(|v| extract_as(&v, "type", &format!("{at} error_bars")))?,
+            opt_at(m, "value", &format!("{at} error_bars"))?,
         ),
         None => (
             value.extract().map_err(|_| {
@@ -314,13 +314,17 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
         reject_unknown_keys(map, &at, &SERIES_KEYS)?;
         let column: String = map
             .get_item("values")?
-            .ok_or_else(|| value_err(format!("{chart}: a series dict needs 'values'")))?
-            .extract()?;
-        let color = |v: Bound<'_, PyAny>| parse_color(&v.extract::<String>()?);
+            .ok_or_else(|| value_err(format!("{chart}: a series dict needs 'values'")))
+            .and_then(|v| extract_as(&v, "values", &at))?;
+        let color =
+            |key: &str, v: Bound<'_, PyAny>| color_at(&extract_as::<String>(&v, key, &at)?, &at);
         out.push(Series {
             column,
-            name: opt(map, "name")?,
-            color: map.get_item("color")?.map(color).transpose()?,
+            name: opt_at(map, "name", &at)?,
+            color: map
+                .get_item("color")?
+                .map(|v| color("color", v))
+                .transpose()?,
             point_colors: match map.get_item("point_colors")? {
                 Some(list) if list.is_instance_of::<PyString>() => {
                     return Err(value_err(format!(
@@ -328,8 +332,11 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
                     )))
                 }
                 Some(list) => list
-                    .try_iter()?
-                    .map(|c| color(c?))
+                    .try_iter()
+                    .map_err(|_| {
+                        value_err(format!("{at}: 'point_colors' must be a list of colors"))
+                    })?
+                    .map(|c| color("point_colors", c?))
                     .collect::<PyResult<_>>()?,
                 None => Vec::new(),
             },
@@ -341,7 +348,7 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
                 .get_item("error_bars")?
                 .map(|v| error_bars(&v, &at))
                 .transpose()?,
-            secondary_axis: opt(map, "secondary_axis")?.unwrap_or(false),
+            secondary_axis: opt_at(map, "secondary_axis", &at)?.unwrap_or(false),
         });
     }
     if out.is_empty() {
@@ -355,17 +362,12 @@ fn parse_series(value: &Bound<'_, PyAny>, chart: &str) -> PyResult<Vec<Series>> 
 fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
     reject_unknown_keys(map, chart, &KEYS)?;
     let get = |key: &str| map.get_item(key);
-    let text = |key: &str| -> PyResult<Option<String>> {
-        match map.get_item(key)? {
-            Some(v) => Ok(Some(v.extract()?)),
-            None => Ok(None),
-        }
-    };
+    let text = |key: &str| -> PyResult<Option<String>> { opt_at(map, key, chart) };
 
     let kind = chart_type(
         &get("type")?
-            .ok_or_else(|| value_err(format!("{chart}: needs 'type'")))?
-            .extract::<String>()?,
+            .ok_or_else(|| value_err(format!("{chart}: needs 'type'")))
+            .and_then(|v| extract_as::<String>(&v, "type", chart))?,
     )?;
     let series = parse_series(
         &get("series")?.ok_or_else(|| value_err(format!("{chart}: needs 'series'")))?,
@@ -427,7 +429,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         )));
     }
 
-    let style: Option<u8> = opt(map, "style")?;
+    let style: Option<u8> = opt_at(map, "style", chart)?;
     if let Some(s) = style {
         if !(1..=48).contains(&s) {
             return Err(value_err(format!(
@@ -452,7 +454,7 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         width: size("width")?,
         height: size("height")?,
         style,
-        legend: opt(map, "legend")?,
+        legend: opt_at(map, "legend", chart)?,
     };
     // Said before any row is written; a stacked chart is checked again once
     // it has a place.
@@ -466,6 +468,7 @@ impl Charts {
         let Some(spec) = spec else {
             return Ok(Charts(out));
         };
+        crate::options::refuse_dict(spec, "charts")?;
         for (index, item) in spec
             .try_iter()
             .map_err(|_| value_err("charts must be a list of dicts".to_string()))?
@@ -676,7 +679,7 @@ pub fn check_extent_from(
 /// keep their default below `floor`, which would also let `check_extent`
 /// judge a size the crate never writes, so such a value is refused.
 pub fn size_opt(map: &Bound<'_, PyDict>, at: &str, key: &str, floor: u32) -> PyResult<Option<u32>> {
-    let v: Option<u32> = opt(map, key)?;
+    let v: Option<u32> = opt_at(map, key, at)?;
     match v {
         Some(px) if px < floor && floor == 1 => {
             Err(value_err(format!("{at}: '{key}' must be above 0")))
@@ -868,7 +871,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
         .map_err(|_| value_err("chartsheets must be a dict keyed by sheet name".into()))?;
     let mut out = Vec::with_capacity(map.len());
     for (key, value) in map.iter() {
-        let name: String = key.extract()?;
+        let name = key_str(&key, "chartsheets")?;
         let at = format!("chartsheets['{name}']");
         let chart = value
             .cast::<PyDict>()
@@ -876,8 +879,8 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
             .copy()?;
         let source: String = chart
             .get_item("source")?
-            .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))?
-            .extract()?;
+            .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))
+            .and_then(|v| extract_as(&v, "source", &at))?;
         let position: Option<usize> = crate::options::opt_at(&chart, "position", &at)?;
         for key in CHARTSHEET_KEYS {
             chart.del_item(key).ok();

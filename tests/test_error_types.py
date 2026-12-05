@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from rustpy_xlsxwriter import FastExcel, write_worksheet
+from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 from test_notes_images import _png
 
 ROWS = [{"a": 1}]
@@ -212,4 +212,53 @@ def test_autofilter_over_table_with_buttons_off_says_to_drop_autofilter():
     with pytest.raises(ValueError, match="drop autofilter$"):
         write_worksheet(
             [{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"notes": {1: "x"}},
+        {"notes": {"a": {"text": "x", "visible": "y"}}},
+        {"note_columns": {1: "a"}},
+        {"sparklines": {1: {"from": "a", "to": "b"}}},
+        {"sparklines": {"a": {"from": "a", "to": "b", "markers": "y"}}},
+        {"charts": [{"type": "line", "series": ["a"], "title": 5}]},
+        {"textboxes": [{"text": 5}]},
+        {"images": [{"data": b"x", "alt_text": 5}]},
+        {"images": {"path": "p.png"}},
+        {"table": {"name": 5}},
+        {"header_row": -1},
+        {"freeze_row": 2_000_000},
+        {"conditional_formats": {"a": {"type": "formula", "value": "=SUM(A1"}}},
+        {"conditional_formats": {"a": {"type": "icon_set", "icons": "3_arrows", "thresholds": 5}}},
+        {"data_validations": {"a": {"type": "custom", "formula": "=LEN(A2"}}},
+    ],
+)
+def test_round8_bad_options_raise_value_error(kwargs):
+    import io
+
+    with pytest.raises(ValueError):
+        write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
+
+
+def test_round8_sheet_keyed_options_raise_value_error():
+    import io
+
+    with pytest.raises(ValueError, match="header_row"):
+        write_worksheets([("S", [{"a": 1}])], io.BytesIO(), header_row={"S": -1})
+    with pytest.raises(ValueError, match="chartsheets"):
+        write_worksheets([("S", [{"a": 1}])], io.BytesIO(), chartsheets={1: {}})
+    with pytest.raises(ValueError, match="must be a dict"):
+        FastExcel(io.BytesIO()).chartsheet("C", "S", None)
+
+
+def test_an_aware_property_past_the_calendar_raises_value_error():
+    import datetime as dt
+    import io
+
+    tz = dt.timezone(dt.timedelta(hours=5))
+    with pytest.raises(ValueError, match="outside the dates"):
+        write_worksheet(
+            [{"a": 1}], io.BytesIO(), properties={"custom": {"x": dt.datetime(1, 1, 1, tzinfo=tz)}}
         )

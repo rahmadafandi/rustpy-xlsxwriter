@@ -507,3 +507,13 @@ def test_blank_matching_follows_and_or():
 def test_criteria_must_be_a_string():
     with pytest.raises(ValueError, match="criteria for 'a' must be a string"):
         write_worksheet([{"a": 1}], io.BytesIO(), autofilter={"a": {"criteria": 1, "value": 2}})
+
+
+@pytest.mark.parametrize("value", ["a*", "b?", "x~y", "", " a", "a "])
+def test_a_wildcard_or_padded_condition_value_is_refused(value):
+    import io
+
+    with pytest.raises(ValueError, match="wildcards|space-padded"):
+        write_worksheet(
+            [{"a": "abc"}], io.BytesIO(), autofilter={"a": {"criteria": "==", "value": value}}
+        )

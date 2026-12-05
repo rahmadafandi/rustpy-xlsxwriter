@@ -5,7 +5,7 @@ import openpyxl
 import polars as pl
 import pytest
 
-from rustpy_xlsxwriter import FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheet
 
 from conftest import XLSX_MAGIC
 
@@ -187,3 +187,20 @@ def test_polars_object_column_is_written_like_a_pandas_object_column():
     buf = io.BytesIO()
     write_csv(df, buf)
     assert buf.getvalue() == b"o\nthing\n"
+
+
+def test_a_far_year_beside_an_object_column_raises_value_error():
+    import datetime as dt
+    import io
+
+    from rustpy_xlsxwriter import write_csv
+
+    a = (
+        pl.Series([dt.datetime(9999, 12, 31, 23)])
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone("Etc/GMT-5")
+    )
+    frame = pl.DataFrame({"a": a, "o": pl.Series([object()], dtype=pl.Object)})
+    for write in (write_csv, write_worksheet):
+        with pytest.raises(ValueError, match="column 'a' holds a date outside"):
+            write(frame, io.BytesIO())

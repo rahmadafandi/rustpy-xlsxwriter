@@ -16,8 +16,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Note, Worksheet};
 
-use crate::format::parse_color;
-use crate::options::{column_index, value_err};
+use crate::options::{color_at, column_index, extract_as, key_str, opt_at, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 6] = [
@@ -61,8 +60,9 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
             "notes: '{column}' must be a string or a dict with 'text'"
         ))
     })?;
+    let at = format!("notes['{column}']");
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = key_str(&key, &at)?;
         if !KEYS.contains(&name.as_str()) {
             return Err(value_err(format!(
                 "notes: unknown key '{name}' for '{column}' (expected one of {})",
@@ -72,15 +72,14 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
     }
     let text: String = map
         .get_item("text")?
-        .ok_or_else(|| value_err(format!("notes: '{column}' needs 'text'")))?
-        .extract()?;
+        .ok_or_else(|| value_err(format!("notes: '{column}' needs 'text'")))
+        .and_then(|v| extract_as(&v, "text", &at))?;
 
     // The author stays in the note's metadata, not as a first line of text.
     let mut note = Note::new(text).add_author_prefix(false);
-    if let Some(v) = map.get_item("author")? {
-        note = note.set_author(v.extract::<String>()?);
+    if let Some(v) = opt_at::<String>(map, "author", &at)? {
+        note = note.set_author(v);
     }
-    let at = format!("notes['{column}']");
     let width = crate::charts::size_opt(map, &at, "width", 1)?;
     let height = crate::charts::size_opt(map, &at, "height", 1)?;
     if let Some(v) = width {
@@ -89,11 +88,11 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
     if let Some(v) = height {
         note = note.set_height(v);
     }
-    if let Some(v) = map.get_item("visible")? {
-        note = note.set_visible(v.extract()?);
+    if let Some(v) = opt_at::<bool>(map, "visible", &at)? {
+        note = note.set_visible(v);
     }
-    if let Some(v) = map.get_item("background_color")? {
-        note = note.set_background_color(parse_color(&v.extract::<String>()?)?);
+    if let Some(v) = opt_at::<String>(map, "background_color", &at)? {
+        note = note.set_background_color(color_at(&v, &at)?);
     }
     Ok(header_note(note, width, height))
 }
@@ -130,7 +129,7 @@ impl Notes {
             .map_err(|_| value_err("notes must be a dict keyed by column name".to_string()))?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = key_str(&key, "notes")?;
             out.push(build(&value, &column)?);
         }
         Ok(Notes(out))
@@ -148,8 +147,9 @@ impl Notes {
         if self.0.is_empty() {
             return Ok(());
         }
+        let what = format!("notes on sheet '{}'", worksheet.name());
         for n in &self.0 {
-            let Some(idx) = column_index(headers, &n.column, "notes", py)? else {
+            let Some(idx) = column_index(headers, &n.column, &what, py)? else {
                 continue;
             };
             let (row, col, x, y) = note_origin(header_row, idx as u16);
@@ -185,7 +185,7 @@ impl NoteColumns {
         let mut out = Vec::with_capacity(map.len());
         for (key, value) in map.iter() {
             let pair: (String, String) = (
-                key.extract()?,
+                key_str(&key, "note_columns")?,
                 value.extract().map_err(|_| {
                     value_err("note_columns values must be column names".to_string())
                 })?,
@@ -209,10 +209,16 @@ impl NoteColumns {
 
     /// `(written column index, note column name)`. A target that is not
     /// written warns and is skipped, like the other column-keyed options.
-    pub fn resolve(&self, headers: &[String], py: Python) -> PyResult<Vec<(u16, &str)>> {
+    pub fn resolve(
+        &self,
+        headers: &[String],
+        sheet: &str,
+        py: Python,
+    ) -> PyResult<Vec<(u16, &str)>> {
         let mut out = Vec::with_capacity(self.0.len());
+        let what = format!("note_columns on sheet '{sheet}'");
         for (target, source) in &self.0 {
-            if let Some(idx) = column_index(headers, target, "note_columns", py)? {
+            if let Some(idx) = column_index(headers, target, &what, py)? {
                 out.push((idx as u16, source.as_str()));
             }
         }

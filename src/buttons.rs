@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rust_xlsxwriter::{Button, Worksheet};
 
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{opt_at, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 7] = [
@@ -52,6 +52,7 @@ impl Buttons {
         let Some(spec) = spec else {
             return Ok(Buttons(out));
         };
+        crate::options::refuse_dict(spec, "buttons")?;
         for (index, item) in spec
             .try_iter()
             .map_err(|_| value_err("buttons must be a list of dicts".to_string()))?
@@ -63,10 +64,10 @@ impl Buttons {
                 .cast::<PyDict>()
                 .map_err(|_| value_err(format!("{at}: each button must be a dict")))?;
             reject_unknown_keys(map, &at, &KEYS)?;
-            let name: String = opt(map, "macro")?
+            let name: String = opt_at(map, "macro", &at)?
                 .ok_or_else(|| value_err(format!("{at}: needs 'macro', the macro it runs")))?;
             let mut button = Button::new().set_macro(name);
-            if let Some(caption) = opt::<String>(map, "caption")? {
+            if let Some(caption) = opt_at::<String>(map, "caption", &at)? {
                 button = button.set_caption(caption);
             }
             let width = crate::charts::size_opt(map, &at, "width", 1)?;
@@ -77,7 +78,7 @@ impl Buttons {
             if let Some(h) = height {
                 button = button.set_height(h);
             }
-            if let Some(alt) = opt::<String>(map, "alt_text")? {
+            if let Some(alt) = opt_at::<String>(map, "alt_text", &at)? {
                 button = button.set_alt_text(alt);
             }
             let (row, col) = (

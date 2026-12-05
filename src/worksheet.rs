@@ -158,6 +158,13 @@ struct ExcelCell<'a> {
     url_text: Option<String>,
     big_ints: &'a crate::helpers::BigInts,
     unfilterable: &'a crate::filter::Unfilterable,
+    /// The row has a `row_formats` entry, merged into the formats above. A
+    /// datetime is then formatted on the cell, so the merged format never
+    /// becomes the column's.
+    row_fmt: Option<&'a Format>,
+    /// General for a number after the column's datetimes; see [`DateCol`].
+    /// Merged with the row's format on a `row_formats` row.
+    general: &'a Format,
 }
 
 /// What a column of Python objects has held so far.
@@ -188,7 +195,7 @@ impl<'a> ExcelCell<'a> {
         self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.datetime_fmt);
         let state = &mut self.date_cols[self.col as usize];
-        if self.per_cell_datetime || *state == DateCol::Numbers {
+        if self.per_cell_datetime || self.row_fmt.is_some() || *state == DateCol::Numbers {
             self.worksheet
                 .write_datetime_with_format(self.row, self.col, excel_dt, fmt)
                 .map_err(xlsx_err)?;
@@ -213,7 +220,7 @@ impl<'a> ExcelCell<'a> {
         }
         let state = &mut self.date_cols[self.col as usize];
         match *state {
-            DateCol::Dates => Some(general_fmt()),
+            DateCol::Dates => Some(self.general),
             DateCol::Fresh => {
                 *state = DateCol::Numbers;
                 None
@@ -238,6 +245,7 @@ impl<'a> ExcelCell<'a> {
                 // `column_formats` on any url column.
                 self.col_override.or(self.text_fmt),
                 self.url_text.as_deref(),
+                self.row_fmt,
             )
             .map_err(|e| string_err(e, s, self.loc()));
         }
@@ -563,7 +571,7 @@ fn write_worksheet_content(
                     // it is read from the batch as it arrives.
                     let notes: Vec<(u16, usize)> = layout
                         .note_columns
-                        .resolve(&final_headers, py)?
+                        .resolve(&final_headers, &worksheet.name(), py)?
                         .into_iter()
                         .map(|(col, source)| (col, schema.index_of(source).expect("checked")))
                         .collect();
@@ -724,6 +732,9 @@ fn write_worksheet_content(
             let subset = columns.is_some();
             let note_sources = layout.note_columns.sources();
             let mut note_targets: Vec<(u16, &str)> = Vec::new();
+            // Whether any record held each note column, so one no record
+            // has is refused as a DataFrame refuses it.
+            let mut note_seen: Vec<bool> = Vec::new();
             // Which columns the current record filled, tracked only when a
             // gap would show or a filter condition has to know of blanks.
             let fill_gaps = layout.reps().na.is_some() || banding || layout.unfilterable.on();
@@ -799,7 +810,11 @@ fn write_worksheet_content(
                     )?);
                     url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
-                    note_targets = layout.note_columns.resolve(&final_headers, py)?;
+                    note_targets =
+                        layout
+                            .note_columns
+                            .resolve(&final_headers, &worksheet.name(), py)?;
+                    note_seen = vec![false; note_targets.len()];
                     headers_written = true;
                 }
 
@@ -818,13 +833,14 @@ fn write_worksheet_content(
                 } else {
                     plain
                 };
-                let merged;
-                let pal = match layout.row_format(row_u32) {
+                let (merged, merged_general);
+                let (pal, general) = match layout.row_format(row_u32) {
                     Some(row_fmt) => {
                         merged = pal.with_row_format(row_fmt);
-                        &merged
+                        merged_general = general_fmt().merge(row_fmt);
+                        (&merged, &merged_general)
                     }
-                    None => pal,
+                    None => (pal, general_fmt()),
                 };
                 // Everything but `col`/`col_override` is fixed for the row,
                 // so build the sink once and step it across the columns
@@ -847,6 +863,8 @@ fn write_worksheet_content(
                     is_url: false,
                     big_ints: &layout.big_ints,
                     unfilterable: &layout.unfilterable,
+                    row_fmt: layout.row_format(row_u32),
+                    general,
                 };
 
                 if fill_gaps {
@@ -924,8 +942,9 @@ fn write_worksheet_content(
                         sink.write_none()?;
                     }
                 }
-                for &(col, source) in &note_targets {
+                for (i, &(col, source)) in note_targets.iter().enumerate() {
                     if let Some(text) = row_dict.get_item(source)? {
+                        note_seen[i] = true;
                         crate::notes::insert_py(worksheet, row_u32, col, &text)?;
                     }
                 }
@@ -940,6 +959,12 @@ fn write_worksheet_content(
                     )?;
                 }
                 data_rows = row_idx as u32 + 1;
+            }
+            if let Some(i) = note_seen.iter().position(|seen| !seen) {
+                return Err(crate::options::value_err(format!(
+                    "note_columns: '{}' is in no record",
+                    note_targets[i].1
+                )));
             }
         }
 
@@ -1000,9 +1025,12 @@ fn write_worksheet_content(
         layout.last_block_row(data_rows),
         &final_headers,
     )?;
-    layout
-        .cells
-        .apply(worksheet, layout.first_data_row()..u32::MAX, layout.reps())?;
+    layout.cells.apply(
+        worksheet,
+        layout.first_data_row()..u32::MAX,
+        layout.reps(),
+        &layout.row_formats,
+    )?;
     layout
         .big_ints
         .warn(&worksheet.name(), &final_headers, py)?;
@@ -1044,6 +1072,15 @@ fn write_worksheet_content(
     }
     layout.apply_totals(worksheet, &final_headers, data_rows, py)?;
 
+    if freeze_row.is_some_and(|r| r > LAST_ROW) || freeze_col.is_some_and(|c| c as usize > LAST_COL)
+    {
+        return Err(crate::options::value_err(format!(
+            "freeze panes at row {}, column {} are past Excel's last row {LAST_ROW} or column \
+             {LAST_COL}",
+            freeze_row.unwrap_or(0),
+            freeze_col.unwrap_or(0)
+        )));
+    }
     if freeze_row.is_some() || freeze_col.is_some() {
         worksheet
             .set_freeze_panes(freeze_row.unwrap_or(0), freeze_col.unwrap_or(0))
@@ -1165,17 +1202,19 @@ where
         } else {
             &plain_cols
         };
-        let (merged, merged_cols);
-        let (pal, overrides) = match layout.row_format(row_u32) {
+        let (merged, merged_cols, merged_general);
+        let (pal, overrides, general) = match layout.row_format(row_u32) {
             Some(row_fmt) => {
                 merged = pal.with_row_format(row_fmt);
                 merged_cols = (0..bound_cols.len())
                     .map(|c| merged.col(c))
                     .collect::<Vec<_>>();
-                (&merged, &merged_cols)
+                merged_general = general_fmt().merge(row_fmt);
+                (&merged, &merged_cols, &merged_general)
             }
-            None => (pal, overrides),
+            None => (pal, overrides, general_fmt()),
         };
+        let row_fmt = layout.row_format(row_u32);
         let text_fmt = pal.text.as_ref();
 
         for (col_idx, col_list) in bound_cols.iter().enumerate() {
@@ -1259,7 +1298,9 @@ where
                 {
                     // With banding the shade has to ride on the cell, since a
                     // column format cannot alternate between rows.
-                    let dt_fmt = banding.then(|| col_override.unwrap_or(&pal.datetime));
+                    // A row format rides on the cell for the same reason.
+                    let dt_fmt = (banding || row_fmt.is_some())
+                        .then(|| col_override.unwrap_or(&pal.datetime));
                     let loc = || Loc::Column(headers.get(col_idx).map_or("?", String::as_str));
                     if let Ok(dt) = item.cast::<PyDateTime>() {
                         let excel_dt = py_datetime_to_excel(dt)?
@@ -1303,6 +1344,8 @@ where
                         url_text: url_text.clone(),
                         big_ints: &layout.big_ints,
                         unfilterable: &layout.unfilterable,
+                        row_fmt,
+                        general,
                     };
                     classify_and_write(&item, &mut sink)?;
                 }
@@ -1409,6 +1452,10 @@ where
         Some(ix) => ix.iter().map(|&i| (i, all_headers[i].clone())).collect(),
         None => all_headers.iter().cloned().enumerate().collect(),
     };
+    if polars {
+        let positions: Vec<usize> = picked.iter().map(|(i, _)| *i).collect();
+        crate::utils::refuse_polars_far_years(df.bind(py), &positions)?;
+    }
     let headers: Vec<String> = picked.iter().map(|(_, h)| h.clone()).collect();
     let n_data_cols = headers.len();
     *final_headers = headers.clone();
@@ -1523,7 +1570,10 @@ where
         )?;
     }
 
-    for (col, source) in layout.note_columns.resolve(final_headers, py)? {
+    for (col, source) in layout
+        .note_columns
+        .resolve(final_headers, &worksheet.name(), py)?
+    {
         let pos = all_headers.iter().position(|h| h == source);
         let texts =
             column(pos.expect("checked by select_indices"))?.call_method0(to_list_method)?;
@@ -1541,13 +1591,14 @@ where
 fn keyed_extract<'py, T>(
     dict: Option<&Bound<'py, pyo3::types::PyDict>>,
     sheet: &str,
+    key: &str,
 ) -> PyResult<Option<T>>
 where
     T: for<'a> FromPyObject<'a, 'py, Error = PyErr>,
 {
     keyed_get(dict, sheet)?
         .filter(|v| !v.is_none())
-        .map(|v| v.extract())
+        .map(|v| crate::options::extract_as(&v, key, &format!("sheet '{sheet}'")))
         .transpose()
 }
 
@@ -1771,10 +1822,12 @@ pub fn write_worksheets(
         ensure_valid_sheet_name(&sheet_name)?;
         claim_sheet_name(&mut taken, &sheet_name)?;
 
-        let dedupe = keyed_extract::<bool>(dedupe_strings.as_ref(), &sheet_name)?.unwrap_or(false);
+        let dedupe = keyed_extract::<bool>(dedupe_strings.as_ref(), &sheet_name, "dedupe_strings")?
+            .unwrap_or(false);
 
-        let sheet_header_row = keyed_extract::<u32>(header_row.as_ref(), &sheet_name)?.unwrap_or(0);
-        let sheet_band = keyed_extract::<String>(banded_rows.as_ref(), &sheet_name)?;
+        let sheet_header_row =
+            keyed_extract::<u32>(header_row.as_ref(), &sheet_name, "header_row")?.unwrap_or(0);
+        let sheet_band = keyed_extract::<String>(banded_rows.as_ref(), &sheet_name, "banded_rows")?;
         let layout = crate::layout::resolve_layout(
             sheet_header_row,
             keyed_get(merge_ranges.as_ref(), &sheet_name)?.as_ref(),
@@ -1783,7 +1836,7 @@ pub fn write_worksheets(
             sheet_band,
             keyed_get(autofilter.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(totals_row.as_ref(), &sheet_name)?.as_ref(),
-            keyed_extract::<String>(totals_label.as_ref(), &sheet_name)?,
+            keyed_extract::<String>(totals_label.as_ref(), &sheet_name, "totals_label")?,
             keyed_format(totals_format.as_ref(), &sheet_name)?.map(|f| f.inner),
             // Workbook-wide, like float_format: cloned per sheet because the
             // layout owns its strings.
@@ -1822,7 +1875,8 @@ pub fn write_worksheets(
             .map(|c| c.resolve(&sheet_name))
             .unwrap_or_default();
 
-        let sheet_uniform = keyed_extract::<f64>(column_width.as_ref(), &sheet_name)?;
+        let sheet_uniform =
+            keyed_extract::<f64>(column_width.as_ref(), &sheet_name, "column_width")?;
         let sheet_spec: Option<Bound<'_, PyAny>> = keyed_get(column_widths.as_ref(), &sheet_name)?;
 
         let sheet_col_fmts: Option<Bound<'_, PyAny>> =
@@ -1849,7 +1903,7 @@ pub fn write_worksheets(
             &layout,
             sheet_urls.as_ref(),
             keyed_get(formula_columns.as_ref(), &sheet_name)?.as_ref(),
-            keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name)?.as_ref(),
+            keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name, "columns")?.as_ref(),
             py,
         )?;
         crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
@@ -1912,7 +1966,7 @@ pub fn write_worksheets(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = 0, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, buttons = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None, vba_project = None))]
+#[pyo3(signature = (records, file_name, sheet_name = None, password = None, freeze_row = None, freeze_col = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = false, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, buttons = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None, vba_project = None))]
 pub fn write_worksheet(
     py: Python,
     records: WorksheetData,
@@ -1931,7 +1985,7 @@ pub fn write_worksheet(
     column_formats: Option<Bound<'_, PyAny>>,
     header_format: Option<Bound<'_, crate::format::Format>>,
     dedupe_strings: bool,
-    header_row: u32,
+    header_row: Option<Bound<'_, PyAny>>,
     merge_ranges: Option<Bound<'_, PyAny>>,
     row_heights: Option<Bound<'_, PyAny>>,
     row_formats: Option<Bound<'_, PyAny>>,
@@ -1974,6 +2028,11 @@ pub fn write_worksheet(
     let freeze_col: Option<u16> = freeze_col
         .map(|v| crate::options::extract_as(&v, "freeze_col", "write_worksheet"))
         .transpose()?;
+    let header_row: u32 = header_row
+        .filter(|v| !v.is_none())
+        .map(|v| crate::options::extract_as(&v, "header_row", "write_worksheet"))
+        .transpose()?
+        .unwrap_or(0);
     let layout = crate::layout::resolve_layout(
         header_row,
         merge_ranges.as_ref(),

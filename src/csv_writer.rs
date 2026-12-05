@@ -441,6 +441,9 @@ fn write_csv_rows(
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
         let polars = crate::utils::is_polars_frame(bound)?;
+        if polars {
+            crate::utils::refuse_polars_far_years(bound, &positions)?;
+        }
         let series: Vec<Bound<'_, PyAny>> = positions
             .iter()
             .map(|&i| {

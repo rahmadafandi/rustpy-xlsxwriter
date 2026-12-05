@@ -373,7 +373,10 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
                 )))
             }
         };
-        let values: Vec<Bound<'_, PyAny>> = thresholds.try_iter()?.collect::<PyResult<_>>()?;
+        let values: Vec<Bound<'_, PyAny>> = thresholds
+            .try_iter()
+            .map_err(wrong_type)?
+            .collect::<PyResult<_>>()?;
         if values.len() != count - 1 {
             return Err(value_err(format!(
                 "conditional_formats: {name} has {count} icons, so it takes {} thresholds, \
@@ -388,6 +391,7 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
         for value in &values {
             let icon = if value_type == ConditionalFormatType::Formula {
                 let text: String = value.extract().map_err(wrong_type)?;
+                crate::formula::check_formula(&text, "conditional_formats")?;
                 ConditionalFormatCustomIcon::new().set_rule(value_type, Formula::new(text))
             } else {
                 if value.extract::<bool>().is_ok() {
@@ -552,6 +556,7 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
         }
         "formula" => {
             let formula: String = need(map, "value", "formula")?;
+            crate::formula::check_formula(&formula, "conditional_formats")?;
             let mut r = ConditionalFormatFormula::new().set_rule(formula.as_str());
             if let Some(f) = fmt {
                 r = r.set_format(f);

@@ -8,7 +8,7 @@ use pyo3::types::{
 };
 use rust_xlsxwriter::{DocProperties, ProtectionOptions, Workbook, Worksheet};
 
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{opt_at, reject_unknown_keys, value_err};
 
 const PROPERTY_KEYS: [&str; 11] = [
     "title",
@@ -64,12 +64,12 @@ pub fn apply_properties(workbook: &mut Workbook, map: Option<&Bound<'_, PyDict>>
         ("hyperlink_base", |p, v| p.set_hyperlink_base(v)),
     ];
     for (key, set) in setters {
-        if let Some(value) = opt::<String>(map, key)? {
+        if let Some(value) = opt_at::<String>(map, key, "properties")? {
             props = set(props, value);
         }
     }
 
-    if let Some(custom) = opt::<Bound<'_, PyDict>>(map, "custom")? {
+    if let Some(custom) = opt_at::<Bound<'_, PyDict>>(map, "custom", "properties")? {
         for (name, value) in custom.iter() {
             let name = crate::options::key_str(&name, "properties['custom']")?;
             if name.is_empty() {
@@ -128,9 +128,14 @@ fn custom_property(
     }
     // datetime before date: a datetime is a date.
     let excel = if let Ok(d) = value.cast::<PyDateTime>() {
-        Some(crate::helpers::py_datetime_to_excel(&property_datetime(
-            d,
-        )?)?)
+        // An aware value next to year 1 or 9999 can leave Python's range in UTC.
+        match property_datetime(d) {
+            Ok(d) => Some(crate::helpers::py_datetime_to_excel(&d)?),
+            Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) => {
+                Some(None)
+            }
+            Err(e) => return Err(e),
+        }
     } else if let Ok(d) = value.cast::<PyDate>() {
         Some(crate::helpers::py_date_to_excel(d)?)
     } else {
@@ -204,7 +209,7 @@ pub fn parse_protection(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<Prot
         ("contents", &mut o.contents),
     ];
     for (key, field) in fields {
-        if let Some(allowed) = opt::<bool>(map, key)? {
+        if let Some(allowed) = opt_at::<bool>(map, key, "protection")? {
             *field = allowed;
         }
     }

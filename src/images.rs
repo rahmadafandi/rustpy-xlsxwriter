@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Image, Worksheet};
 
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{extract_as, opt_at, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 11] = [
@@ -41,7 +41,8 @@ pub struct Placed {
 pub struct Images(Vec<Placed>);
 
 fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
-    reject_unknown_keys(map, &format!("images[{index}]"), &KEYS)?;
+    let at = format!("images[{index}]");
+    reject_unknown_keys(map, &at, &KEYS)?;
 
     let mut image = match (map.get_item("path")?, map.get_item("data")?) {
         (Some(_), Some(_)) => {
@@ -49,8 +50,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
                 "images[{index}]: give 'path' or 'data', not both"
             )))
         }
-        (Some(path), None) => Image::new(path.extract::<std::path::PathBuf>()?),
-        (None, Some(data)) => Image::new_from_buffer(&data.extract::<Vec<u8>>()?),
+        (Some(path), None) => Image::new(extract_as::<std::path::PathBuf>(&path, "path", &at)?),
+        (None, Some(data)) => Image::new_from_buffer(&extract_as::<Vec<u8>>(&data, "data", &at)?),
         (None, None) => {
             return Err(value_err(format!(
                 "images[{index}]: needs 'path' or 'data'"
@@ -63,9 +64,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     // together; the per-axis keys win where they are given. The crate drops a
     // scale of 0 or less, writes NaN into the drawing, and loops for as long
     // as it takes to count the rows a vast one covers.
-    let at = format!("images[{index}]");
     let scale = |key: &str| -> PyResult<Option<f64>> {
-        let s = opt::<f64>(map, key)?;
+        let s = opt_at::<f64>(map, key, &at)?;
         match s {
             Some(v) if !(v.is_finite() && v > 0.0) => Err(value_err(format!(
                 "{at}: '{key}' must be a finite number above 0, not {v}"
@@ -82,23 +82,17 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     if let Some(s) = scale_y {
         image = image.set_scale_height(s);
     }
-    if let Some(v) = map.get_item("alt_text")? {
-        image = image.set_alt_text(v.extract::<String>()?);
+    if let Some(v) = opt_at::<String>(map, "alt_text", &at)? {
+        image = image.set_alt_text(v);
     }
-    if let Some(v) = map.get_item("url")? {
+    if let Some(v) = opt_at::<String>(map, "url", &at)? {
         image = image
-            .set_url(rust_xlsxwriter::Url::new(v.extract::<String>()?))
-            .map_err(xlsx_err)?;
+            .set_url(rust_xlsxwriter::Url::new(v))
+            .map_err(|e| value_err(format!("{at}: {e}")))?;
     }
 
-    let fit_to_cell = match map.get_item("fit_to_cell")? {
-        Some(v) => v.extract()?,
-        None => false,
-    };
-    let keep_aspect_ratio = match map.get_item("keep_aspect_ratio")? {
-        Some(v) => v.extract()?,
-        None => true,
-    };
+    let fit_to_cell = opt_at(map, "fit_to_cell", &at)?.unwrap_or(false);
+    let keep_aspect_ratio = opt_at(map, "keep_aspect_ratio", &at)?.unwrap_or(true);
     if !fit_to_cell && map.get_item("keep_aspect_ratio")?.is_some() {
         return Err(value_err(format!(
             "images[{index}]: 'keep_aspect_ratio' only applies with 'fit_to_cell'"
@@ -163,6 +157,7 @@ impl Images {
         let Some(spec) = spec else {
             return Ok(Images(out));
         };
+        crate::options::refuse_dict(spec, "images")?;
         for (index, item) in spec
             .try_iter()
             .map_err(|_| value_err("images must be a list of dicts".to_string()))?

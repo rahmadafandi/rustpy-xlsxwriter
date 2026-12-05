@@ -316,6 +316,7 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
         }
         "custom" => {
             let formula: String = need(map, "formula", "custom")?;
+            crate::formula::check_formula(&formula, "data_validations")?;
             dv.allow_custom(Formula::new(formula))
         }
         "any" => dv.allow_any_value(),

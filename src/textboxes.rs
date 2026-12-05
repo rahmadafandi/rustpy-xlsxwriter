@@ -9,8 +9,7 @@ use rust_xlsxwriter::{
     ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Worksheet,
 };
 
-use crate::format::parse_color;
-use crate::options::{opt, reject_unknown_keys, value_err};
+use crate::options::{color_at, extract_as, opt_at, reject_unknown_keys, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 15] = [
@@ -39,11 +38,11 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     reject_unknown_keys(map, &at, &KEYS)?;
     let text: String = map
         .get_item("text")?
-        .ok_or_else(|| value_err(format!("{at}: needs 'text'")))?
-        .extract()?;
+        .ok_or_else(|| value_err(format!("{at}: needs 'text'")))
+        .and_then(|v| extract_as(&v, "text", &at))?;
     let color = |key: &str| -> PyResult<Option<rust_xlsxwriter::Color>> {
-        opt::<String>(map, key)?
-            .map(|c| parse_color(&c))
+        opt_at::<String>(map, key, &at)?
+            .map(|c| color_at(&c, &at))
             .transpose()
     };
 
@@ -68,9 +67,12 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
             }
         }
         Some(v) => {
-            let c = parse_color(&v.extract::<String>().map_err(|_| {
-                value_err(format!("{at}: 'border' is a colour, or False for none"))
-            })?)?;
+            let c = color_at(
+                &v.extract::<String>().map_err(|_| {
+                    value_err(format!("{at}: 'border' is a colour, or False for none"))
+                })?,
+                &at,
+            )?;
             format = format.set_line(&ShapeLine::new().set_color(c));
         }
         None => {}
@@ -81,7 +83,7 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     if let Some(c) = color("font_color")? {
         font = font.set_color(c);
     }
-    if let Some(size) = opt::<f64>(map, "font_size")? {
+    if let Some(size) = opt_at::<f64>(map, "font_size", &at)? {
         // Excel's range. The crate writes any other size, and the file opens
         // as damaged.
         if !(1.0..=4000.0).contains(&size) {
@@ -91,16 +93,16 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
         }
         font = font.set_size(size);
     }
-    if opt(map, "bold")?.unwrap_or(false) {
+    if opt_at(map, "bold", &at)?.unwrap_or(false) {
         font = font.set_bold();
     }
-    if opt(map, "italic")?.unwrap_or(false) {
+    if opt_at(map, "italic", &at)?.unwrap_or(false) {
         font = font.set_italic();
     }
     shape = shape.set_font(&font);
 
     let mut options = ShapeText::new();
-    if let Some(a) = opt::<String>(map, "align")? {
+    if let Some(a) = opt_at::<String>(map, "align", &at)? {
         options = options.set_horizontal_alignment(match a.as_str() {
             "left" => ShapeTextHorizontalAlignment::Left,
             "center" => ShapeTextHorizontalAlignment::Center,
@@ -112,7 +114,7 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
             }
         });
     }
-    if let Some(a) = opt::<String>(map, "valign")? {
+    if let Some(a) = opt_at::<String>(map, "valign", &at)? {
         options = options.set_vertical_alignment(match a.as_str() {
             "top" => ShapeTextVerticalAlignment::Top,
             "middle" => ShapeTextVerticalAlignment::Middle,
@@ -126,10 +128,12 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     }
     shape = shape.set_text_options(&options);
 
-    if let Some(url) = opt::<String>(map, "url")? {
-        shape = shape.set_url(url.as_str()).map_err(xlsx_err)?;
+    if let Some(url) = opt_at::<String>(map, "url", &at)? {
+        shape = shape
+            .set_url(url.as_str())
+            .map_err(|e| value_err(format!("{at}: {e}")))?;
     }
-    if let Some(alt) = opt::<String>(map, "alt_text")? {
+    if let Some(alt) = opt_at::<String>(map, "alt_text", &at)? {
         shape = shape.set_alt_text(alt);
     }
     let (row, col) = (
@@ -152,6 +156,7 @@ impl Textboxes {
         let Some(spec) = spec else {
             return Ok(Textboxes(out));
         };
+        crate::options::refuse_dict(spec, "textboxes")?;
         for (index, item) in spec
             .try_iter()
             .map_err(|_| value_err("textboxes must be a list of dicts".to_string()))?

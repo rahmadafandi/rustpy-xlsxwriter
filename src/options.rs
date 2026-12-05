@@ -71,6 +71,23 @@ where
         .transpose()
 }
 
+/// [`crate::format::parse_color`], with the error prefixed by `what`.
+pub fn color_at(s: &str, what: &str) -> PyResult<rust_xlsxwriter::Color> {
+    crate::format::parse_color(s)
+        .map_err(|e| value_err(format!("{what}: {}", crate::data_validation::message(&e))))
+}
+
+/// Refuse one dict where a list of dicts is expected: iterating it would
+/// walk its keys and complain about the first one.
+pub fn refuse_dict(spec: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
+    if spec.is_instance_of::<PyDict>() {
+        return Err(value_err(format!(
+            "{what} must be a list of dicts, not a dict; wrap it in a list"
+        )));
+    }
+    Ok(())
+}
+
 /// A dict key that has to be a string: an option key or a column name.
 pub fn key_str(key: &Bound<'_, PyAny>, what: &str) -> PyResult<String> {
     key.extract().map_err(|_| {

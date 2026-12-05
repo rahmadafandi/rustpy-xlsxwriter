@@ -258,7 +258,7 @@ def write_worksheet(
             part-way leaves the old file untouched.
         sheet_name: Worksheet name (default ``"Sheet1"``).
             Must be ≤ 31 chars (an emoji counts as two); cannot contain
-            ``[ ] : * ? / \\`` or start or end with ``'``.
+            ``[ ] : * ? / \\`` or NUL, or start or end with ``'``.
         password: Optional password for sheet protection. Not encryption:
             the data stays readable, and the protection is easily removed.
         freeze_row: Freeze panes above this row number.
@@ -1098,7 +1098,8 @@ def validate_sheet_name(name: str) -> bool:
     """Check whether *name* is a valid Excel sheet name.
 
     Rules: not empty, ≤ 31 characters counted as Excel does (an emoji counts
-    as two), no ``[ ] : * ? / \\``, and no ``'`` at the start or end. The
+    as two), no ``[ ] : * ? / \\`` or NUL character, and no ``'`` at the start
+    or end. The
     writers raise ``ValueError`` for a name this returns ``False`` for.
 
     Examples:

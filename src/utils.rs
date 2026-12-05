@@ -52,6 +52,22 @@ pub fn refuse_unsupported_data(data: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
+/// Refuse a polars date outside the years 1 to 9999 in the columns at
+/// `positions`, which the column-by-column paths cannot read; see
+/// `_timezones.refuse_polars_far_years`.
+pub fn refuse_polars_far_years(frame: &Bound<'_, PyAny>, positions: &[usize]) -> PyResult<()> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = frame.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("refuse_polars_far_years")?
+            .unbind())
+    })?;
+    helper.call1(py, (frame, positions.to_vec()))?;
+    Ok(())
+}
+
 /// `true` for a frame read the polars way, by `get_column`. A pandas frame
 /// (`_timezones.frame_kind`) never is: it shows its columns as attributes, so
 /// a column named `get_column` would pass the attribute test.

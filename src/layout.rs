@@ -147,11 +147,14 @@ impl SheetLayout {
         merges.sort_by_key(|m| m.0);
         let mut done = 0;
         for (r1, c1, r2, c2, value, fmt) in merges {
-            self.cells.apply(worksheet, done..*r1, self.reps())?;
+            self.cells
+                .apply(worksheet, done..*r1, self.reps(), &self.row_formats)?;
             done = done.max(*r1);
             let blank = Format::new();
             let given = fmt.as_ref();
-            let fmt = given.unwrap_or(&blank);
+            let row_fmt = self.row_format(*r1);
+            // A merge's own format replaces its row's, so the row's goes in.
+            let fmt = crate::helpers::with_row_format(given.unwrap_or(&blank), row_fmt);
             // The crate merges only with a string; any other value replaces
             // it in the first cell, which its row still being open allows in
             // constant-memory mode too.
@@ -160,17 +163,21 @@ impl SheetLayout {
                 _ => "",
             };
             worksheet
-                .merge_range(*r1, *c1, *r2, *c2, text, fmt)
+                .merge_range(*r1, *c1, *r2, *c2, text, &fmt)
                 .map_err(xlsx_err)?;
             if !matches!(
                 value,
                 crate::cells::Value::Text(_) | crate::cells::Value::Blank
             ) {
-                crate::cells::write(worksheet, *r1, *c1, value, given, self.reps())?;
+                crate::cells::write(worksheet, *r1, *c1, value, given, row_fmt, self.reps())?;
             }
         }
-        self.cells
-            .apply(worksheet, done..self.first_data_row(), self.reps())?;
+        self.cells.apply(
+            worksheet,
+            done..self.first_data_row(),
+            self.reps(),
+            &self.row_formats,
+        )?;
         Ok(())
     }
 

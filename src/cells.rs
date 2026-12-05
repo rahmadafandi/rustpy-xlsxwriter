@@ -252,10 +252,20 @@ impl Cells {
         worksheet: &mut Worksheet,
         rows: std::ops::Range<u32>,
         reps: NumReps<'_>,
+        row_formats: &[(u32, Format)],
     ) -> PyResult<()> {
         for c in self.0.iter().filter(|c| rows.contains(&c.row)) {
             let (row, col) = (c.row, c.col);
-            write(worksheet, row, col, &c.value, c.format.as_ref(), reps)?;
+            let row_fmt = row_formats.iter().find(|(r, _)| *r == row).map(|(_, f)| f);
+            write(
+                worksheet,
+                row,
+                col,
+                &c.value,
+                c.format.as_ref(),
+                row_fmt,
+                reps,
+            )?;
             if let Some(text) = &c.note {
                 worksheet
                     .insert_note(row, col, &Note::new(text).add_author_prefix(false))
@@ -286,14 +296,25 @@ impl Cells {
 }
 
 /// Write one value, as a cell in `cells` or the value of a merged range.
+/// `row_fmt` is the row's `row_formats` entry: a cell's own format replaces
+/// the row's, so the row's is merged into it, the cell's properties winning.
 pub fn write(
     worksheet: &mut Worksheet,
     row: u32,
     col: u16,
     value: &Value,
     fmt: Option<&Format>,
+    row_fmt: Option<&Format>,
     reps: NumReps<'_>,
 ) -> PyResult<()> {
+    let merged;
+    let fmt = match (fmt, row_fmt) {
+        (Some(f), Some(r)) => {
+            merged = f.merge(r);
+            Some(&merged)
+        }
+        _ => fmt,
+    };
     match value {
         Value::Text(s) => match fmt {
             Some(f) => worksheet.write_string_with_format(row, col, s, f),
@@ -317,9 +338,10 @@ pub fn write(
             });
             // A given format without a number format, say only alignment,
             // keeps the date one rather than showing the serial number.
-            let fmt = match fmt {
-                Some(f) => f.merge(&default),
-                None => default,
+            let fmt = match (fmt, row_fmt) {
+                (Some(f), _) => f.merge(&default),
+                (None, Some(r)) => default.merge(r),
+                (None, None) => default,
             };
             worksheet.write_datetime_with_format(row, col, dt, &fmt)
         }

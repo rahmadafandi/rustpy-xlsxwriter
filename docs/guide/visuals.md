@@ -34,7 +34,7 @@ before. Two charts anchored to the same cell raise `ValueError`, since only one
 of them could be kept. A sheet with no data rows gets no chart, with a warning.
 
 A scatter chart needs `categories` — they are its x values, not labels — and
-saying so is refused up front rather than after the rows are written.
+leaving them out is refused up front rather than after the rows are written.
 
 ### Styling a series
 
@@ -149,7 +149,8 @@ write_worksheet(rows, "report.xlsx", note_columns={"price": "why"})
 
 Every `price` cell gets the `why` text of its row as a note, and `why` itself
 is not written, unless `columns` names it. A missing, `None` or empty value
-means no note. In a DataFrame the note column must be a text column.
+means no note. In a DataFrame the note column must be a text column. A note
+column that no record and no DataFrame column holds raises `ValueError`.
 
 An image is placed by `row`/`col` rather than by column name, since it floats
 above the grid. Give it a `path` or raw `data` — the second is what a web

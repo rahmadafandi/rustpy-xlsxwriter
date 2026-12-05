@@ -635,7 +635,18 @@ pub fn write_url_or_text(
     val: &str,
     fmt: Option<&Format>,
     text: Option<&str>,
+    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
+    // Without a format the crate gives the link its own style, which would
+    // replace a `row_formats` entry; so the row's goes into that style.
+    let styled;
+    let fmt = match (fmt, row_fmt) {
+        (None, Some(r)) => {
+            styled = Format::new().set_hyperlink().merge(r);
+            Some(&styled)
+        }
+        _ => fmt,
+    };
     // Display text rides on the Url itself rather than a second write, which
     // would overwrite the format the first one applied.
     let link = match text {
