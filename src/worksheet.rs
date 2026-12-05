@@ -21,7 +21,23 @@ use crate::utils::ensure_valid_sheet_name;
 /// string, merge, sparkline, outline level or cell position past what Excel
 /// allows. Anything else Excel refuses is a `RuntimeError`.
 pub fn xlsx_err(e: XlsxError) -> PyErr {
-    let message = format!("Excel write error: {e}");
+    let mut message = format!("Excel write error: {e}");
+    // An unnamed table is named Table1, Table2, ... in workbook order, which
+    // a name the caller gave can clash with without being given twice.
+    if let XlsxError::NameReused(name) = &e {
+        // The crate compares names ignoring case.
+        let auto = name.len() > 5
+            && name.is_char_boundary(5)
+            && name[..5].eq_ignore_ascii_case("table")
+            && name[5..].bytes().all(|b| b.is_ascii_digit());
+        if auto {
+            message.push_str(
+                " A table without a 'name' is named Table1, Table2, ... in workbook \
+                 order, so this may be such an automatic name; give the tables names \
+                 that differ from it.",
+            );
+        }
+    }
     match e {
         XlsxError::IoError(ref io) => crate::atomic_file::os_err(io, message),
         XlsxError::TempFileError(..) => PyErr::new::<pyo3::exceptions::PyIOError, _>(message),
@@ -162,6 +178,10 @@ struct ExcelCell<'a> {
     /// datetime is then formatted on the cell, so the merged format never
     /// becomes the column's.
     row_fmt: Option<&'a Format>,
+    /// The column format a datetime column gets: the plain (unbanded) row's,
+    /// so a cell that inherits it, a totals cell say, shows a date even when
+    /// the data rows carry their formats themselves.
+    column_datetime: &'a Format,
     /// General for a number after the column's datetimes; see [`DateCol`].
     /// Merged with the row's format on a `row_formats` row.
     general: &'a Format,
@@ -197,10 +217,18 @@ fn index_mask<'f>(
 impl<'a> ExcelCell<'a> {
     /// Step to column `col`, taking its formats from the row's palette: the
     /// column override (which wins over float_fmt / datetime_fmt), and the
-    /// bold twin for an `index_columns` column, whose datetimes then carry
-    /// their format, since the column's bold one cannot also be a date's.
-    fn select(&mut self, pal: &'a crate::format::RowPalette, col: usize, banding: bool) {
+    /// bold twin for an `index_columns` column, whose datetime column format
+    /// is then bold too.
+    fn select(
+        &mut self,
+        pal: &'a crate::format::RowPalette,
+        plain: &'a crate::format::RowPalette,
+        col: usize,
+        banding: bool,
+    ) {
         let p = pal.for_col(col);
+        let q = plain.for_col(col);
+        self.column_datetime = q.col(col).unwrap_or(&q.datetime);
         self.col = col as u16;
         self.col_override = p.col(col);
         self.text_fmt = p.text.as_ref();
@@ -208,24 +236,24 @@ impl<'a> ExcelCell<'a> {
         self.datetime_fmt = &p.datetime;
         self.time_fmt = &p.time;
         self.general = &p.general;
-        self.per_cell_datetime = banding || !std::ptr::eq(p, pal);
+        self.per_cell_datetime = banding;
     }
 
     fn put_datetime(&mut self, excel_dt: &rust_xlsxwriter::ExcelDateTime) -> PyResult<()> {
         self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.datetime_fmt);
         let state = &mut self.date_cols[self.col as usize];
+        if *state == DateCol::Fresh {
+            *state = DateCol::Dates;
+            self.worksheet
+                .set_column_format(self.col, self.column_datetime)
+                .map_err(xlsx_err)?;
+        }
         if self.per_cell_datetime || self.row_fmt.is_some() || *state == DateCol::Numbers {
             self.worksheet
                 .write_datetime_with_format(self.row, self.col, excel_dt, fmt)
                 .map_err(xlsx_err)?;
             return Ok(());
-        }
-        if *state == DateCol::Fresh {
-            *state = DateCol::Dates;
-            self.worksheet
-                .set_column_format(self.col, fmt)
-                .map_err(xlsx_err)?;
         }
         self.worksheet
             .write_datetime(self.row, self.col, excel_dt)
@@ -436,6 +464,16 @@ fn write_worksheet_content(
         .map(|s| s.as_str())
         .unwrap_or("yyyy-mm-ddThh:mm:ss");
     let datetime_fmt = Format::new().set_num_format(dt_fmt_str);
+    // Before any row is written, so a bad value costs no export.
+    if freeze_row.is_some_and(|r| r > LAST_ROW) || freeze_col.is_some_and(|c| c as usize > LAST_COL)
+    {
+        return Err(crate::options::value_err(format!(
+            "freeze panes at row {}, column {} are past Excel's last row {LAST_ROW} or column \
+             {LAST_COL}",
+            freeze_row.unwrap_or(0),
+            freeze_col.unwrap_or(0)
+        )));
+    }
     let bold_fmt = Format::new().set_bold();
     let mut final_headers: Vec<String> = Vec::new();
     // Number of data rows written, needed for the autofilter range.
@@ -569,6 +607,7 @@ fn write_worksheet_content(
                         header_format.map(|h| &h.inner),
                         layout.row_format(layout.header_row),
                     )?;
+                    layout.check_totals_label(&final_headers)?;
 
                     let mut current_row: u32 = layout.first_data_row();
                     let mut formats_set = false;
@@ -618,12 +657,10 @@ fn write_worksheet_content(
                         if !formats_set {
                             // Auto datetime column formats first…
                             crate::arrow_writer::set_datetime_column_formats(
-                                worksheet,
-                                &batch,
-                                &datetime_fmt,
+                                worksheet, &batch, &plain,
                             )?;
                             // …then explicit column_formats override them (and any other cols).
-                            crate::format::apply_column_formats(worksheet, &col_formats)?;
+                            crate::format::apply_column_formats(worksheet, &plain)?;
                             formats_set = true;
                         }
 
@@ -808,6 +845,7 @@ fn write_worksheet_content(
                         header_format.map(|h| &h.inner),
                         layout.row_format(layout.header_row),
                     )?;
+                    layout.check_totals_label(&headers)?;
                     col_types.resize(headers.len(), ColType::Unknown);
                     date_cols.resize(headers.len(), DateCol::Fresh);
                     final_headers = headers.clone();
@@ -821,14 +859,15 @@ fn write_worksheet_content(
                     // Apply set_column_format BEFORE writing data rows (constant memory mode).
                     let col_formats =
                         crate::format::resolve_column_formats(column_formats, &final_headers, py)?;
-                    crate::format::apply_column_formats(worksheet, &col_formats)?;
-                    palettes = Some(crate::format::build_palettes(
+                    let built = crate::format::build_palettes(
                         &col_formats,
                         float_fmt.as_ref(),
                         &datetime_fmt,
                         layout.band_color.as_deref(),
                         index_mask(index_columns, &final_headers, &bold_fmt),
-                    )?);
+                    )?;
+                    crate::format::apply_column_formats(worksheet, &built.0)?;
+                    palettes = Some(built);
                     url_cols =
                         crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
                     note_targets =
@@ -884,6 +923,7 @@ fn write_worksheet_content(
                     big_ints: &layout.big_ints,
                     unfilterable: &layout.unfilterable,
                     row_fmt: layout.row_format(row_u32),
+                    column_datetime: &plain.datetime,
                     general: &pal.general,
                 };
 
@@ -928,7 +968,7 @@ fn write_worksheet_content(
                     }
                     let cached = col_types.get(col).copied().unwrap_or(ColType::Unknown);
 
-                    sink.select(pal, col, banding);
+                    sink.select(pal, plain, col, banding);
                     let url_col = url_cols.get(col).copied().unwrap_or_default();
                     sink.is_url = url_col.link;
                     // Display text lives in another column of this same row,
@@ -954,7 +994,7 @@ fn write_worksheet_content(
                 // banding the cell would be blank anyway, so it is skipped.
                 if fill_gaps {
                     for col in (0..n_data_cols).filter(|&c| !filled[c]) {
-                        sink.select(pal, col, banding);
+                        sink.select(pal, plain, col, banding);
                         sink.is_url = false;
                         sink.write_none()?;
                     }
@@ -1076,29 +1116,21 @@ fn write_worksheet_content(
         .apply(worksheet, &final_headers, layout.header_row, data_rows, py)?;
     if layout.table.is_some() {
         layout.apply_table(worksheet, &final_headers, data_rows)?;
-        // add_table rewrites the header cells without their formats.
+        // add_table rewrites the header cells without their formats. The
+        // column formats are in place already, so no index_columns again.
         write_all_headers(
             worksheet,
             layout.header_row,
             &final_headers,
             bold_headers,
             &bold_fmt,
-            index_columns,
+            None,
             header_format.map(|h| &h.inner),
             layout.row_format(layout.header_row),
         )?;
     }
     layout.apply_totals(worksheet, &final_headers, data_rows, py)?;
 
-    if freeze_row.is_some_and(|r| r > LAST_ROW) || freeze_col.is_some_and(|c| c as usize > LAST_COL)
-    {
-        return Err(crate::options::value_err(format!(
-            "freeze panes at row {}, column {} are past Excel's last row {LAST_ROW} or column \
-             {LAST_COL}",
-            freeze_row.unwrap_or(0),
-            freeze_col.unwrap_or(0)
-        )));
-    }
     if freeze_row.is_some() || freeze_col.is_some() {
         worksheet
             .set_freeze_panes(freeze_row.unwrap_or(0), freeze_col.unwrap_or(0))
@@ -1360,7 +1392,7 @@ where
                         time_fmt: &pal.time,
                         col_override,
                         date_cols: &mut *date_cols,
-                        per_cell_datetime: banding || index_col,
+                        per_cell_datetime: banding,
                         headers,
                         record: None,
                         reps: layout.reps(),
@@ -1369,6 +1401,10 @@ where
                         big_ints: &layout.big_ints,
                         unfilterable: &layout.unfilterable,
                         row_fmt,
+                        column_datetime: {
+                            let q = plain.for_col(col_idx);
+                            q.col(col_idx).unwrap_or(&q.datetime)
+                        },
                         general: &pal.general,
                     };
                     classify_and_write(&item, &mut sink)?;
@@ -1402,7 +1438,15 @@ pub fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
         crate::arrow_writer::DURATION_ADVICE
     } else if text.starts_with("period") {
         crate::arrow_writer::PERIOD_ADVICE
-    } else if text.starts_with("interval") {
+    } else if text.starts_with("interval")
+        // Bytes and nested values, which the Arrow path refuses too: polars
+        // `Binary`, `List(..)`, `Struct(..)`, `Array(..)` and pandas'
+        // ArrowDtype forms.
+        || text == "Binary"
+        || ["List(", "Struct(", "Array(", "binary", "large_binary", "list<", "large_list<", "struct<", "fixed_size_list<"]
+            .iter()
+            .any(|p| text.starts_with(p))
+    {
         crate::arrow_writer::CONVERT_ADVICE
     } else {
         return Ok(());
@@ -1488,6 +1532,17 @@ where
     let dtypes = df.getattr(py, "dtypes")?;
     let dtypes_list: Vec<Bound<'_, PyAny>> =
         dtypes.bind(py).try_iter()?.collect::<Result<Vec<_>, _>>()?;
+    // A note column must be text, as the Arrow path requires.
+    for source in layout.note_columns.sources() {
+        if let Some(pos) = all_headers.iter().position(|h| h == source) {
+            if classify_dtype(&dtypes_list[pos])? != ScalarKind::Other {
+                return Err(crate::options::value_err(format!(
+                    "note_columns: '{source}' must be a text column, not {}; cast it to str first",
+                    dtypes_list[pos]
+                )));
+            }
+        }
+    }
 
     write_all_headers(
         worksheet,
@@ -1499,6 +1554,8 @@ where
         header_format.map(|h| &h.inner),
         layout.row_format(layout.header_row),
     )?;
+
+    layout.check_totals_label(final_headers)?;
 
     // The length is known up front, so a frame too long for the sheet is
     // refused before any column is converted or any row written.
@@ -1522,6 +1579,16 @@ where
 
     *data_rows = nrows as u32;
 
+    let col_formats: Vec<Option<crate::format::Format>> =
+        crate::format::resolve_column_formats(column_formats, final_headers, py)?;
+    let (plain, banded) = crate::format::build_palettes(
+        &col_formats,
+        float_fmt,
+        datetime_fmt,
+        layout.band_color.as_deref(),
+        index_mask(index_columns, final_headers, bold_fmt),
+    )?;
+
     // Auto datetime column formats first, then explicit column_formats
     // override (constant memory: BEFORE writing data rows).
     for (col_idx, (kind, (frame_idx, _))) in col_kinds.iter().zip(&picked).enumerate() {
@@ -1532,22 +1599,14 @@ where
         }
         // A polars Time column's cells carry the time format; the datetime
         // one would only show its header and empty cells as dates.
+        // Bold for an `index_columns` column, so a totals cell keeps both.
         if *kind == ScalarKind::Temporal && dtypes_list[*frame_idx].to_string() != "Time" {
             worksheet
-                .set_column_format(col_idx as u16, datetime_fmt)
+                .set_column_format(col_idx as u16, &plain.for_col(col_idx).datetime)
                 .map_err(xlsx_err)?;
         }
     }
-    let col_formats: Vec<Option<crate::format::Format>> =
-        crate::format::resolve_column_formats(column_formats, final_headers, py)?;
-    crate::format::apply_column_formats(worksheet, &col_formats)?;
-    let (plain, banded) = crate::format::build_palettes(
-        &col_formats,
-        float_fmt,
-        datetime_fmt,
-        layout.band_color.as_deref(),
-        index_mask(index_columns, final_headers, bold_fmt),
-    )?;
+    crate::format::apply_column_formats(worksheet, &plain)?;
 
     let url_cols = crate::helpers::resolve_url_columns(url_columns, final_headers, py)?;
 
@@ -1609,7 +1668,7 @@ where
             column(pos.expect("checked by select_indices"))?.call_method0(to_list_method)?;
         for (row, text) in texts.try_iter()?.enumerate() {
             let row = layout.first_data_row() + row as u32;
-            crate::notes::insert_py(worksheet, row, col, &text?)?;
+            crate::notes::insert_text_py(worksheet, row, col, &text?, source)?;
         }
     }
     Ok(())
@@ -1771,7 +1830,7 @@ pub fn write_worksheets(
     sparklines: Option<Bound<'_, pyo3::types::PyDict>>,
     charts: Option<Bound<'_, pyo3::types::PyDict>>,
     columns: Option<Bound<'_, pyo3::types::PyDict>>,
-    compression_level: Option<i64>,
+    compression_level: Option<Bound<'_, PyAny>>,
     properties: Option<Bound<'_, pyo3::types::PyDict>>,
     protection: Option<Bound<'_, pyo3::types::PyDict>>,
     defined_names: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -1786,7 +1845,7 @@ pub fn write_worksheets(
         vba_project.is_some(),
     )?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
-    crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
+    crate::helpers::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     let mut chartsheets = crate::charts::parse_chartsheets(chartsheets.as_ref())?;
@@ -2043,7 +2102,7 @@ pub fn write_worksheet(
     sparklines: Option<Bound<'_, PyAny>>,
     charts: Option<Bound<'_, PyAny>>,
     columns: Option<Vec<String>>,
-    compression_level: Option<i64>,
+    compression_level: Option<Bound<'_, PyAny>>,
     properties: Option<Bound<'_, pyo3::types::PyDict>>,
     protection: Option<Bound<'_, pyo3::types::PyDict>>,
     defined_names: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -2094,7 +2153,7 @@ pub fn write_worksheet(
     let mut workbook = crate::helpers::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
-    crate::helpers::apply_compression_level(&mut workbook, compression_level)?;
+    crate::helpers::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     // Tables and filter criteria need the buffered writer; see

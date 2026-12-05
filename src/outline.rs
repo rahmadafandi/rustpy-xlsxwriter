@@ -87,9 +87,11 @@ fn group_err(e: XlsxError) -> PyErr {
         XlsxError::MaxGroupLevelExceeded => {
             value_err("outline: groups nest more than 7 deep, Excel's limit".to_string())
         }
-        XlsxError::RowColumnLimitError => {
-            value_err("outline: a group reaches past Excel's last row or column".to_string())
-        }
+        XlsxError::RowColumnLimitError => value_err(
+            "outline: a group reaches past Excel's last row or column, or a collapsed \
+                 group ends on it, leaving no row or column after it for the collapse marker"
+                .to_string(),
+        ),
         e => xlsx_err(e),
     }
 }

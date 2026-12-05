@@ -165,7 +165,36 @@ impl CsvSink {
                 Ok(())
             }
             CsvSink::Writer(write) => {
-                write.call1(py, (pyo3::types::PyBytes::new(py, output),))?;
+                // Only a raw file object (unbuffered, a non-blocking pipe) may
+                // take fewer bytes than given; it returns the count, or None
+                // when it would block. Any other writer takes everything or
+                // raises, whatever it returns.
+                let raw = py.import("io")?.getattr("RawIOBase")?;
+                let is_raw = write
+                    .bind(py)
+                    .getattr("__self__")
+                    .is_ok_and(|o| o.is_instance(&raw).unwrap_or(false));
+                let mut rest = output;
+                loop {
+                    let n = write.call1(py, (pyo3::types::PyBytes::new(py, rest),))?;
+                    if !is_raw {
+                        break;
+                    }
+                    let Ok(n) = n.extract::<usize>(py) else {
+                        return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
+                            "the target's write() could not take the CSV without blocking",
+                        ));
+                    };
+                    if n == 0 {
+                        return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
+                            "the target's write() took none of the CSV",
+                        ));
+                    }
+                    rest = &rest[n.min(rest.len())..];
+                    if rest.is_empty() {
+                        break;
+                    }
+                }
                 Ok(())
             }
         }

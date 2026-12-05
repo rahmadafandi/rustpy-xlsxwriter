@@ -333,3 +333,50 @@ def test_aware_arrow_dtype_column_writes_its_wall_clock():
     for c in (col, pd.Categorical(col)):
         got = _first_column(pd.DataFrame({"t": c}))
         assert got[0] == dt.datetime(2024, 1, 1, 19)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [dt.datetime(2024, 2, 1), 7],
+        [dt.date(2024, 2, 1), 7],
+        [dt.datetime(2024, 2, 1), "x"],
+        [dt.time(1, 2), 5],
+    ],
+)
+def test_a_number_or_text_after_a_temporal_value_is_not_converted(values):
+    import io
+
+    import openpyxl
+    import pandas as pd
+
+    from rustpy_xlsxwriter import write_csv
+
+    frame = pd.DataFrame({"a": pd.Series(values, dtype=object)})
+    buf = io.BytesIO()
+    write_worksheet(frame, buf)
+    ws = openpyxl.load_workbook(buf).active
+    assert ws["A3"].value in (7, 5, "x")
+    out = io.BytesIO()
+    write_csv(frame, out)
+    assert out.getvalue().split(b"\n")[2] in (b"7", b"5", b"x")
+
+
+def test_a_bool_among_floats_and_uuids_in_object_columns_are_written_as_given():
+    import uuid
+
+    import openpyxl
+    import pandas as pd
+
+    frame = pd.DataFrame({"x": pd.Series([0.5, True, False], dtype=object)})
+    out = io.BytesIO()
+    write_csv(frame, out)
+    assert out.getvalue() == b"x\n0.5\ntrue\nfalse\n"
+    buf = io.BytesIO()
+    write_worksheet(frame, buf)
+    assert openpyxl.load_workbook(buf).active["A3"].value is True
+
+    frame = pd.DataFrame({"u": [uuid.UUID(int=1)] * 2})
+    out = io.BytesIO()
+    write_csv(frame, out)
+    assert out.getvalue().split(b"\n")[1] == b"00000000-0000-0000-0000-000000000001"

@@ -427,7 +427,10 @@ impl RowPalette {
     /// columns: each column's own, or the row's band and row format.
     pub fn formula_fmts(&self, first: usize, count: usize) -> Vec<Option<&XlsxFormat>> {
         (first..first + count)
-            .map(|c| self.col(c).or(self.text.as_ref()))
+            .map(|c| {
+                let p = self.for_col(c);
+                p.col(c).or(p.text.as_ref())
+            })
             .collect()
     }
 
@@ -532,14 +535,16 @@ pub fn col_override(col_formats: &[Option<Format>], idx: usize) -> Option<&XlsxF
 
 /// Apply resolved per-column formats to the worksheet via `set_column_format`.
 /// Must be called BEFORE data rows are written (constant-memory mode).
+/// Taken from the plain palette, so an `index_columns` column's format has
+/// bold merged in.
 pub fn apply_column_formats(
     worksheet: &mut rust_xlsxwriter::Worksheet,
-    col_formats: &[Option<Format>],
+    plain: &RowPalette,
 ) -> PyResult<()> {
-    for (col, fmt) in col_formats.iter().enumerate() {
-        if let Some(f) = fmt {
+    for col in 0..plain.cols.len() {
+        if let Some(f) = plain.for_col(col).col(col) {
             worksheet
-                .set_column_format(col as u16, &f.inner)
+                .set_column_format(col as u16, f)
                 .map_err(crate::worksheet::xlsx_err)?;
         }
     }

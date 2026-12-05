@@ -237,6 +237,29 @@ pub fn insert_text(worksheet: &mut Worksheet, row: u32, col: u16, text: &str) ->
     Ok(())
 }
 
+/// [`insert_py`] for a DataFrame's note column, which must be text: a value
+/// that is neither text nor missing is refused, as the Arrow path refuses a
+/// column that is not text.
+pub fn insert_text_py(
+    worksheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    value: &Bound<'_, PyAny>,
+    source: &str,
+) -> PyResult<()> {
+    if !value.is_instance_of::<pyo3::types::PyString>()
+        && !value.is_none()
+        && !value.extract::<f64>().is_ok_and(f64::is_nan)
+        && !crate::helpers::is_pandas_missing(value)?
+    {
+        return Err(value_err(format!(
+            "note_columns: '{source}' must be a text column, but holds {}; cast it to str first",
+            value.repr()?
+        )));
+    }
+    insert_py(worksheet, row, col, value)
+}
+
 /// A Python value as note text: `None` and NaN mean no note, anything else
 /// is its `str()`.
 pub fn insert_py(

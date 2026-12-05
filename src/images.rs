@@ -44,20 +44,25 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     let at = format!("images[{index}]");
     reject_unknown_keys(map, &at, &KEYS)?;
 
+    let mut source = "its data".to_string();
     let mut image = match (map.get_item("path")?, map.get_item("data")?) {
         (Some(_), Some(_)) => {
             return Err(value_err(format!(
                 "images[{index}]: give 'path' or 'data', not both"
             )))
         }
-        (Some(path), None) => Image::new(path.extract::<std::path::PathBuf>().map_err(|_| {
-            value_err(format!(
-                "{at}: 'path' must be a str or os.PathLike, not {}",
-                path.get_type()
-                    .name()
-                    .map_or_else(|_| "?".into(), |n| n.to_string())
-            ))
-        })?),
+        (Some(path), None) => {
+            let path = path.extract::<std::path::PathBuf>().map_err(|_| {
+                value_err(format!(
+                    "{at}: 'path' must be a str or os.PathLike, not {}",
+                    path.get_type()
+                        .name()
+                        .map_or_else(|_| "?".into(), |n| n.to_string())
+                ))
+            })?;
+            source = format!("'{}'", path.display());
+            Image::new(path)
+        }
         (None, Some(data)) => Image::new_from_buffer(&extract_as::<Vec<u8>>(&data, "data", &at)?),
         (None, None) => {
             return Err(value_err(format!(
@@ -65,7 +70,17 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
             )))
         }
     }
-    .map_err(xlsx_err)?;
+    // Which image, and from where: the crate's message names neither.
+    .map_err(|e| match e {
+        rust_xlsxwriter::XlsxError::IoError(io) => {
+            crate::atomic_file::os_err(&io, format!("{at}: cannot read {source}: {io}"))
+        }
+        rust_xlsxwriter::XlsxError::UnknownImageType
+        | rust_xlsxwriter::XlsxError::ImageDimensionError => {
+            value_err(format!("{at}: cannot use {source}: {e}"))
+        }
+        e => xlsx_err(e),
+    })?;
 
     // `scale` is the shorthand for the common case of resizing both axes
     // together; the per-axis keys win where they are given. The crate drops a

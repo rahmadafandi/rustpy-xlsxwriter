@@ -386,6 +386,21 @@ name it Column1 and the header cell would no longer match"
     /// Write the totals row below the data. Skipped when there is no data,
     /// since a formula over an empty range (`=SUM(B2:B1)`) is not valid; a
     /// table always has a row to total.
+    /// Refuse `totals_label` beside a total in the first column, which it
+    /// would overwrite, once the headers are known and before any row is
+    /// written.
+    pub fn check_totals_label(&self, headers: &[String]) -> PyResult<()> {
+        let first = headers.first();
+        if self.totals_label.is_some() && self.totals.iter().any(|(name, _)| Some(name) == first) {
+            return Err(value_err(
+                "totals_label would overwrite the totals formula in the first column; \
+drop one of them or move the aggregate to another column"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn apply_totals(
         &self,
         worksheet: &mut Worksheet,

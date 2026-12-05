@@ -123,10 +123,20 @@ def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
             return frame
     # ``pl.col`` (also behind ``get_column`` and ``Series.dt``) reads a name like ``^x.*$``
     # as a regex, so convert each column under a plain alias.
-    return frame.with_columns(
-        frame.to_series(i).alias("_").dt.replace_time_zone(None).alias(frame.columns[i])
-        for i in positions
-    )
+    columns = []
+    for i in positions:
+        try:
+            columns.append(
+                frame.to_series(i).alias("_").dt.replace_time_zone(None).alias(frame.columns[i])
+            )
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as exc:  # polars aborts with a PanicException on some values
+            raise ValueError(
+                f"column '{frame.columns[i]}' holds a datetime whose local time cannot be "
+                f"worked out: {exc}"
+            ) from None
+    return frame.with_columns(columns)
 
 
 def _dictionary_values(dtype: Any) -> Any:
@@ -239,10 +249,13 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
     - An aware value in a naive timestamp field is converted to UTC, and a
       naive value in an aware field is labelled UTC.
     - An aware ``time`` loses its offset.
+    - A number or a text is converted to the field's type, so ``7`` after a
+      datetime would be written as a moment in 1970.
+    - A bool in a number field becomes 1 or 0.
 
     The writer passes ``(position, kind)`` for the date (``"date"``), naive
-    and aware timestamp (``"naive"``, ``"aware"``) and time (``"time"``)
-    fields in the export; only the object columns among them, and category
+    and aware timestamp (``"naive"``, ``"aware"``), time (``"time"``) and
+    number (``"number"``) fields in the export; only the object columns among them, and category
     columns with object categories, are read. Returns the first column
     position, the value, and whether to refuse it: a naive year below 0 or
     past 9999 has no output, and the column-by-column writer handles the rest
@@ -255,30 +268,55 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
 
     import numpy as np
 
+    import pandas as pd
+
+    # Once for the frame: only object columns and categories are read.
+    readable = [d == object or isinstance(d, pd.CategoricalDtype) for d in frame.dtypes]
     for i, kind in fields:
+        if not readable[i]:
+            continue
         column = frame.iloc[:, i]
         categories = getattr(column.dtype, "categories", None)
         if categories is not None:
             column = categories
         if column.dtype != object:
             continue
+        if kind == "number":
+            # Only a bool is converted silently; an int among floats is
+            # widened, which is kept. pandas tells a column with no bool
+            # apart in C, so only a mixed one is walked.
+            if pd.api.types.infer_dtype(column, skipna=True) not in ("mixed", "mixed-integer"):
+                continue
+            for value in column:
+                if isinstance(value, (bool, np.bool_)):
+                    return i, value, False
+            continue
         for value in column:
+            if value is None or type(value).__name__ in ("NAType", "NaTType"):
+                continue
+            if isinstance(value, float) and value != value:  # NaN, a missing value
+                continue
             if isinstance(value, dt.datetime):
                 year = value.year
-                if not isinstance(year, int):  # NaT
-                    continue
                 aware = value.tzinfo is not None
                 if not 1 <= year <= 9999:
                     return i, value, not aware and not 0 <= year <= 9999
-                if kind == "date" or aware != (kind == "aware"):
+                if kind in ("date", "time") or aware != (kind == "aware"):
                     return i, value, False
             elif isinstance(value, dt.time):
-                if value.tzinfo is not None:
+                if kind != "time" or value.tzinfo is not None:
                     return i, value, False
             elif isinstance(value, np.datetime64):
-                if np.datetime_data(value.dtype)[1] != 1:
+                if np.isnat(value):
+                    continue
+                if kind == "time" or np.datetime_data(value.dtype)[1] != 1:
                     return i, value, False
-            elif kind != "date" and isinstance(value, dt.date):
+            elif isinstance(value, dt.date):
+                if kind != "date":
+                    return i, value, False
+            else:
+                # A number or a text, which pyarrow would convert to the
+                # field's type: 7 in a timestamp column becomes 1970.
                 return i, value, False
     return None
 
@@ -301,10 +339,22 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
             continue
         # Renamed: a name like ``^d.*$`` would be read as a regex.
         column = frame.to_series(i).alias("_")
-        years = [column.dt.year()]
-        if getattr(dtypes[i], "time_zone", None) is not None:
-            years.append(column.dt.convert_time_zone("UTC").dt.year())
-        if any(y.min() is not None and (y.min() < 1 or y.max() > 9999) for y in years):
+        try:
+            years = [column.dt.year()]
+            if getattr(dtypes[i], "time_zone", None) is not None:
+                years.append(column.dt.convert_time_zone("UTC").dt.year())
+            # A value past chrono's range has a null year, or (polars 1.19)
+            # aborts the call.
+            nulls = column.null_count()
+            far = any(
+                y.null_count() > nulls or (y.min() is not None and (y.min() < 1 or y.max() > 9999))
+                for y in years
+            )
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            far = True
+        if far:
             raise ValueError(
                 f"column '{names[i]}' holds a date outside the years 1 to 9999. This frame "
                 "is written column by column, because another column (such as a polars "

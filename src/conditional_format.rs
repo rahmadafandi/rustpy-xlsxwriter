@@ -265,6 +265,14 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
 fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
     let criteria: String = need(map, "criteria", "text")?;
     let value: String = need(map, "value", "text")?;
+    // It goes into the rule's formula as a text constant, which Excel limits.
+    let units = value.encode_utf16().count();
+    if units > 255 {
+        return Err(value_err(format!(
+            "conditional_formats: a 'text' rule's value is {units} characters long, past \
+             the 255 Excel allows in a formula"
+        )));
+    }
     Ok(match criteria.as_str() {
         "contains" => ConditionalFormatTextRule::Contains(value),
         "does_not_contain" => ConditionalFormatTextRule::DoesNotContain(value),
@@ -283,6 +291,15 @@ fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
     let criteria = get(map, "criteria")?.unwrap_or_else(|| "top".to_string());
     crate::data_validation::not_bool(map, "value", "conditional_formats")?;
     let n: u16 = get(map, "value")?.unwrap_or(10);
+    if !matches!(
+        criteria.as_str(),
+        "top" | "bottom" | "top_percent" | "bottom_percent"
+    ) {
+        return Err(value_err(format!(
+            "conditional_formats: unknown criteria '{criteria}' for a 'top' rule \
+             (expected top, bottom, top_percent, bottom_percent)"
+        )));
+    }
     // Excel's ranges, which the crate checks only once there are rows.
     let max = if criteria.ends_with("_percent") {
         100

@@ -8,7 +8,6 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rust_xlsxwriter::{Color, Workbook, Worksheet};
 
-use crate::format::parse_color;
 use crate::options::{extract_as, value_err};
 
 const KEYS: [&str; 6] = [
@@ -44,11 +43,10 @@ impl SheetView {
             let name = crate::options::key_str(&key, "sheet_view")?;
             match name.as_str() {
                 "tab_color" => {
-                    view.tab_color = Some(parse_color(&extract_as::<String>(
-                        &value,
-                        &name,
-                        "sheet_view",
-                    )?)?)
+                    view.tab_color = Some(crate::options::color_at(
+                        &extract_as::<String>(&value, &name, "sheet_view")?,
+                        "sheet_view: 'tab_color'",
+                    )?)
                 }
                 "gridlines" => view.gridlines = Some(extract_as(&value, &name, "sheet_view")?),
                 "zoom" => {

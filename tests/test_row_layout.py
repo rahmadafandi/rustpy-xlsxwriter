@@ -732,3 +732,60 @@ def test_index_columns_stay_bold(tmp_path, kwargs):
         ws = openpyxl.load_workbook(path).active
         assert all(ws[c].font.b for c in ("A2", "B2", "C2", "A3", "B3", "C3"))
         assert ws["C2"].is_date
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_an_index_date_column_keeps_bold_and_date_on_totals(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"d": datetime.datetime(2024, 1, 1)}, {"d": datetime.datetime(2024, 1, 5)}]
+    path = tmp_path / "t.xlsx"
+    write_worksheet(pd.DataFrame(rows) if arrow else rows, str(path), index_columns=["d"], totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].number_format == ws["A2"].number_format and ws["A4"].font.b
+    assert ws["A2"].is_date and ws["A2"].font.b
+
+
+def test_an_index_formula_column_stays_bold_on_band_rows(tmp_path):
+    path = tmp_path / "f.xlsx"
+    write_worksheet(
+        [{"a": 1}, {"a": 2}, {"a": 3}],
+        str(path),
+        index_columns=["a", "t"],
+        formula_columns={"t": "=A{row}*2"},
+        banded_rows=BAND,
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"B{i}"].font.b for i in (2, 3, 4)] == [True] * 3
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_index_columns_with_a_table_keep_date_formats(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"n": 1, "d": datetime.date(2020, 1, 1)}, {"n": 2, "d": datetime.date(2020, 1, 2)}]
+    data = pd.DataFrame(rows).astype({"d": "datetime64[s]"}) if arrow else rows
+    path = tmp_path / "t.xlsx"
+    write_worksheet(data, str(path), index_columns=["d"], table=True, totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B2"].is_date and ws["B2"].font.b
+    assert ws["B4"].number_format == ws["B2"].number_format and ws["B4"].font.b
+
+
+def test_totals_keep_dates_on_banded_and_index_formatted_columns(tmp_path):
+    rows = [{"n": 1.5, "d": datetime.date(2020, 1, 1)}, {"n": 2.5, "d": datetime.date(2020, 1, 2)}]
+    path = tmp_path / "b.xlsx"
+    write_worksheet(rows, str(path), banded_rows=BAND, totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B4"].number_format == ws["B2"].number_format
+
+    path = tmp_path / "i.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        index_columns=["n"],
+        column_formats={"n": Format().set_num_format("0.000")},
+        totals_row={"n": "sum"},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].number_format == "0.000" and ws["A4"].font.b

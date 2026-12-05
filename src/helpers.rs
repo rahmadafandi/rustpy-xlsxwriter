@@ -904,18 +904,27 @@ pub fn new_workbook() -> Workbook {
 /// 9% larger, and level 1 took 0.30s for one 70% larger. Level 9 is strictly
 /// worse than the default — 3.8x the time for 0.5% less file — so it is
 /// allowed but never a good idea.
-pub fn apply_compression_level(workbook: &mut Workbook, level: Option<i64>) -> PyResult<()> {
-    let Some(level) = level else {
+pub fn apply_compression_level(
+    workbook: &mut Workbook,
+    level: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let Some(given) = level.filter(|v| !v.is_none()) else {
         return Ok(());
     };
-    if !(1..=9).contains(&level) {
+    // Wider than i64 is out of range too, not an OverflowError.
+    let level = match given.extract::<i64>() {
+        Ok(l) => Some(l),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(given.py()) => None,
+        Err(e) => return Err(e),
+    };
+    if !level.is_some_and(|l| (1..=9).contains(&l)) {
         return Err(crate::options::value_err(format!(
-            "compression_level must be between 1 and 9, not {level}. 1 is the fastest and \
+            "compression_level must be between 1 and 9, not {given}. 1 is the fastest and \
              gives the largest file, 6 is the default, and 9 costs several times the time \
              for a file no smaller."
         )));
     }
-    workbook.set_zip_compression_level(level as u8);
+    workbook.set_zip_compression_level(level.unwrap_or(6) as u8);
     Ok(())
 }
 

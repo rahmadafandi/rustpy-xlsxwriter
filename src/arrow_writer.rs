@@ -123,6 +123,14 @@ fn check_extension(field: &Field) -> PyResult<()> {
     if name == "arrow.json" {
         return Ok(());
     }
+    if name == "arrow.uuid" {
+        return Err(value_err(format!(
+            "column '{}' holds UUIDs, which this Arrow stream carries as 16 raw bytes. \
+             Convert the column to str first (a pandas DataFrame is converted \
+             automatically).",
+            field.name()
+        )));
+    }
     let advice = if name == "pandas.period" {
         PERIOD_ADVICE
     } else {
@@ -145,6 +153,11 @@ fn check_extension(field: &Field) -> PyResult<()> {
 pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> {
     let fields = schema.fields();
     let check = |i: usize| {
+        // A pandas frame's UUIDs go to the column-by-column writer, which
+        // writes their text; see `check_object_timestamps`.
+        if is_uuid(&fields[i]) {
+            return Ok(());
+        }
         check_extension(&fields[i])?;
         classify(fields[i].name(), fields[i].data_type()).map(|_| ())
     };
@@ -152,6 +165,14 @@ pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> 
         Some(ix) => ix.iter().try_for_each(|&i| check(i)),
         None => (0..fields.len()).try_for_each(check),
     }
+}
+
+/// An `arrow.uuid` column: pyarrow exports a pandas column of `uuid.UUID` so.
+fn is_uuid(field: &Field) -> bool {
+    field
+        .metadata()
+        .get("ARROW:extension:name")
+        .is_some_and(|n| n == "arrow.uuid")
 }
 
 /// [`crate::helpers::select_indices`] over the columns of `schema` that hold
@@ -240,7 +261,8 @@ pub fn aware_timestamp_columns(
 /// outside the years 1 to 9999 (from its placeholder year, 1971 or 1972), a
 /// `datetime64` with a unit multiplier, and a value of another kind than the
 /// one pyarrow picked from the column's first value (a datetime in a date
-/// column, naive and aware values mixed, an aware time). A naive year below 0
+/// column, naive and aware values mixed, an aware time, a number or text in
+/// a temporal column, a bool in a number column). A naive year below 0
 /// or past 9999 is refused with `err`, as the object paths refuse it. `Ok(true)` asks the
 /// caller to write the frame column by column instead, which handles the
 /// rest. Only object columns are read, in Python, by
@@ -252,6 +274,18 @@ pub fn check_object_timestamps(
     err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
 ) -> PyResult<bool> {
     let fields = schema.fields();
+    let selected: Vec<usize> = match indices {
+        Some(ix) => ix.to_vec(),
+        None => (0..fields.len()).collect(),
+    };
+    // UUIDs are written as their text by the column-by-column writer, which
+    // only a pandas frame can take.
+    if let Some(&i) = selected.iter().find(|&&i| is_uuid(&fields[i])) {
+        if crate::utils::is_pandas_frame(frame)? {
+            return Ok(true);
+        }
+        check_extension(&fields[i])?;
+    }
     let kind = |i: usize| {
         let dt = match fields[i].data_type() {
             DataType::Dictionary(_, v) => v.as_ref(),
@@ -262,6 +296,7 @@ pub fn check_object_timestamps(
             DataType::Timestamp(_, Some(_)) => Some((i, "aware")),
             DataType::Date32 | DataType::Date64 => Some((i, "date")),
             DataType::Time32(_) | DataType::Time64(_) => Some((i, "time")),
+            dt if dt.is_numeric() => Some((i, "number")),
             _ => None,
         }
     };
@@ -1073,7 +1108,7 @@ fn emit_timestamp_csv(output: &mut Vec<u8>, secs: i64, nanos: u32, aware: bool) 
 pub fn set_datetime_column_formats(
     worksheet: &mut Worksheet,
     batch: &RecordBatch,
-    datetime_fmt: &Format,
+    plain: &crate::format::RowPalette,
 ) -> PyResult<()> {
     for (col_idx, field) in batch.schema().fields().iter().enumerate() {
         // A dictionary column (a pandas categorical of dates) is written
@@ -1086,8 +1121,9 @@ pub fn set_datetime_column_formats(
             dt,
             DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _)
         ) {
+            // Bold for an `index_columns` column, so a totals cell keeps both.
             worksheet
-                .set_column_format(col_idx as u16, datetime_fmt)
+                .set_column_format(col_idx as u16, &plain.for_col(col_idx).datetime)
                 .map_err(xlsx_err)?;
         }
     }

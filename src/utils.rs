@@ -76,10 +76,7 @@ pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
     let wrap = Python::attach(|py| {
         err.is_instance_of::<pyo3::exceptions::PyValueError>(py)
             || err.is_instance_of::<pyo3::exceptions::PyOverflowError>(py)
-            || err
-                .get_type(py)
-                .name()
-                .is_ok_and(|n| n == "PanicException")
+            || err.get_type(py).name().is_ok_and(|n| n == "PanicException")
     });
     if !wrap {
         return err;
@@ -88,6 +85,16 @@ pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
         "column '{column}' could not be read value by value: {}",
         crate::data_validation::message(&err)
     ))
+}
+
+/// `true` for a pandas DataFrame; see `_timezones.frame_kind`.
+pub fn is_pandas_frame(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = data.py();
+    let kind = py
+        .import("rustpy_xlsxwriter._timezones")?
+        .getattr("frame_kind")?
+        .call1((data,))?;
+    kind.eq("pandas")
 }
 
 /// `true` for a frame read the polars way, by `get_column`. A pandas frame

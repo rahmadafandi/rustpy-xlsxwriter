@@ -303,3 +303,88 @@ def test_a_second_save_to_a_buffer_is_refused():
 )
 def test_structured_references_pass_the_formula_check(formula):
     write_worksheet([{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula})
+
+
+def test_an_unknown_top_criteria_is_named_before_the_value():
+    with pytest.raises(ValueError, match="unknown criteria 'middle'"):
+        write_worksheet(
+            [{"a": 1}],
+            io.BytesIO(),
+            conditional_formats={"a": {"type": "top", "criteria": "middle", "value": 5000}},
+        )
+
+
+def test_a_polars_datetime_past_chrono_raises_value_error():
+    import polars as pl
+
+    d = pl.Series("d", [2**62]).cast(pl.Datetime("ms")).dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Jakarta")
+    with pytest.raises(ValueError, match="column 'd'"):
+        write_worksheet(pl.DataFrame([d]), io.BytesIO())
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"compression_level": 2**70},
+        {"conditional_formats": {"a": {"type": "text", "criteria": "contains", "value": "z" * 300}}},
+        {"sheet_view": {"tab_color": "nope"}},
+        {"freeze_row": 2_000_000},
+        {"totals_row": {"a": "sum"}, "totals_label": "Total"},
+    ],
+)
+def test_round10_bad_options_raise_value_error(kwargs):
+    with pytest.raises(ValueError):
+        write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
+
+
+def test_an_image_error_names_the_image_and_path():
+    with pytest.raises(FileNotFoundError, match=r"images\[0\].*nope"):
+        write_worksheet([{"a": 1}], io.BytesIO(), images=[{"path": "/nope/logo.png"}])
+
+
+def test_an_automatic_table_name_clash_says_so():
+    with pytest.raises(ValueError, match="automatic name"):
+        write_worksheets(
+            [("S1", [{"a": 1}]), ("S2", [{"a": 1}])],
+            io.BytesIO(),
+            table={"S1": {"name": "Table2"}, "S2": True},
+        )
+
+
+def test_a_short_write_to_a_raw_file_raises():
+    from rustpy_xlsxwriter import write_csv
+
+    r, w = os.pipe()
+    try:
+        os.set_blocking(w, False)
+        with io.FileIO(w, "wb", closefd=False) as f, pytest.raises(BlockingIOError):
+            write_csv([{"a": "x" * 100}] * 2000, f)
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def test_a_custom_writer_is_written_once_whatever_write_returns():
+    from rustpy_xlsxwriter import write_csv
+
+    class Writer:
+        def __init__(self, ret):
+            self.buf, self.ret = bytearray(), ret
+
+        def write(self, data):
+            self.buf += data
+            return self.ret
+
+    for ret in (True, 0, None, 3):
+        w = Writer(ret)
+        write_csv([{"a": i} for i in range(5)], w)
+        assert bytes(w.buf) == b"a\n0\n1\n2\n3\n4\n"
+
+
+def test_the_automatic_table_name_hint_ignores_case():
+    with pytest.raises(ValueError, match="automatic name"):
+        write_worksheets(
+            [("S1", [{"a": 1}]), ("S2", [{"a": 1}])],
+            io.BytesIO(),
+            table={"S1": True, "S2": {"name": "table1"}},
+        )

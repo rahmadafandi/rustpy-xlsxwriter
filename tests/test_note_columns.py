@@ -124,3 +124,19 @@ def test_a_note_column_in_no_record_raises():
 
     with pytest.raises(ValueError, match="'whyy' is in no record"):
         write_worksheet([{"a": 1, "why": "x"}], io.BytesIO(), note_columns={"a": "whyy"})
+
+
+def test_a_number_note_column_is_refused_on_the_fallback_too():
+    frame = pl.DataFrame(
+        {"a": [1], "n": [5], "o": pl.Series([object()], dtype=pl.Object)}
+    )
+    with pytest.raises(ValueError, match="must be a text column"):
+        write_worksheet(frame, io.BytesIO(), note_columns={"a": "n"})
+
+
+def test_a_bytes_note_column_is_refused_on_the_pandas_fallback():
+    frame = pd.DataFrame(
+        {"a": [1, 2], "n": pd.Series([b"x", b"y"], dtype=object), "m": pd.Series([1, "x"], dtype=object)}
+    )
+    with pytest.raises(ValueError, match="must be a text column"):
+        write_worksheet(frame, io.BytesIO(), note_columns={"a": "n"})

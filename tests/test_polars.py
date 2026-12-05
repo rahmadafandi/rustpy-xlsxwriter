@@ -228,3 +228,11 @@ def test_far_year_checks_on_the_fallback_handle_regex_names_and_utc_years():
     )
     with pytest.raises(ValueError, match="column 's'"):
         write_worksheet(pl.DataFrame([o, s]), io.BytesIO())
+
+
+def test_an_all_null_binary_column_is_refused_on_the_fallback():
+    frame = pl.DataFrame(
+        {"x": pl.Series([None, None], dtype=pl.Binary), "o": pl.Series([object()] * 2, dtype=pl.Object)}
+    )
+    with pytest.raises(ValueError, match="dtype Binary"):
+        write_worksheet(frame, io.BytesIO())
