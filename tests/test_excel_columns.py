@@ -14,6 +14,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, Format, write_csv, write_worksheet, write_worksheets
 
+from conftest import Positional, StubSeries
+
 RECORDS = [
     {"id": 1, "name": "a", "score": 1.5},
     {"id": 2, "name": "b", "score": 2.5},
@@ -26,20 +28,14 @@ def _rows(path, sheet=None):
     return [[c.value for c in row] for row in ws.iter_rows()]
 
 
-class _Series:
-    def __init__(self, values):
-        self._values = values
-
-    def tolist(self):
-        return list(self._values)
-
+_Series = StubSeries
 
 class _Dtype:
     def __init__(self, kind):
         self.kind = kind
 
 
-class _NoArrowFrame:
+class _NoArrowFrame(Positional):
     """Pandas-shaped with no Arrow stream, so the per-column writer runs."""
 
     def __init__(self, data, kinds):
@@ -197,3 +193,12 @@ def test_fastexcel_sheet_columns_override_the_constructor_for_csv(tmp_path):
     path = tmp_path / "out.csv"
     FastExcel(str(path), columns=["id"]).sheet("S", RECORDS, columns=["name"]).save()
     assert path.read_text() == "name\na\nb\n"
+
+
+def test_fastexcel_sheet_columns_accept_a_pandas_index(tmp_path):
+    # An Index has no truth value; sheet() used to test it with ``if value``.
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame(RECORDS)
+    path = str(tmp_path / "c.xlsx")
+    FastExcel(path).sheet("S", df, columns=df.columns[:2]).save()
+    assert _rows(path)[0] == ["id", "name"]

@@ -27,9 +27,76 @@ where
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
     match map.get_item(key)? {
-        Some(v) => Ok(Some(v.extract().map_err(Into::into)?)),
+        Some(v) => Ok(Some(v.extract::<T>().map_err(|e| {
+            let e: PyErr = e.into();
+            // A negative or oversized int is a bad value, not an arithmetic
+            // fault, and the bare OverflowError does not say which key.
+            if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(map.py()) {
+                value_err(format!("'{key}' is out of range: {v}"))
+            } else {
+                let e = crate::data_validation::message(&e);
+                value_err(format!("'{key}' has the wrong type: {e}"))
+            }
+        })?)),
         None => Ok(None),
     }
+}
+
+/// Extract one option value as a `ValueError` naming `what` and `key`, for a
+/// wrong type as well as an out-of-range int.
+pub fn extract_as<'py, T>(v: &Bound<'py, PyAny>, key: &str, what: &str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    v.extract::<T>().map_err(|e| {
+        let e: PyErr = e.into();
+        if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(v.py()) {
+            value_err(format!("{what}: '{key}' is out of range: {v}"))
+        } else {
+            let e = crate::data_validation::message(&e);
+            value_err(format!("{what}: '{key}' has the wrong type: {e}"))
+        }
+    })
+}
+
+/// [`opt`], with errors prefixed by `what` (`charts[0]`).
+pub fn opt_at<'py, T>(map: &Bound<'py, PyDict>, key: &str, what: &str) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    map.get_item(key)?
+        .map(|v| extract_as(&v, key, what))
+        .transpose()
+}
+
+/// [`crate::format::parse_color`], with the error prefixed by `what`.
+pub fn color_at(s: &str, what: &str) -> PyResult<rust_xlsxwriter::Color> {
+    crate::format::parse_color(s)
+        .map_err(|e| value_err(format!("{what}: {}", crate::data_validation::message(&e))))
+}
+
+/// Refuse one dict where a list of dicts is expected: iterating it would
+/// walk its keys and complain about the first one.
+pub fn refuse_dict(spec: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
+    // An empty dict holds nothing to misread.
+    if spec.is_instance_of::<PyDict>() && spec.len()? > 0 {
+        return Err(value_err(format!(
+            "{what} must be a list of dicts, not a dict; wrap it in a list"
+        )));
+    }
+    Ok(())
+}
+
+/// A dict key that has to be a string: an option key or a column name.
+pub fn key_str(key: &Bound<'_, PyAny>, what: &str) -> PyResult<String> {
+    key.extract().map_err(|_| {
+        value_err(format!(
+            "{what}: keys must be strings, not {}",
+            key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
+        ))
+    })
 }
 
 /// Reject any key the caller's mapping does not recognise.
@@ -39,7 +106,7 @@ where
 /// data that varies and only warns.
 pub fn reject_unknown_keys(map: &Bound<'_, PyDict>, what: &str, known: &[&str]) -> PyResult<()> {
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = key_str(&key, what)?;
         if !known.contains(&name.as_str()) {
             return Err(value_err(format!(
                 "{what}: unknown key '{name}' (expected one of {})",

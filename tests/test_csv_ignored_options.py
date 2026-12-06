@@ -131,6 +131,22 @@ def test_tsv_warns_too(tmp_path):
         ).save()
 
 
+def test_options_that_do_nothing_in_xlsx_either_do_not_warn(tmp_path):
+    with _no_warnings():
+        (
+            FastExcel(str(tmp_path / "e.csv"), properties={}, defined_names={})
+            .freeze(row=0, col=0)
+            .sheet("S", ROWS, cells={}, merge_ranges=[], column_widths={}, images=[])
+            .save()
+        )
+
+
+def test_empty_protection_still_warns(tmp_path):
+    """``protection={}`` protects with Excel's defaults."""
+    with pytest.warns(UserWarning, match="protection"):
+        FastExcel(str(tmp_path / "p.csv"), protection={}).sheet("S", ROWS).save()
+
+
 def test_xlsx_never_warns(tmp_path):
     with _no_warnings():
         (
@@ -162,3 +178,24 @@ def test_every_sheet_option_reaches_the_store():
     writer.sheet("S", ROWS, **{name: 1 for name in options})
 
     assert set(writer._per_sheet) == set(options)
+
+
+def test_vba_project_points_at_an_xlsm_target(tmp_path):
+    f = FastExcel(str(tmp_path / "m.csv"), vba_project="vbaProject.bin").sheet("S", ROWS)
+    with pytest.warns(UserWarning, match=r"an Excel '\.xlsm' target"):
+        f.save()
+
+
+def test_an_empty_password_is_listed_as_ignored(tmp_path):
+    """``password=""`` still protects an xlsx sheet, so CSV drops it."""
+    with pytest.warns(UserWarning, match="ignores Excel-only options: password"):
+        FastExcel(str(tmp_path / "p.csv"), password="").sheet("S", ROWS).save()
+
+
+def test_array_like_workbook_option_is_reported_not_crashed():
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [1]})
+    with pytest.warns(UserWarning, match="index_columns"):
+        FastExcel(io.BytesIO(), output_format="csv").format(index_columns=df.columns).sheet(
+            "S", df
+        ).save()

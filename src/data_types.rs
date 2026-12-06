@@ -28,10 +28,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        crate::utils::refuse_unsupported_data(&ob)?;
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
         }
-        if ob.hasattr("get_column")? && ob.hasattr("schema")? {
+        if ob.hasattr("schema")? && crate::utils::is_polars_frame(&ob)? {
             return Ok(WorksheetData::PolarsDataFrame(ob.into_py_any(ob.py())?));
         }
         if ob.hasattr("columns")? {
@@ -80,18 +81,42 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
         let mut config = FreezePanesConfig::default();
 
         for (key, value) in dict.iter() {
-            let key = key.extract::<String>()?;
-            let Ok(inner_dict) = value.cast::<PyDict>() else {
+            // Warned and skipped, as `warn_unknown_sheet_keys` does for every
+            // other per-sheet option.
+            let Ok(key) = key.extract::<String>() else {
+                crate::helpers::warn_py(
+                    ob.py(),
+                    &format!(
+                        "write_worksheets: freeze_panes has a key that is not a str: {}; \
+                         sheet keys are sheet names, so it is ignored.",
+                        key.repr()?
+                    ),
+                )?;
                 continue;
             };
+            let Ok(inner_dict) = value.cast::<PyDict>() else {
+                return Err(crate::options::value_err(format!(
+                    "freeze_panes['{key}'] must be a dict of 'row' and 'col'"
+                )));
+            };
             let mut pane = FreezePane::default();
-            for (inner_key, inner_value) in inner_dict.iter() {
-                let inner_key = inner_key.extract::<String>()?;
-                let inner_value = inner_value.extract::<usize>()?;
+            for inner_key in inner_dict.keys().iter() {
+                // A non-str key falls through to the unknown-key error.
+                let inner_key = match inner_key.extract::<String>() {
+                    Ok(k) => k,
+                    Err(_) => inner_key.repr()?.to_string(),
+                };
+                // Extracted at the target width, so an out-of-range value
+                // raises instead of wrapping to a different cell.
+                let at = || format!("freeze_panes['{key}']");
                 match inner_key.as_str() {
-                    "row" => pane.row = Some(inner_value as u32),
-                    "col" => pane.col = Some(inner_value as u16),
-                    _ => {}
+                    "row" => pane.row = crate::options::opt(inner_dict, "row").map_err(|e| in_key(inner_dict.py(), e, &at()))?,
+                    "col" => pane.col = crate::options::opt(inner_dict, "col").map_err(|e| in_key(inner_dict.py(), e, &at()))?,
+                    _ => {
+                        return Err(crate::options::value_err(format!(
+                            "freeze_panes['{key}']: unknown key '{inner_key}' (expected 'row' or 'col')"
+                        )))
+                    }
                 }
             }
             if key == "general" {
@@ -102,5 +127,14 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
         }
 
         Ok(config)
+    }
+}
+
+/// Prefix an option error with where it was given.
+fn in_key(py: Python, e: PyErr, at: &str) -> PyErr {
+    if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) {
+        crate::options::value_err(format!("{at}: {}", e.value(py)))
+    } else {
+        e
     }
 }

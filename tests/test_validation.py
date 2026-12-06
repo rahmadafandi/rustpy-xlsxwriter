@@ -1,4 +1,8 @@
-from rustpy_xlsxwriter import validate_sheet_name
+import io
+
+import pytest
+
+from rustpy_xlsxwriter import validate_sheet_name, write_worksheet, write_worksheets
 
 
 class TestValidateSheetName:
@@ -26,3 +30,30 @@ class TestValidateSheetName:
 
     def test_spaces_allowed(self):
         assert validate_sheet_name("My Sheet") is True
+
+    def test_leading_or_trailing_apostrophe(self):
+        assert validate_sheet_name("'abc") is False
+        assert validate_sheet_name("abc'") is False
+        assert validate_sheet_name("a'bc") is True
+
+    def test_length_counts_utf16_units(self):
+        assert validate_sheet_name("\U0001f600" * 15 + "a") is True
+        assert validate_sheet_name("\U0001f600" * 16) is False
+
+
+@pytest.mark.parametrize("name", ["'abc", "abc'", "\U0001f600" * 16])
+def test_writers_refuse_what_validate_sheet_name_refuses(name):
+    with pytest.raises(ValueError, match="Invalid sheet name"):
+        write_worksheet([{"a": 1}], io.BytesIO(), sheet_name=name)
+    with pytest.raises(ValueError, match="Invalid sheet name"):
+        write_worksheets(
+            [("S", [{"a": 1}])],
+            io.BytesIO(),
+            chartsheets={name: {"source": "S", "type": "line", "series": ["a"]}},
+        )
+
+
+def test_a_nul_in_a_sheet_name_is_named_not_echoed():
+    with pytest.raises(ValueError, match="NUL character") as info:
+        write_worksheet([{"a": 1}], io.BytesIO(), sheet_name="a\0b")
+    assert "\0" not in str(info.value) and "a\\0b" in str(info.value)

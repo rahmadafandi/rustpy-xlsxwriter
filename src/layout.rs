@@ -29,7 +29,7 @@ pub struct SheetLayout {
     /// Row index the header is written on. Data starts at `header_row + 1`.
     pub header_row: u32,
     /// `(first_row, first_col, last_row, last_col, value, format)`.
-    pub merges: Vec<(u32, u16, u32, u16, String, Option<Format>)>,
+    pub merges: Vec<(u32, u16, u32, u16, crate::cells::Value, Option<Format>)>,
     pub row_heights: Vec<(u32, f64)>,
     pub row_formats: Vec<(u32, Format)>,
     /// Background colour for alternating data rows, as given by the caller.
@@ -39,6 +39,12 @@ pub struct SheetLayout {
     /// [`SheetLayout::apply_autofilter`] — the range needs the final row count,
     /// which is only known once the last row has been written.
     pub autofilter: bool,
+    /// Filter conditions by column name; see [`crate::filter`]. Applied with
+    /// the autofilter, and they need the sheet buffered.
+    pub filters: Vec<crate::filter::Filter>,
+    /// Columns a filter condition cannot be applied to; filled as the data is
+    /// written and checked in [`SheetLayout::apply_autofilter`].
+    pub unfilterable: crate::filter::Unfilterable,
     /// `(column name, aggregate or raw formula)` for the totals row. Applied
     /// after the data: the row sits below it and the ranges depend on how many
     /// rows there turned out to be.
@@ -65,12 +71,25 @@ pub struct SheetLayout {
     pub outline: crate::outline::Outline,
     /// Notes on header cells; see [`crate::notes`].
     pub notes: crate::notes::Notes,
+    /// Per-row notes read from other columns; see [`crate::notes::NoteColumns`].
+    pub note_columns: crate::notes::NoteColumns,
+    /// Single cells outside the data; see [`crate::cells`].
+    pub cells: crate::cells::Cells,
     /// Images anchored to cells; see [`crate::images`].
     pub images: crate::images::Images,
+    /// Textboxes above the grid; see [`crate::textboxes`].
+    pub textboxes: crate::textboxes::Textboxes,
+    /// Macro buttons; see [`crate::buttons`].
+    pub buttons: crate::buttons::Buttons,
     /// Per-row trend charts; see [`crate::sparklines`].
     pub sparklines: crate::sparklines::Sparklines,
     /// Charts anchored to a cell; see [`crate::charts`].
     pub charts: crate::charts::Charts,
+    /// An Excel table over the header and data; see [`crate::table`]. Applied
+    /// after the data, since its range depends on the final row count.
+    pub table: Option<rust_xlsxwriter::Table>,
+    /// Integers past 2^53 written as text; see [`crate::helpers::BigInts`].
+    pub big_ints: crate::helpers::BigInts,
 }
 
 impl SheetLayout {
@@ -84,6 +103,14 @@ impl SheetLayout {
 }
 
 impl SheetLayout {
+    /// The `row_formats` entry for `row`.
+    pub fn row_format(&self, row: u32) -> Option<&Format> {
+        self.row_formats
+            .iter()
+            .find(|(r, _)| *r == row)
+            .map(|(_, f)| f)
+    }
+
     /// First data row.
     pub fn first_data_row(&self) -> u32 {
         self.header_row + 1
@@ -99,21 +126,73 @@ impl SheetLayout {
     pub fn apply(&self, worksheet: &mut Worksheet) -> PyResult<()> {
         self.page.apply(worksheet)?;
         self.view.apply(worksheet);
-        self.outline.apply_rows(worksheet)?;
-        self.images.apply(worksheet)?;
-        for (r1, c1, r2, c2, value, fmt) in &self.merges {
-            let blank = Format::new();
-            worksheet
-                .merge_range(*r1, *c1, *r2, *c2, value, fmt.as_ref().unwrap_or(&blank))
-                .map_err(xlsx_err)?;
+        self.textboxes.apply(worksheet)?;
+        self.buttons.apply(worksheet)?;
+        // Row options before any row is written: constant-memory mode
+        // reads them when it flushes a row, which writing a later one does.
+        // Formats first: `set_row_format` stores the format a cell merges
+        // with its column's (a date's number format) only when it creates
+        // the row's entry. Heights last, so a height of 0 hides the row even
+        // inside a group, whose setup unhides it.
+        for (row, fmt) in &self.row_formats {
+            worksheet.set_row_format(*row, fmt).map_err(xlsx_err)?;
         }
-        // Height before format: `set_row_format` on a row with no stored
-        // options would otherwise reset the height back to the default.
+        self.outline.apply_rows(worksheet)?;
         for (row, height) in &self.row_heights {
             worksheet.set_row_height(*row, *height).map_err(xlsx_err)?;
         }
-        for (row, fmt) in &self.row_formats {
-            worksheet.set_row_format(*row, fmt).map_err(xlsx_err)?;
+        // Merges and the cells above the data both write rows, which
+        // constant-memory mode takes only in order, so they go in by row.
+        let mut merges: Vec<_> = self.merges.iter().collect();
+        merges.sort_by_key(|m| m.0);
+        let mut done = 0;
+        for (r1, c1, r2, c2, value, fmt) in merges {
+            self.cells
+                .apply(worksheet, done..*r1, self.reps(), &self.row_formats)?;
+            done = done.max(*r1);
+            let blank = Format::new();
+            let given = fmt.as_ref();
+            let row_fmt = self.row_format(*r1);
+            // A merge's own format replaces its row's, so the row's goes in.
+            let fmt = crate::helpers::with_row_format(given.unwrap_or(&blank), row_fmt);
+            // The crate merges only with a string; any other value replaces
+            // it in the first cell, which its row still being open allows in
+            // constant-memory mode too.
+            let text = match value {
+                crate::cells::Value::Text(s) => s.as_str(),
+                _ => "",
+            };
+            worksheet
+                .merge_range(*r1, *c1, *r2, *c2, text, &fmt)
+                .map_err(xlsx_err)?;
+            if !matches!(
+                value,
+                crate::cells::Value::Text(_) | crate::cells::Value::Blank
+            ) {
+                crate::cells::write(worksheet, *r1, *c1, value, given, row_fmt, self.reps())?;
+            }
+        }
+        self.cells.apply(
+            worksheet,
+            done..self.first_data_row(),
+            self.reps(),
+            &self.row_formats,
+        )?;
+        Ok(())
+    }
+
+    /// Refuse a filter condition on a formula column. The crate hides the
+    /// rows that do not match by reading each cell's cached result, and a
+    /// formula's is blank until Excel recalculates, so every row would hide.
+    pub fn check_filters(&self, formula_cols: &[crate::formula::FormulaColumn]) -> PyResult<()> {
+        for crate::filter::Filter { column, .. } in &self.filters {
+            if formula_cols.iter().any(|fc| &fc.header == column) {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' is a formula column, whose value is not known until \
+                     Excel calculates it, so a condition on it would hide every row; filter on \
+                     a data column, or use autofilter=True"
+                )));
+            }
         }
         Ok(())
     }
@@ -124,10 +203,11 @@ impl SheetLayout {
     pub fn apply_autofilter(
         &self,
         worksheet: &mut Worksheet,
+        headers: &[String],
         data_rows: u32,
-        num_columns: usize,
+        py: Python,
     ) -> PyResult<()> {
-        if !self.autofilter || num_columns == 0 {
+        if !self.autofilter || headers.is_empty() {
             return Ok(());
         }
         worksheet
@@ -135,14 +215,192 @@ impl SheetLayout {
                 self.header_row,
                 0,
                 self.header_row + data_rows,
-                (num_columns - 1) as u16,
+                (headers.len() - 1) as u16,
             )
             .map_err(xlsx_err)?;
+        for crate::filter::Filter {
+            column,
+            condition,
+            blanks,
+            text,
+            reps,
+            shows_blanks,
+        } in &self.filters
+        {
+            let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
+                continue;
+            };
+            let numbers = self.unfilterable.has_numbers(col);
+            if !blanks && self.unfilterable.has(col) {
+                // Non-blanks is a text condition, which the next check
+                // refuses on a column that also holds numbers.
+                let non_blanks = if numbers {
+                    ""
+                } else {
+                    " or non-blanks ({\"criteria\": \"!=\", \"value\": \" \"})"
+                };
+                return Err(value_err(format!(
+                    "autofilter: '{column}' holds dates, times or booleans, and a condition \
+                     cannot match date/bool cells, so it would hide those rows; filter on a \
+                     number or text column, pick only blanks (None){non_blanks}, or use \
+                     autofilter=True"
+                )));
+            }
+            if *text && numbers {
+                let reps = if *reps {
+                    " (a missing value or an infinity in it stands for the na_rep or inf_value \
+                     text those cells are written as)"
+                } else {
+                    ""
+                };
+                return Err(value_err(format!(
+                    "autofilter: '{column}' holds numbers, and the condition compares with \
+                     text{reps}, which cannot match a number cell, so it would hide those rows; \
+                     compare with a number (not a numeric string) by ==, !=, <, <=, > or >=, \
+                     pick blanks with a list \
+                     holding None, or use autofilter=True"
+                )));
+            }
+            if *shows_blanks && self.unfilterable.has_blanks(col) {
+                return Err(value_err(format!(
+                    "autofilter: '{column}' has blank cells, which Excel shows under this \
+                     condition, but the file would open with their rows hidden: rows are \
+                     hidden when the file is written, and that never matches a blank cell \
+                     against a condition. Give the blanks a value (na_rep sets one for \
+                     missing values), list the values to show instead, or use autofilter=True"
+                )));
+            }
+            worksheet
+                .filter_column(col as u16, condition)
+                .map_err(xlsx_err)?;
+        }
         Ok(())
     }
 
-    /// Write the totals row below the data. Skipped when there is no data —
-    /// a formula over an empty range (`=SUM(B2:B1)`) is not valid.
+    /// True when this sheet cannot be written in constant-memory mode, which
+    /// cannot revisit a flushed row: a table and filter criteria need rows
+    /// already written, and so does a cell below the header row. See
+    /// [`crate::table`], [`crate::filter`] and [`crate::cells`].
+    pub fn needs_buffered_rows(&self) -> bool {
+        self.table.is_some()
+            || !self.filters.is_empty()
+            || self.cells.needs_buffered_rows(self.header_row)
+    }
+
+    /// Data rows the sheet's ranges cover. A table needs at least one, so an
+    /// empty one gets a blank row, as Excel gives it.
+    fn body_rows(&self, data_rows: u32) -> u32 {
+        if self.table.is_some() {
+            data_rows.max(1)
+        } else {
+            data_rows
+        }
+    }
+
+    /// The last row the data block takes, its totals row included. The
+    /// header row when there is no data.
+    pub fn last_block_row(&self, data_rows: u32) -> u32 {
+        let body = self.body_rows(data_rows);
+        self.header_row + body + u32::from(self.has_totals() && body > 0)
+    }
+
+    fn has_totals(&self) -> bool {
+        !self.totals.is_empty() || self.totals_label.is_some()
+    }
+
+    /// The formula one totals cell holds. In a table an aggregate becomes the
+    /// `SUBTOTAL` Excel's own table totals row uses, which skips filtered rows.
+    fn total_formula(&self, cell: &TotalsCell, col: u16, name: &str, data_rows: u32) -> String {
+        // A1 notation is 1-based, and the data starts one row below the header.
+        let first = self.first_data_row() + 1;
+        let last = self.first_data_row() + self.body_rows(data_rows);
+        let letter = rust_xlsxwriter::utility::column_number_to_name(col);
+        match cell {
+            TotalsCell::Aggregate(f) if self.table.is_some() => format!(
+                "=SUBTOTAL({},[{}])",
+                crate::table::subtotal_code(f),
+                crate::table::structured_name(name)
+            ),
+            TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
+            TotalsCell::Formula(t) => t
+                .replace("{col}", &letter)
+                .replace("{first}", &first.to_string())
+                .replace("{last}", &last.to_string()),
+        }
+    }
+
+    /// Add the table over the header, the data and the totals row, if any.
+    pub fn apply_table(
+        &self,
+        worksheet: &mut Worksheet,
+        headers: &[String],
+        data_rows: u32,
+    ) -> PyResult<()> {
+        // No columns, no table: like the autofilter, skipped on empty data.
+        let Some(table) = self.table.as_ref().filter(|_| !headers.is_empty()) else {
+            return Ok(());
+        };
+        if headers.iter().any(|h| h.is_empty()) {
+            return Err(value_err(
+                "table: every column needs a header, and one is empty; Excel would \
+name it Column1 and the header cell would no longer match"
+                    .into(),
+            ));
+        }
+        let columns: Vec<_> = headers
+            .iter()
+            .enumerate()
+            .map(|(col, header)| {
+                let total = self
+                    .totals
+                    .iter()
+                    .find(|(name, _)| name == header)
+                    .map(|(_, cell)| {
+                        let formula = self.total_formula(cell, col as u16, header, data_rows);
+                        (cell, formula)
+                    });
+                let label = (col == 0 && total.is_none())
+                    .then_some(self.totals_label.as_deref())
+                    .flatten();
+                crate::table::column(header, total.as_ref().map(|(c, f)| (*c, f.as_str())), label)
+            })
+            .collect();
+        let table = table
+            .clone()
+            .set_columns(&columns)
+            .set_total_row(self.has_totals());
+        let last_row =
+            self.first_data_row() + self.body_rows(data_rows) - 1 + u32::from(self.has_totals());
+        worksheet
+            .add_table(
+                self.header_row,
+                0,
+                last_row,
+                (headers.len() - 1) as u16,
+                &table,
+            )
+            .map_err(|e| value_err(format!("table: {e}")))?;
+        Ok(())
+    }
+
+    /// Write the totals row below the data. Skipped when there is no data,
+    /// since a formula over an empty range (`=SUM(B2:B1)`) is not valid; a
+    /// table always has a row to total.
+    /// Refuse `totals_label` beside a total in the first column, which it
+    /// would overwrite, once the headers are known and before any row is
+    /// written.
+    pub fn check_totals_label(&self, headers: &[String]) -> PyResult<()> {
+        let first = headers.first();
+        if self.totals_label.is_some() && self.totals.iter().any(|(name, _)| Some(name) == first) {
+            return Err(value_err(
+                "totals_label would overwrite the totals formula in the first column; \
+drop one of them or move the aggregate to another column"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn apply_totals(
         &self,
         worksheet: &mut Worksheet,
@@ -150,16 +408,25 @@ impl SheetLayout {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if (self.totals.is_empty() && self.totals_label.is_none()) || data_rows == 0 {
+        if !self.has_totals() || self.body_rows(data_rows) == 0 {
             return Ok(());
         }
-        let row = self.first_data_row() + data_rows;
-        // A1 notation is 1-based, and the data starts one row below the header.
-        let first = self.first_data_row() + 1;
-        let last = self.first_data_row() + data_rows;
+        let row = self.first_data_row() + self.body_rows(data_rows);
+        if row > 1_048_575 {
+            return Err(value_err(format!(
+                "totals_row: the totals row would go on row {}, past Excel's last row \
+                 (1048576); lower header_row or write fewer rows",
+                row as u64 + 1
+            )));
+        }
 
         let warnings = py.import("warnings")?;
         let mut used_first_column = false;
+        // A cell's own format replaces its row's, so the row's goes into it.
+        let totals_fmt = self
+            .totals_format
+            .as_ref()
+            .map(|f| crate::helpers::with_row_format(f, self.row_format(row)));
 
         for (name, function) in &self.totals {
             let Some(col) = headers.iter().position(|h| h == name) else {
@@ -172,15 +439,8 @@ impl SheetLayout {
             if col == 0 {
                 used_first_column = true;
             }
-            let letter = rust_xlsxwriter::utility::column_number_to_name(col as u16);
-            let formula = match function {
-                TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
-                TotalsCell::Formula(t) => t
-                    .replace("{col}", &letter)
-                    .replace("{first}", &first.to_string())
-                    .replace("{last}", &last.to_string()),
-            };
-            match &self.totals_format {
+            let formula = self.total_formula(function, col as u16, name, data_rows);
+            match &totals_fmt {
                 Some(fmt) => worksheet
                     .write_formula_with_format(row, col as u16, formula.as_str(), fmt)
                     .map_err(xlsx_err)?,
@@ -198,7 +458,7 @@ drop one of them or move the aggregate to another column"
                         .into(),
                 ));
             }
-            match &self.totals_format {
+            match &totals_fmt {
                 Some(fmt) => worksheet
                     .write_string_with_format(row, 0, label, fmt)
                     .map_err(xlsx_err)?,
@@ -213,7 +473,7 @@ drop one of them or move the aggregate to another column"
 fn row_keyed<T>(
     spec: Option<&Bound<'_, PyAny>>,
     what: &str,
-    mut convert: impl FnMut(&Bound<'_, PyAny>) -> PyResult<T>,
+    mut convert: impl FnMut(u32, &Bound<'_, PyAny>) -> PyResult<T>,
 ) -> PyResult<Vec<(u32, T)>> {
     let Some(spec) = spec else {
         return Ok(Vec::new());
@@ -226,7 +486,12 @@ fn row_keyed<T>(
         let row: u32 = key
             .extract()
             .map_err(|_| value_err(format!("{what}: row index must be a non-negative int")))?;
-        out.push((row, convert(&val)?));
+        if row > 1_048_575 {
+            return Err(value_err(format!(
+                "{what}: row {row} is past Excel's last row (1048575, counted from 0)"
+            )));
+        }
+        out.push((row, convert(row, &val)?));
     }
     out.sort_by_key(|(row, _)| *row);
     Ok(out)
@@ -241,7 +506,7 @@ pub fn resolve_layout(
     row_heights: Option<&Bound<'_, PyAny>>,
     row_formats: Option<&Bound<'_, PyAny>>,
     banded_rows: Option<String>,
-    autofilter: bool,
+    autofilter: Option<&Bound<'_, PyAny>>,
     totals_row: Option<&Bound<'_, PyAny>>,
     totals_label: Option<String>,
     totals_format: Option<Format>,
@@ -254,10 +519,38 @@ pub fn resolve_layout(
     data_validations: Option<&Bound<'_, PyAny>>,
     outline: Option<&Bound<'_, PyAny>>,
     notes: Option<&Bound<'_, PyAny>>,
+    note_columns: Option<&Bound<'_, PyAny>>,
+    cells: Option<&Bound<'_, PyAny>>,
     images: Option<&Bound<'_, PyAny>>,
+    textboxes: Option<&Bound<'_, PyAny>>,
+    buttons: Option<&Bound<'_, PyAny>>,
     sparklines: Option<&Bound<'_, PyAny>>,
     charts: Option<&Bound<'_, PyAny>>,
+    table: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<SheetLayout> {
+    let buttons_off = table
+        .and_then(|t| t.cast::<PyDict>().ok())
+        .and_then(|d| d.get_item("autofilter").ok().flatten())
+        .is_some_and(|v| v.extract::<bool>().is_ok_and(|on| !on));
+    let table = crate::table::parse(table)?;
+    let crate::filter::Autofilter {
+        on: autofilter,
+        conditions: filters,
+    } = crate::filter::parse(autofilter, na_text.as_deref(), inf_text.as_deref())?;
+    if table.is_some() && autofilter && buttons_off {
+        return Err(value_err(
+            "autofilter cannot go over a table, even one with its own filter buttons off; \
+drop autofilter"
+                .into(),
+        ));
+    }
+    if table.is_some() && autofilter {
+        return Err(value_err(
+            "a table puts its own filter buttons on the header row, so autofilter would \
+overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table without them"
+                .into(),
+        ));
+    }
     let mut totals = Vec::new();
     if let Some(spec) = totals_row {
         let dict = spec.cast::<PyDict>().map_err(|_| {
@@ -273,6 +566,7 @@ pub fn resolve_layout(
             // A leading '=' marks a raw formula; anything else must name a
             // known aggregate, so a typo raises instead of writing a literal.
             let cell = if name.trim_start().starts_with('=') {
+                let name = name.trim_start().to_string();
                 if let Some(problem) = formula_problem(&name) {
                     return Err(value_err(format!(
                         "totals_row['{column}'] looks malformed: {problem}. Formula: {name}"
@@ -291,7 +585,7 @@ pub fn resolve_layout(
         }
     }
 
-    let mut merges = Vec::new();
+    let mut merges: Vec<(u32, u16, u32, u16, crate::cells::Value, Option<Format>)> = Vec::new();
     if let Some(spec) = merge_ranges {
         let list = spec.cast::<PyList>().map_err(|_| {
             value_err("merge_ranges must be a list of (first_row, first_col, last_row, last_col, value[, format]) tuples".into())
@@ -306,13 +600,39 @@ pub fn resolve_layout(
                     parts.len()
                 )));
             }
-            let r1: u32 = parts[0].extract()?;
-            let c1: u16 = parts[1].extract()?;
-            let r2: u32 = parts[2].extract()?;
-            let c2: u16 = parts[3].extract()?;
+            let at = |i: usize, key: &str| -> PyResult<u32> {
+                crate::options::extract_as(&parts[i], key, "merge_ranges")
+            };
+            let (r1, c1, r2, c2) = (
+                at(0, "first_row")?,
+                at(1, "first_col")?,
+                at(2, "last_row")?,
+                at(3, "last_col")?,
+            );
             if r2 < r1 || c2 < c1 {
                 return Err(value_err(format!(
                     "merge range ({r1}, {c1}, {r2}, {c2}) is inverted: last_row/last_col must not precede first_row/first_col"
+                )));
+            }
+            if c2 > 16_383 {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) reaches column {c2}, past Excel's last column, 16383"
+                )));
+            }
+            let (c1, c2) = (c1 as u16, c2 as u16);
+            if (r1, c1) == (r2, c2) {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) is a single cell, which Excel cannot merge; \
+use cells= for one cell"
+                )));
+            }
+            if let Some(m) = merges
+                .iter()
+                .find(|m| r1 <= m.2 && m.0 <= r2 && c1 <= m.3 && m.1 <= c2)
+            {
+                return Err(value_err(format!(
+                    "merge range ({r1}, {c1}, {r2}, {c2}) overlaps ({}, {}, {}, {})",
+                    m.0, m.1, m.2, m.3
                 )));
             }
             // A merge can only be written before the rows it covers are
@@ -324,7 +644,10 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
                     r2 + 1
                 )));
             }
-            let value = parts[4].str()?.to_string();
+            let value = crate::cells::value_or_text(
+                &parts[4],
+                &format!("merge range ({r1}, {c1}, {r2}, {c2})"),
+            )?;
             let fmt = match parts.get(5) {
                 Some(f) if !f.is_none() => Some(
                     f.extract::<crate::format::Format>()
@@ -339,17 +662,35 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         }
     }
 
-    let heights = row_keyed(row_heights, "row_heights", |v| {
+    let cells = crate::cells::Cells::from_py(cells)?;
+    let spans: Vec<_> = merges.iter().map(|m| (m.0, m.1, m.2, m.3)).collect();
+    cells.check_merges(&spans)?;
+    // Parsed again per palette; checked here so a bad colour raises with no
+    // rows too, not only once there is a row to band.
+    if let Some(color) = &banded_rows {
+        crate::format::parse_color(color).map_err(|e| {
+            value_err(format!(
+                "banded_rows: {}",
+                crate::data_validation::message(&e)
+            ))
+        })?;
+    }
+
+    let heights = row_keyed(row_heights, "row_heights", |row, v| {
         let h: f64 = v
             .extract()
             .map_err(|_| value_err("row_heights values must be numbers".into()))?;
-        if h < 0.0 {
-            return Err(value_err("row_heights values must not be negative".into()));
+        // NaN rounds to a 0-pixel row, which the crate hides; Excel's
+        // tallest row is 409 points.
+        if !(0.0..=409.0).contains(&h) {
+            return Err(value_err(format!(
+                "row_heights[{row}] must be a height from 0 to 409 points, got {h}"
+            )));
         }
         Ok(h)
     })?;
 
-    let formats = row_keyed(row_formats, "row_formats", |v| {
+    let formats = row_keyed(row_formats, "row_formats", |_, v| {
         Ok(v.extract::<crate::format::Format>()
             .map_err(|_| value_err("row_formats values must be Format objects".into()))?
             .inner)
@@ -362,6 +703,8 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         row_formats: formats,
         band_color: banded_rows,
         autofilter,
+        unfilterable: crate::filter::Unfilterable::new(!filters.is_empty()),
+        filters,
         totals,
         totals_label,
         totals_format,
@@ -373,9 +716,15 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
         validations: crate::data_validation::DataValidations::from_py(data_validations)?,
         outline: crate::outline::Outline::from_py(outline)?,
         notes: crate::notes::Notes::from_py(notes)?,
+        note_columns: crate::notes::NoteColumns::from_py(note_columns)?,
+        cells,
         images: crate::images::Images::from_py(images)?,
+        textboxes: crate::textboxes::Textboxes::from_py(textboxes)?,
+        buttons: crate::buttons::Buttons::from_py(buttons)?,
         sparklines: crate::sparklines::Sparklines::from_py(sparklines)?,
         charts: crate::charts::Charts::from_py(charts)?,
         conditional: crate::conditional_format::ConditionalFormats::from_py(conditional_formats)?,
+        table,
+        big_ints: Default::default(),
     })
 }

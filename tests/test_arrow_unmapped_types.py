@@ -15,6 +15,7 @@ import datetime as dt
 import decimal
 import io
 
+import numpy as np
 import openpyxl
 import pytest
 
@@ -179,6 +180,18 @@ def test_banded_time_keeps_its_format(tmp_path):
     assert [r[0].value for r in rows] == [T1, T2, T1]
 
 
+@pytest.mark.parametrize("zero_d", [False, True], ids=["scalar", "0-d-array"])
+def test_records_write_an_ns_datetime64_as_a_datetime(tmp_path, zero_d):
+    """numpy gives the ns unit a __float__, so it was written as 1.7e18."""
+    np = pytest.importorskip("numpy")
+    value = np.datetime64("2024-01-02T03:04:05", "ns")
+    if zero_d:
+        value = np.array(value)
+    rows = [{"a": value}]
+    assert _values(tmp_path, rows) == [[dt.datetime(2024, 1, 2, 3, 4, 5)]]
+    assert _csv(rows) == ["a", "2024-01-02T03:04:05"]
+
+
 @pytest.mark.parametrize(
     "make",
     [
@@ -284,3 +297,195 @@ def test_null_column_is_still_blank(tmp_path):
     df = pl.DataFrame({"id": [1, 2], "nothing": [None, None]})
     assert _values(tmp_path, df) == [[1, None], [2, None]]
     assert _csv(df) == ["id,nothing", "1,", "2,"]
+
+
+@pytest.mark.parametrize("make", [pl.DataFrame, pd.DataFrame], ids=["polars", "pandas"])
+def test_null_column_takes_na_rep(tmp_path, make):
+    """An all-null column used to be written as "" whatever na_rep said."""
+    df = make({"id": [1, 2], "nothing": [None, None]})
+    assert _values(tmp_path, df, na_rep="NA") == [[1, "NA"], [2, "NA"]]
+    assert _csv(df, na_rep="NA") == ["id,nothing", "1,NA", "2,NA"]
+
+
+def test_float16_follows_the_float_options(tmp_path):
+    """It used to skip write_num: NaN became the text "NAN", inf ignored
+    inf_value, and float_format was not applied."""
+    import pyarrow as pa
+
+    np = pytest.importorskip("numpy")
+    table = pa.table({"h": pa.array(np.array([1.5, np.nan, np.inf], dtype=np.float16))})
+    cells = [row[0] for row in _cells(tmp_path, table, na_rep="NA", inf_value="INF", float_format="0.00")]
+    assert [c.value for c in cells] == [1.5, "NA", "INF"]
+    assert cells[0].number_format == "0.00"
+
+
+@pytest.mark.parametrize(
+    "value, wording",
+    [
+        (dt.timedelta(days=1), "no duration type"),
+        (pd.Timedelta(1, "s"), "no duration type"),
+        ("np-timedelta64", "no duration type"),
+        ("np-timedelta64-ns", "no duration type"),
+        (b"x", "Convert the column to a string"),
+    ],
+    ids=["timedelta", "pd-timedelta", "np-timedelta64", "np-timedelta64-ns", "bytes"],
+)
+def test_records_refuse_what_arrow_refuses(value, wording):
+    """These used to be written as their str(); an ns one as its count."""
+    if value == "np-timedelta64":
+        value = pytest.importorskip("numpy").timedelta64(5, "s")
+    elif value == "np-timedelta64-ns":
+        value = pytest.importorskip("numpy").timedelta64(5, "ns")
+    with pytest.raises(ValueError, match=wording):
+        write_worksheet([{"a": value}], io.BytesIO())
+    with pytest.raises(ValueError, match=wording):
+        write_csv([{"a": value}], io.BytesIO())
+
+
+def test_records_write_a_numpy_datetime64_as_a_datetime(tmp_path):
+    """It used to be written as its text."""
+    np = pytest.importorskip("numpy")
+    rows = [{"a": np.datetime64("2020-01-02T03:04:05")}, {"a": np.datetime64("NaT", "s")}]
+    assert _values(tmp_path, rows, na_rep="NA") == [[dt.datetime(2020, 1, 2, 3, 4, 5)], ["NA"]]
+    assert _csv(rows) == ["a", "2020-01-02T03:04:05", '""']
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: pd.DataFrame({"v": pd.Categorical([pd.Timestamp("2024-01-01")])}),
+        lambda: pytest.importorskip("pyarrow").table(
+            {"v": pytest.importorskip("pyarrow").array([dt.date(2024, 1, 1)]).dictionary_encode()}
+        ),
+    ],
+    ids=["pandas-categorical", "arrow-dictionary"],
+)
+def test_dictionary_of_dates_gets_the_date_format(tmp_path, make):
+    """It used to be written as a bare serial number, 45292."""
+    (cell,) = _cells(tmp_path, make())[0]
+    assert cell.value == dt.datetime(2024, 1, 1)
+    assert cell.number_format == "yyyy-mm-ddThh:mm:ss"
+
+
+# A mixed object column fails the Arrow export, so the whole frame takes the
+# column-by-column path.
+MIXED = ["x", 1]
+
+
+@pytest.mark.parametrize(
+    "column, wording",
+    [
+        (pd.Series([pd.NaT, pd.NaT], dtype="timedelta64[ns]"), "no duration type"),
+        (pd.Series(pd.period_range("2026-01", periods=2, freq="M")), "to_timestamp"),
+        (pd.Series(pd.interval_range(0, 2)), "Convert the column"),
+        (pd.Series([[1], [2]]), "is a list,"),
+        (pd.Series([(1,), (2,)]), "is a tuple,"),
+        (pd.Series([{"k": 1}, {"k": 2}]), "is a dict,"),
+        (pd.Series([{1}, frozenset([2])]), "is a set,"),
+        (pd.Series([np.array([1, 2]), np.array([3])], dtype=object), "is an array,"),
+        (pd.Series([memoryview(b"ab"), memoryview(b"c")]), "is binary data,"),
+        (pd.Series([1 + 2j, 3j]), "complex"),
+    ],
+    ids=[
+        "all-nat-timedelta",
+        "period",
+        "interval",
+        "list",
+        "tuple",
+        "dict",
+        "set",
+        "ndarray",
+        "memoryview",
+        "complex",
+    ],
+)
+@pytest.mark.parametrize("write", [write_worksheet, write_csv])
+def test_fallback_refuses_what_arrow_refuses(column, wording, write):
+    """These used to be written as their str(), or empty; on CSV, up to 0.9.2."""
+    with pytest.raises(ValueError, match=f"column 'a'.*{wording}"):
+        write(pd.DataFrame({"a": column, "m": MIXED}), io.BytesIO())
+
+
+def test_fallback_writes_a_numpy_scalar_in_an_object_column():
+    """A 0-d value is a scalar, not an array to refuse."""
+    df = pd.DataFrame({"a": pd.Series([np.int64(1), np.float64(2.5)], dtype=object), "m": MIXED})
+    assert _csv(df) == ["a,m", "1,x", "2.5,1"]
+
+
+@pytest.mark.parametrize("unit", ["Y", "D", "s"])
+def test_a_datetime64_far_past_9999_is_refused_not_wrapped(tmp_path, unit):
+    """Year 586578 overflows the cast to microseconds and used to wrap round
+    to a date in 2023."""
+    far = np.datetime64(586578 - 1970, "Y").astype(f"datetime64[{unit}]")
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match="outside the years 1 to 9999"):
+            write([{"a": far}], io.BytesIO())
+    with pytest.raises(ValueError, match="outside Excel's date range"):
+        write_worksheet([{"a": 1}], str(tmp_path / "c.xlsx"), cells={"C1": far})
+
+
+@pytest.mark.parametrize("value", [b"ab", bytearray(b"ab"), memoryview(b"ab")], ids=type)
+def test_records_refuse_binary_data(value):
+    """A memoryview used to be written as its repr, '<memory at 0x...>'."""
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match=r"record 0, key 'a': .* is binary data"):
+            write([{"a": value}], io.BytesIO())
+
+
+@pytest.mark.parametrize("value", [1 + 2j, "complex128", "complex64"])
+def test_records_refuse_a_complex_number(value):
+    """numpy's was written as its real part, Python's as text."""
+    if isinstance(value, str):
+        value = getattr(pytest.importorskip("numpy"), value)(1 + 2j)
+    for write in (write_worksheet, write_csv):
+        with pytest.raises(ValueError, match=r"record 0, key 'a': .* is a complex number"):
+            write([{"a": value}], io.BytesIO())
+
+
+def test_fallback_names_a_non_string_column():
+    """A column named 0 used to raise TypeError on this path."""
+    df = pd.DataFrame({0: [1, "a"], "b": [2, 3]})
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf).active
+    assert [[c.value for c in r] for r in ws.iter_rows()] == [["0", "b"], [1, 2], ["a", 3]]
+
+
+def test_fallback_reads_columns_by_position():
+    """Labels True and 1 are equal, so a lookup by label used to crash."""
+    df = pd.DataFrame([[1, 2, "x"], [3, 4, 5]], columns=[True, 1, "m"])
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf).active
+    assert [[c.value for c in r] for r in ws.iter_rows()] == [
+        ["True", "1", "m"],
+        [1, 2, "x"],
+        [3, 4, 5],
+    ]
+
+
+@pytest.mark.parametrize("unit", ["ps", "fs", "as"])
+def test_a_datetime64_in_sub_nanosecond_units_is_written(unit):
+    """numpy cannot cast these units to years, and the year check raised
+    OverflowError on every one of them."""
+    value = np.datetime64(123456789 * 1000 ** ["ps", "fs", "as"].index(unit), unit)
+    nat = np.datetime64("NaT", unit)
+    want = ["a,b", "1970-01-01T00:00:00.000123,"]
+    assert _csv([{"a": value, "b": nat}]) == want
+    assert _csv([{"a": np.array(value), "b": np.array(nat)}]) == want
+    df = pd.DataFrame({"a": pd.Series([value], dtype=object), "b": [nat], "m": ["x"]})
+    assert _csv(df) == ["a,b,m", "1970-01-01T00:00:00.000123,,x"]
+    write_worksheet([{"a": value, "b": nat}], io.BytesIO())
+    write_worksheet(df, io.BytesIO())
+
+
+def test_a_pandas_column_named_get_column_is_not_taken_for_polars(tmp_path):
+    """Polars was detected by a `get_column` attribute, which such a pandas
+    frame has: the fallback then called polars methods on it."""
+    df = pd.DataFrame({"get_column": [1, 2], "m": MIXED})
+    assert _csv(df) == ["get_column,m", "1,x", "2,1"]
+    write_worksheet(df, str(tmp_path / "out.xlsx"))
+    sheet = openpyxl.load_workbook(tmp_path / "out.xlsx").active
+    assert [c.value for c in sheet["A"]] == ["get_column", 1, 2]

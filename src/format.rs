@@ -257,6 +257,50 @@ macro_rules! format_methods {
                 slf.inner = std::mem::take(&mut slf.inner).set_underline(u);
                 Ok(slf)
             }
+
+            // The crate ignores any other angle with only a line on stderr.
+            #[pyo3(signature = (degrees, /))]
+            fn set_rotation<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                degrees: i16,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if !(-90..=90).contains(&degrees) && degrees != 270 {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "rotation must be -90 to 90 degrees, or 270 for stacked text, not {degrees}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_rotation(degrees);
+                Ok(slf)
+            }
+
+            // The crate writes NaN or any size into styles.xml as given.
+            fn set_font_size<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                value: f64,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if !(1.0..=409.0).contains(&value) {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "font size must be 1 to 409 points, not {value}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_font_size(value);
+                Ok(slf)
+            }
+
+            // The crate ignores any other value with only a line on stderr.
+            fn set_reading_direction<'p>(
+                mut slf: PyRefMut<'p, Self>,
+                value: u8,
+            ) -> PyResult<PyRefMut<'p, Self>> {
+                if value > 2 {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "reading direction must be 0 (context), 1 (left to right) or 2 \
+                         (right to left), not {value}"
+                    )));
+                }
+                slf.inner = std::mem::take(&mut slf.inner).set_reading_direction(value);
+                Ok(slf)
+            }
         }
     };
 }
@@ -276,12 +320,9 @@ format_methods! {
         set_hyperlink,
     ],
     values: [
-        (set_font_size, f64),
         (set_font_family, u8),
         (set_font_charset, u8),
-        (set_rotation, i16),
         (set_indent, u8),
-        (set_reading_direction, u8),
         (set_num_format_index, u8),
     ],
     strs: [
@@ -327,7 +368,14 @@ pub struct RowPalette {
     /// For times of day. A time is a fraction of a day, so the datetime format
     /// would show it as a date in January 1900.
     pub time: XlsxFormat,
+    /// For a number in a column whose cells inherit a datetime column
+    /// format: General as a format of its own, since the default format is
+    /// the one a cell leaves unset.
+    pub general: XlsxFormat,
     pub cols: Vec<Option<Format>>,
+    /// The `index_columns` mask and this palette with bold merged into every
+    /// format, for those columns; see [`RowPalette::for_col`].
+    pub index: Option<(Vec<bool>, Box<RowPalette>)>,
 }
 
 /// Number format for time-of-day cells. `column_formats` overrides it, for
@@ -339,6 +387,81 @@ impl RowPalette {
     pub fn col(&self, idx: usize) -> Option<&XlsxFormat> {
         col_override(&self.cols, idx)
     }
+
+    /// The palette for column `idx`: the bold one for an `index_columns`
+    /// column, whose cells would otherwise lose the column's bold to their
+    /// own formats.
+    pub fn for_col(&self, idx: usize) -> &RowPalette {
+        match &self.index {
+            Some((mask, bold)) if mask.get(idx).copied().unwrap_or(false) => bold,
+            _ => self,
+        }
+    }
+
+    /// This palette with `bold` merged into every format, the cell's own
+    /// properties winning. Cells that would carry no format get `bold`.
+    fn with_bold(&self, bold: &XlsxFormat) -> RowPalette {
+        let merged = |f: &Option<XlsxFormat>| {
+            Some(f.as_ref().map_or_else(|| bold.clone(), |f| f.merge(bold)))
+        };
+        RowPalette {
+            text: merged(&self.text),
+            float: merged(&self.float),
+            datetime: self.datetime.merge(bold),
+            time: self.time.merge(bold),
+            general: self.general.merge(bold),
+            cols: self
+                .cols
+                .iter()
+                .map(|c| {
+                    c.as_ref().map(|f| Format {
+                        inner: f.inner.merge(bold),
+                    })
+                })
+                .collect(),
+            index: None,
+        }
+    }
+
+    /// Formats for the `count` formula columns after the `first` data
+    /// columns: each column's own, or the row's band and row format.
+    pub fn formula_fmts(&self, first: usize, count: usize) -> Vec<Option<&XlsxFormat>> {
+        (first..first + count)
+            .map(|c| {
+                let p = self.for_col(c);
+                p.col(c).or(p.text.as_ref())
+            })
+            .collect()
+    }
+
+    /// This palette for a row with a `row_formats` entry. A cell written
+    /// with its own format ignores the row's, so the row's is merged into
+    /// each format here; the cell's own properties win. Built per such row,
+    /// which are few.
+    pub fn with_row_format(&self, row: &XlsxFormat) -> RowPalette {
+        RowPalette {
+            text: self.text.as_ref().map(|f| f.merge(row)),
+            float: self.float.as_ref().map(|f| f.merge(row)),
+            datetime: self.datetime.merge(row),
+            time: self.time.merge(row),
+            // General only stops a datetime column format being inherited,
+            // so a number format of the row's wins over it.
+            general: row.merge(&self.general),
+            cols: self
+                .cols
+                .iter()
+                .map(|c| {
+                    c.as_ref().map(|f| Format {
+                        inner: f.inner.merge(row),
+                    })
+                })
+                .collect(),
+            index: self
+                .index
+                .as_ref()
+                .map(|(mask, bold)| (mask.clone(), Box::new(bold.with_row_format(row)))),
+        }
+    }
 }
 
 /// Build the plain palette and, when `band_color` is set, its shaded twin.
@@ -347,44 +470,57 @@ pub fn build_palettes(
     float_fmt: Option<&XlsxFormat>,
     datetime_fmt: &XlsxFormat,
     band_color: Option<&str>,
+    index: Option<(Vec<bool>, &XlsxFormat)>,
 ) -> PyResult<(RowPalette, Option<RowPalette>)> {
-    let plain = RowPalette {
+    let general = XlsxFormat::new().set_num_format("General");
+    let mut plain = RowPalette {
         text: None,
         float: float_fmt.cloned(),
         datetime: datetime_fmt.clone(),
         time: XlsxFormat::new().set_num_format(TIME_FORMAT),
+        general: general.clone(),
         cols: col_formats.to_vec(),
+        index: None,
     };
 
-    let Some(color) = band_color else {
-        return Ok((plain, None));
-    };
-    let fill = parse_color(color)?;
-
-    let banded = RowPalette {
-        text: Some(XlsxFormat::new().set_background_color(fill)),
-        // A sheet with no float format still needs a shaded twin for its
-        // numeric cells, hence `unwrap_or_default` rather than `map`.
-        float: Some(
-            float_fmt
-                .cloned()
-                .unwrap_or_default()
-                .set_background_color(fill),
-        ),
-        datetime: datetime_fmt.clone().set_background_color(fill),
-        time: XlsxFormat::new()
-            .set_num_format(TIME_FORMAT)
-            .set_background_color(fill),
-        cols: col_formats
-            .iter()
-            .map(|c| {
-                c.as_ref().map(|f| Format {
-                    inner: f.inner.clone().set_background_color(fill),
-                })
+    let mut banded = match band_color {
+        None => None,
+        Some(color) => {
+            let fill = parse_color(color)?;
+            Some(RowPalette {
+                text: Some(XlsxFormat::new().set_background_color(fill)),
+                // A sheet with no float format still needs a shaded twin for
+                // its numeric cells, hence `unwrap_or_default` rather than `map`.
+                float: Some(
+                    float_fmt
+                        .cloned()
+                        .unwrap_or_default()
+                        .set_background_color(fill),
+                ),
+                datetime: datetime_fmt.clone().set_background_color(fill),
+                time: XlsxFormat::new()
+                    .set_num_format(TIME_FORMAT)
+                    .set_background_color(fill),
+                general: general.set_background_color(fill),
+                cols: col_formats
+                    .iter()
+                    .map(|c| {
+                        c.as_ref().map(|f| Format {
+                            inner: f.inner.clone().set_background_color(fill),
+                        })
+                    })
+                    .collect(),
+                index: None,
             })
-            .collect(),
+        }
     };
-    Ok((plain, Some(banded)))
+    if let Some((mask, bold)) = index.filter(|(mask, _)| mask.contains(&true)) {
+        plain.index = Some((mask.clone(), Box::new(plain.with_bold(bold))));
+        if let Some(b) = banded.as_mut() {
+            b.index = Some((mask, Box::new(b.with_bold(bold))));
+        }
+    }
+    Ok((plain, banded))
 }
 
 /// Borrow the inner `rust_xlsxwriter::Format` for column `idx`, if one was
@@ -399,14 +535,16 @@ pub fn col_override(col_formats: &[Option<Format>], idx: usize) -> Option<&XlsxF
 
 /// Apply resolved per-column formats to the worksheet via `set_column_format`.
 /// Must be called BEFORE data rows are written (constant-memory mode).
+/// Taken from the plain palette, so an `index_columns` column's format has
+/// bold merged in.
 pub fn apply_column_formats(
     worksheet: &mut rust_xlsxwriter::Worksheet,
-    col_formats: &[Option<Format>],
+    plain: &RowPalette,
 ) -> PyResult<()> {
-    for (col, fmt) in col_formats.iter().enumerate() {
-        if let Some(f) = fmt {
+    for col in 0..plain.cols.len() {
+        if let Some(f) = plain.for_col(col).col(col) {
             worksheet
-                .set_column_format(col as u16, &f.inner)
+                .set_column_format(col as u16, f)
                 .map_err(crate::worksheet::xlsx_err)?;
         }
     }

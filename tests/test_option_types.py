@@ -30,11 +30,21 @@ MIRRORED = {
     "SheetView": ("sheet_view.rs", "KEYS"),
     "Outline": ("outline.rs", "KEYS"),
     "Note": ("notes.rs", "KEYS"),
+    "CellSpec": ("cells.rs", "KEYS"),
     "Image": ("images.rs", "KEYS"),
+    "Textbox": ("textboxes.rs", "KEYS"),
+    "Button": ("buttons.rs", "KEYS"),
     "Chart": ("charts.rs", "KEYS"),
+    "ChartSeries": ("charts.rs", "SERIES_KEYS"),
+    "ChartTrendline": ("charts.rs", "TRENDLINE_KEYS"),
+    "ChartErrorBars": ("charts.rs", "ERROR_BAR_KEYS"),
     "Sparkline": ("sparklines.rs", "KEYS"),
     "DataValidation": ("data_validation.rs", "KEYS"),
     "ConditionalRule": ("conditional_format.rs", "KEYS"),
+    "DocProperties": ("workbook_extras.rs", "PROPERTY_KEYS"),
+    "Protection": ("workbook_extras.rs", "PROTECTION_KEYS"),
+    "TableOptions": ("table.rs", "KEYS"),
+    "FilterRule": ("filter.rs", "KEYS"),
 }
 
 
@@ -77,3 +87,9 @@ def test_exported_from_the_package():
     for name in _types.__all__:
         assert name in rustpy_xlsxwriter.__all__, name
         assert getattr(rustpy_xlsxwriter, name) is getattr(_types, name)
+
+
+def test_chartsheet_is_a_chart_without_placement_or_size_plus_its_own_keys():
+    chart = _rust_keys("charts.rs", "KEYS") - {"row", "col", "width", "height"}
+    own = _rust_keys("charts.rs", "CHARTSHEET_KEYS")
+    assert set(_types.Chartsheet.__annotations__) == chart | own

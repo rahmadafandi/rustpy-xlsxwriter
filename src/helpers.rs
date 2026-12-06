@@ -43,7 +43,7 @@ pub fn py_datetime_to_excel(dt: &Bound<PyDateTime>) -> PyResult<Option<ExcelDate
     if !is_builtin_date(dt.as_any()) && true_year(dt.as_any(), year)? != year {
         return Ok(None);
     }
-    let Ok(day) = ExcelDateTime::from_ymd(year as u16, dt.get_month(), dt.get_day()) else {
+    let Some(day) = excel_ymd(year as u16, dt.get_month(), dt.get_day()) else {
         return Ok(None);
     };
     // A `datetime` always has a valid time of day, so this cannot fail.
@@ -171,23 +171,71 @@ pub const WRONG_YEAR_NOTE: &str =
 ///
 /// The CSV sinks are built per cell, and carrying a location in each cost
 /// the records path about 10%, so the location is attached here, on the
-/// error path only: the caller passes a closure that builds it. A value whose
-/// year the CSV writer refused is re-checked and gets the full message; any
-/// other error is returned as it is.
+/// error path only: the caller passes a closure that builds it. Any error
+/// raised for a value whose year was misread is replaced by the full year
+/// message, since what failed there (often inside pandas) names no place and
+/// is about the wrong year anyway. Other errors are returned as they are.
 pub fn located<'a>(err: PyErr, value: &Bound<'_, PyAny>, loc: impl FnOnce() -> Loc<'a>) -> PyErr {
-    if misread_year(value) {
-        iso_range_err(loc(), &iso_text(value), WRONG_YEAR_NOTE)
-    } else {
-        err
+    if !misread_year(value) {
+        return err;
     }
+    let loc = loc();
+    // Already this message for this value: the UTC conversion builds it
+    // from the converted value, which is the text to keep.
+    if err
+        .value(value.py())
+        .to_string()
+        .starts_with(&format!("{loc}: "))
+    {
+        return err;
+    }
+    iso_range_err(loc, &iso_text(value), WRONG_YEAR_NOTE)
 }
 
 /// `value.isoformat()`, for an error message.
+///
+/// A `Timestamp` outside the years 1 to 9999 needs care: pandas writes a
+/// negative year with three digits, and for a zone such as `Asia/Jakarta`
+/// both `isoformat()` and `str()` raise. The year is then padded to four
+/// digits, as on the other paths, or the text is built from the fields.
 pub fn iso_text(value: &Bound<'_, PyAny>) -> String {
-    value
+    let text = value
         .call_method0("isoformat")
-        .and_then(|t| t.extract())
-        .unwrap_or_else(|_| value.to_string())
+        .and_then(|t| t.extract::<String>())
+        .or_else(|_| value.str().map(|s| s.to_string()))
+        .unwrap_or_else(|_| fields_text(value).unwrap_or_else(|_| value.to_string()));
+    // `-005-01-01…` to `-0005-01-01…`.
+    match text.strip_prefix('-').and_then(|t| t.split_once('-')) {
+        Some((year, rest)) if year.len() < 4 => format!("-{year:0>4}-{rest}"),
+        _ => text,
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.ffffff]`, then the zone's name, from the fields of a
+/// `Timestamp` that cannot print itself.
+#[cold]
+fn fields_text(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    let get = |name: &str| -> PyResult<i64> { value.getattr(name)?.extract() };
+    let year = get("year")?;
+    let sign = if year < 0 { "-" } else { "" };
+    let mut text = format!(
+        "{sign}{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        year.abs(),
+        get("month")?,
+        get("day")?,
+        get("hour")?,
+        get("minute")?,
+        get("second")?,
+    );
+    let micros = get("microsecond")?;
+    if micros != 0 {
+        text.push_str(&format!(".{micros:06}"));
+    }
+    let tz = value.getattr("tzinfo")?;
+    if !tz.is_none() {
+        text.push_str(&format!(" {}", tz.str()?));
+    }
+    Ok(text)
 }
 
 /// Add a fraction of a second to `dt`.
@@ -290,7 +338,18 @@ pub fn py_date_to_excel(d: &Bound<PyDate>) -> PyResult<Option<ExcelDateTime>> {
     if !is_builtin_date(d.as_any()) && true_year(d.as_any(), year)? != year {
         return Ok(None);
     }
-    Ok(ExcelDateTime::from_ymd(year as u16, d.get_month(), d.get_day()).ok())
+    Ok(excel_ymd(year as u16, d.get_month(), d.get_day()))
+}
+
+/// A date in Excel's calendar, 1900-01-01 to 9999-12-31; `None` outside it.
+/// The crate also takes 1899-12-31, its epoch, which Excel shows as
+/// 1900-01-00.
+#[inline]
+pub fn excel_ymd(year: u16, month: u8, day: u8) -> Option<ExcelDateTime> {
+    if year < 1900 {
+        return None;
+    }
+    ExcelDateTime::from_ymd(year, month, day).ok()
 }
 
 /// Write a header cell on `row`, optionally bold, and mark the column
@@ -306,28 +365,37 @@ pub fn write_header(
     bold_fmt: &Format,
     index_columns: Option<&Vec<String>>,
     header_fmt: Option<&Format>,
+    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
+    // A cell's own format replaces its row's, so the row's goes into it.
+    let with_row = |fmt| with_row_format(fmt, row_fmt);
+    if index_columns.is_some_and(|cols| cols.iter().any(|c| c == header)) {
+        worksheet
+            .set_column_format(col, bold_fmt)
+            .map_err(xlsx_err)?;
+    }
     if let Some(fmt) = header_fmt {
         worksheet
-            .write_string_with_format(row, col, header, fmt)
+            .write_string_with_format(row, col, header, &with_row(fmt))
             .map_err(xlsx_err)?;
         return Ok(());
     }
     if bold_headers {
         worksheet
-            .write_string_with_format(row, col, header, bold_fmt)
+            .write_string_with_format(row, col, header, &with_row(bold_fmt))
             .map_err(xlsx_err)?;
     } else {
         worksheet.write_string(row, col, header).map_err(xlsx_err)?;
     }
-    if let Some(cols) = index_columns {
-        if cols.iter().any(|c| c == header) {
-            worksheet
-                .set_column_format(col, bold_fmt)
-                .map_err(xlsx_err)?;
-        }
-    }
     Ok(())
+}
+
+/// `fmt` with `row_fmt` merged in, the cell's own properties winning.
+pub fn with_row_format<'a>(fmt: &'a Format, row_fmt: Option<&Format>) -> Cow<'a, Format> {
+    match row_fmt {
+        Some(r) => Cow::Owned(fmt.merge(r)),
+        None => Cow::Borrowed(fmt),
+    }
 }
 
 /// Write every header cell for a sheet on `row` via [`write_header`].
@@ -340,6 +408,7 @@ pub fn write_all_headers(
     bold_fmt: &Format,
     index_columns: Option<&Vec<String>>,
     header_fmt: Option<&Format>,
+    row_fmt: Option<&Format>,
 ) -> PyResult<()> {
     for (col, header) in headers.iter().enumerate() {
         write_header(
@@ -351,6 +420,7 @@ pub fn write_all_headers(
             bold_fmt,
             index_columns,
             header_fmt,
+            row_fmt,
         )?;
     }
     Ok(())
@@ -428,7 +498,7 @@ pub fn write_num(
 
 /// Write a numeric cell, with an optional explicit format. Unlike [`write_num`]
 /// this does NOT guard NaN/Inf — callers use it for integer values (and Arrow
-/// integral/float16 columns) that can never be NaN/Inf.
+/// integral columns) that can never be NaN/Inf.
 pub fn write_number_opt(
     worksheet: &mut Worksheet,
     row: u32,
@@ -464,6 +534,90 @@ pub fn write_string_opt(
     Ok(())
 }
 
+/// Name where an over-long string came from. The crate's error names no
+/// cell, and counting characters on every write would tax the hot path, so
+/// the length is only looked at once a write has failed.
+#[cold]
+pub fn string_err(err: PyErr, val: &str, loc: Loc<'_>) -> PyErr {
+    if val.len() <= 32_767 || val.chars().count() <= 32_767 {
+        return err;
+    }
+    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+        "{loc}: a string of {} characters is past Excel's limit of 32,767 per cell. \
+         Shorten it, or split it across cells.",
+        val.chars().count()
+    ))
+}
+
+/// Largest integer magnitude an f64 holds for every value up to it. Past it
+/// a number cell would change the value, so such integers go in as text.
+pub const MAX_EXACT_INT: u64 = 1 << 53;
+
+/// Integers written as text because they are past 2^53, counted per column
+/// for one warning each once the sheet is written. A `RefCell` since every
+/// write path already carries the layout, but only by shared reference.
+#[derive(Default)]
+pub struct BigInts(std::cell::RefCell<std::collections::BTreeMap<u16, usize>>);
+
+impl BigInts {
+    /// Write an integer, as a number when an f64 holds it exactly and as its
+    /// digits otherwise. `int` is the magnitude test, `digits` only runs when
+    /// it fails. True when it wrote a number.
+    pub fn write(
+        &self,
+        worksheet: &mut Worksheet,
+        row: u32,
+        col: u16,
+        int: Option<i64>,
+        digits: impl FnOnce() -> PyResult<String>,
+        fmt: Option<&Format>,
+    ) -> PyResult<bool> {
+        match int {
+            Some(v) if v.unsigned_abs() <= MAX_EXACT_INT => {
+                write_number_opt(worksheet, row, col, v as f64, fmt).map(|()| true)
+            }
+            _ => {
+                *self.0.borrow_mut().entry(col).or_default() += 1;
+                write_string_opt(worksheet, row, col, &digits()?, fmt).map(|()| false)
+            }
+        }
+    }
+
+    /// A Python int, which can be any size. True when it wrote a number.
+    pub fn write_py(
+        &self,
+        worksheet: &mut Worksheet,
+        row: u32,
+        col: u16,
+        value: &Bound<'_, PyAny>,
+        fmt: Option<&Format>,
+    ) -> PyResult<bool> {
+        let int = value.extract::<i64>().ok();
+        // Only a real int is too big; anything else that fails, such as a
+        // missing marker, is not one and errors as it used to.
+        if int.is_none() && !value.is_instance_of::<pyo3::types::PyInt>() {
+            return write_number_opt(worksheet, row, col, value.extract()?, fmt).map(|()| true);
+        }
+        let digits = || Ok(value.str()?.to_str()?.to_owned());
+        self.write(worksheet, row, col, int, digits, fmt)
+    }
+
+    pub fn warn(&self, sheet: &str, headers: &[String], py: Python) -> PyResult<()> {
+        for (&col, &n) in self.0.borrow().iter() {
+            let name = headers.get(col as usize).map_or("?", String::as_str);
+            let what = if n == 1 { "integer" } else { "integers" };
+            warn_py(
+                py,
+                &format!(
+                    "sheet '{sheet}', column '{name}': {n} {what} beyond 2^53 written as text, since Excel \
+                     stores numbers as 64-bit floats and would change their digits"
+                ),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// Write a string as a clickable link, falling back to plain text when it is
 /// not one.
 ///
@@ -477,9 +631,22 @@ pub fn write_url_or_text(
     row: u32,
     col: u16,
     val: &str,
-    fmt: Option<&Format>,
+    col_fmt: Option<&Format>,
+    plain: Option<&Format>,
     text: Option<&str>,
 ) -> PyResult<()> {
+    // `col_fmt` is the column's own format, which replaces the link style as
+    // the crate does for any explicit format. `plain` is what a cell with no
+    // format of its own carries on this row (a band, a row format): that goes
+    // into the link style rather than replacing it.
+    let styled;
+    let fmt = match (col_fmt, plain) {
+        (None, Some(p)) => {
+            styled = Format::new().set_hyperlink().merge(p);
+            Some(&styled)
+        }
+        _ => col_fmt,
+    };
     // Display text rides on the Url itself rather than a second write, which
     // would overwrite the format the first one applied.
     let link = match text {
@@ -493,7 +660,7 @@ pub fn write_url_or_text(
     if wrote {
         return Ok(());
     }
-    write_string_opt(worksheet, row, col, val, fmt)
+    write_string_opt(worksheet, row, col, val, col_fmt.or(plain))
 }
 
 /// One column's link settings.
@@ -604,18 +771,28 @@ pub fn write_datetime_opt(
 }
 
 /// `true` if `val` begins with a character a spreadsheet may interpret as a
-/// formula (`=`, `+`, `-`, `@`) — the classic CSV-injection vector.
+/// formula: `= + - @`, or a tab or carriage return, which OWASP lists because
+/// some apps strip them and read what follows.
 fn needs_formula_guard(val: &str) -> bool {
-    matches!(val.as_bytes().first(), Some(b'=' | b'+' | b'-' | b'@'))
+    matches!(
+        val.as_bytes().first(),
+        Some(b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+    )
 }
 
-/// RFC-4180 escape with optional formula-injection guard. When `guard` is set
-/// and `val` starts with `= + - @`, a leading `'` is emitted so spreadsheet
+/// RFC-4180 escape with optional formula-injection guard. A field holding
+/// `delim`, a quote or a line break is quoted. When `guard` is set and `val`
+/// starts with a formula trigger, a leading `'` is emitted so spreadsheet
 /// apps treat the cell as text instead of a formula. The guard byte is placed
 /// inside the quotes when the field is quoted.
-pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, guard: bool) {
+pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, delim: u8, guard: bool) {
     let prefix = guard && needs_formula_guard(val);
-    if val.contains(',') || val.contains('\n') || val.contains('\r') || val.contains('"') {
+    // The guard's `'` counts too, should it be the delimiter.
+    if (prefix && delim == b'\'')
+        || val
+            .bytes()
+            .any(|b| b == delim || b == b'\n' || b == b'\r' || b == b'"')
+    {
         output.push(b'"');
         if prefix {
             output.push(b'\'');
@@ -635,6 +812,18 @@ pub fn write_csv_escaped_guarded(output: &mut Vec<u8>, val: &str, guard: bool) {
     }
 }
 
+/// End the CSV row that began at `row_start`. A one-column row whose field
+/// is empty would otherwise be a blank line, which readers skip, so it is
+/// written as `""`. A row of more columns always holds a delimiter, so for
+/// it the check is one failed comparison.
+#[inline]
+pub fn end_csv_row(output: &mut Vec<u8>, row_start: usize, ncols: usize) {
+    if output.len() == row_start && ncols == 1 {
+        output.extend_from_slice(b"\"\"");
+    }
+    output.push(b'\n');
+}
+
 /// Save a workbook to a file path or writable buffer.
 pub fn save_workbook(
     py: Python,
@@ -649,10 +838,24 @@ pub fn save_workbook(
     // first and the rest runs detached.
     if let Ok(path) = file_or_buffer.extract::<PathBuf>(py) {
         return py.detach(|| {
+            // The zip goes to a sibling temporary that is renamed into place,
+            // so an I/O error part-way, such as a full disk, leaves the old
+            // file intact rather than truncated. The crate's own `save`
+            // already checks the workbook before creating the file; this
+            // covers the write itself. A symlink, a FIFO, a read-only or
+            // hard-linked file, or a directory with no room for a temporary
+            // is written in place, as before.
             // The exception class comes from the error variant, not from the
             // fact that this is the save step.
-            workbook.save(&path).map_err(crate::worksheet::xlsx_err)?;
-            Ok(())
+            match crate::atomic_file::TempFile::beside(&path) {
+                Some(mut temp) => {
+                    workbook
+                        .save_to_writer(temp.writer())
+                        .map_err(crate::worksheet::xlsx_err)?;
+                    temp.place(&path).map_err(crate::atomic_file::io_err)
+                }
+                None => workbook.save(&path).map_err(crate::worksheet::xlsx_err),
+            }
         });
     }
 
@@ -701,18 +904,27 @@ pub fn new_workbook() -> Workbook {
 /// 9% larger, and level 1 took 0.30s for one 70% larger. Level 9 is strictly
 /// worse than the default — 3.8x the time for 0.5% less file — so it is
 /// allowed but never a good idea.
-pub fn apply_compression_level(workbook: &mut Workbook, level: Option<i64>) -> PyResult<()> {
-    let Some(level) = level else {
+pub fn apply_compression_level(
+    workbook: &mut Workbook,
+    level: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let Some(given) = level.filter(|v| !v.is_none()) else {
         return Ok(());
     };
-    if !(1..=9).contains(&level) {
+    // Wider than i64 is out of range too, not an OverflowError.
+    let level = match given.extract::<i64>() {
+        Ok(l) => Some(l),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(given.py()) => None,
+        Err(e) => return Err(e),
+    };
+    if !level.is_some_and(|l| (1..=9).contains(&l)) {
         return Err(crate::options::value_err(format!(
-            "compression_level must be between 1 and 9, not {level}. 1 is the fastest and \
+            "compression_level must be between 1 and 9, not {given}. 1 is the fastest and \
              gives the largest file, 6 is the default, and 9 costs several times the time \
              for a file no smaller."
         )));
     }
-    workbook.set_zip_compression_level(level as u8);
+    workbook.set_zip_compression_level(level.unwrap_or(6) as u8);
     Ok(())
 }
 
@@ -738,13 +950,32 @@ pub fn reject_duplicate_headers(headers: &[String]) -> PyResult<()> {
     Ok(())
 }
 
+/// The data columns to write, by position, or `None` for all of them.
+/// `read_only` names columns other options read from, such as note text,
+/// which are left out unless `columns` names them.
 pub fn select_indices(
     headers: &[String],
     columns: Option<&Vec<String>>,
+    read_only: &[&str],
 ) -> PyResult<Option<Vec<usize>>> {
     reject_duplicate_headers(headers)?;
+    for name in read_only {
+        if !headers.iter().any(|h| h == name) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "note_columns: '{name}' is not in the data (available: {})",
+                headers.join(", ")
+            )));
+        }
+    }
     let Some(names) = columns else {
-        return Ok(None);
+        if read_only.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(
+            (0..headers.len())
+                .filter(|&i| !read_only.contains(&headers[i].as_str()))
+                .collect(),
+        ));
     };
     let mut indices: Vec<usize> = Vec::with_capacity(names.len());
     for name in names {
@@ -777,15 +1008,9 @@ pub fn apply_selection(headers: Vec<String>, indices: Option<&Vec<usize>>) -> Ve
     }
 }
 
-/// Write raw bytes to a file path or writable buffer.
+/// Write raw bytes to a writable buffer. A path never gets here:
+/// [`save_workbook`] writes those itself.
 pub fn write_bytes_to_target(py: Python, bytes: &[u8], file_or_buffer: Py<PyAny>) -> PyResult<()> {
-    if let Ok(path) = file_or_buffer.extract::<PathBuf>(py) {
-        std::fs::write(&path, bytes).map_err(|e| {
-            PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to write file: {}", e))
-        })?;
-        return Ok(());
-    }
-
     if let Ok(write_method) = file_or_buffer.getattr(py, "write") {
         let py_bytes = pyo3::types::PyBytes::new(py, bytes);
         write_method.call1(py, (py_bytes,))?;
@@ -797,13 +1022,24 @@ pub fn write_bytes_to_target(py: Python, bytes: &[u8], file_or_buffer: Py<PyAny>
     ))
 }
 
+/// Excel's widest column, in characters. The crate caps a wider one itself,
+/// but its pixel conversion overflows `u32` above about 6e8.
+pub const MAX_COLUMN_WIDTH: f64 = 255.0;
+
 /// `true` if `w` is a usable Excel column width (finite, non-negative).
 fn is_valid_width(w: f64) -> bool {
     w.is_finite() && w >= 0.0
 }
 
+/// pandas' missing markers, `pd.NA` and `pd.NaT`, matched by type name so
+/// pandas is never imported.
+pub fn is_pandas_missing(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let ty = value.get_type();
+    Ok(matches!(&*ty.name()?.to_cow()?, "NAType" | "NaTType"))
+}
+
 /// Emit a Python `UserWarning` from Rust.
-fn warn_py(py: Python, msg: &str) -> PyResult<()> {
+pub fn warn_py(py: Python, msg: &str) -> PyResult<()> {
     py.import("warnings")?.call_method1("warn", (msg,))?;
     Ok(())
 }
@@ -828,7 +1064,7 @@ pub fn apply_column_widths(
         if is_valid_width(w) {
             if ncols > 0 {
                 worksheet
-                    .set_column_range_width(0, ncols - 1, w)
+                    .set_column_range_width(0, ncols - 1, w.min(MAX_COLUMN_WIDTH))
                     .map_err(xlsx_err)?;
             }
         } else {
@@ -847,7 +1083,7 @@ pub fn apply_column_widths(
             match headers.iter().position(|h| h == &name) {
                 Some(idx) if is_valid_width(width) => {
                     worksheet
-                        .set_column_width(idx as u16, width)
+                        .set_column_width(idx as u16, width.min(MAX_COLUMN_WIDTH))
                         .map_err(xlsx_err)?;
                 }
                 Some(_) => warn_py(
@@ -872,7 +1108,7 @@ pub fn apply_column_widths(
             }
             if is_valid_width(width) {
                 worksheet
-                    .set_column_width(idx as u16, width)
+                    .set_column_width(idx as u16, width.min(MAX_COLUMN_WIDTH))
                     .map_err(xlsx_err)?;
             } else {
                 warn_py(

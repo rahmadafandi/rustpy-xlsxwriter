@@ -10,8 +10,12 @@ rename to do — so those are written through directly. That fallback is what
 these tests mostly guard, because it is the part that is easy to break.
 """
 
+import errno
 import os
 import stat
+import subprocess
+import sys
+import textwrap
 import threading
 
 import pytest
@@ -109,3 +113,112 @@ def test_a_fifo_receives_the_rows(tmp_path):
 def test_dev_stdout_is_written_through(capfd):
     write_csv([{"a": 1}, {"a": 2}], "/dev/stdout")
     assert capfd.readouterr().out.endswith("a\n1\n2\n")
+
+
+def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    real.write_text("old\n")
+    link.symlink_to(real)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
+
+    assert link.is_symlink()
+    # Emptied, not left holding a truncated export.
+    assert real.read_text() == ""
+
+
+def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
+    first, second = tmp_path / "first.csv", tmp_path / "second.csv"
+    first.write_text("old\n")
+    os.link(first, second)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(first))
+
+    assert first.exists() and second.exists()
+    assert os.stat(first).st_ino == os.stat(second).st_ino
+    assert first.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "name",
+    # The temporary's name comes from the target's: a long one used to pass
+    # NAME_MAX and a non-UTF-8 one was refused, and both went in place, where
+    # the failure emptied the old file.
+    [b"a" * 246 + b".csv", b"caf\xe9.csv"],
+    ids=["250-bytes", "non-utf8"],
+)
+def test_the_old_file_survives_whatever_its_name(tmp_path, name):
+    path = tmp_path / os.fsdecode(name)
+    path.write_text("OLD CONTENT")
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(path))
+    assert path.read_text() == "OLD CONTENT"
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+    write_csv(ROWS, str(path))
+    assert path.read_text() == "a,b\n1,2\n"
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
+def test_a_failed_write_whose_destination_vanished_keeps_the_link(tmp_path):
+    """The destination a dangling symlink got is removed through the link's
+    target. Once that cannot be resolved, the link itself must stay."""
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    link.symlink_to(real)
+
+    def rows():
+        yield from BIG
+        real.unlink()
+        yield {"a": 1, "UNKNOWN": 2}
+
+    with pytest.raises(ValueError):
+        write_csv(rows(), str(link))
+    assert link.is_symlink()
+
+
+def test_a_failed_write_through_a_dangling_symlink_removes_what_it_made(tmp_path):
+    real, link = tmp_path / "real.csv", tmp_path / "link.csv"
+    link.symlink_to(real)
+
+    with pytest.raises(ValueError):
+        write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
+
+    assert link.is_symlink()
+    # Removed, not left as an empty file that reads as a valid export.
+    assert not real.exists()
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+@pytest.mark.parametrize("lib", ["pandas", "polars"])
+def test_a_full_device_raises_enospc_on_the_arrow_path(lib):
+    """A sink error is not retried on the slow path, which hid it behind EINVAL."""
+    mod = pytest.importorskip(lib)
+    frame = mod.DataFrame({"a": list(range(200_000)), "b": ["x" * 10] * 200_000})
+    with pytest.raises(OSError) as info:
+        write_csv(frame, "/dev/full")
+    assert info.value.errno == errno.ENOSPC
+
+
+def test_a_symlink_at_the_temporary_name_is_not_followed(tmp_path):
+    """The temporary name is predictable, and a symlink planted there used to
+    redirect the write to its destination. The xlsx save shares the code."""
+    script = textwrap.dedent(
+        """
+        import os, sys
+        from rustpy_xlsxwriter import write_csv, write_worksheet
+        d = sys.argv[1]
+        victim = os.path.join(d, "victim.txt")
+        for name in ("out.csv", "out.xlsx"):
+            for n in range(4):
+                os.symlink(victim, os.path.join(d, f".{name}.{os.getpid()}.{n}.tmp"))
+        write_csv([{"a": 1}], os.path.join(d, "out.csv"))
+        write_worksheet([{"a": 1}], os.path.join(d, "out.xlsx"))
+        """
+    )
+    (tmp_path / "victim.txt").write_text("KEEP")
+    subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=True)
+    assert (tmp_path / "victim.txt").read_text() == "KEEP"
+    assert (tmp_path / "out.csv").read_text() == "a\n1\n"
+    assert not (tmp_path / "out.csv").is_symlink()
+    assert not (tmp_path / "out.xlsx").is_symlink()

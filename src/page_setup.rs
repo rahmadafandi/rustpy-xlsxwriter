@@ -12,7 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::Worksheet;
 
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 use crate::worksheet::xlsx_err;
 
 /// Excel's own defaults, in inches, used for any margin left unset.
@@ -80,7 +80,7 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
         )
     })?;
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = crate::options::key_str(&key, "page_setup['margins']")?;
         if !MARGIN_KEYS.contains(&name.as_str()) {
             return Err(value_err(format!(
                 "page_setup: unknown margin '{name}' (expected one of {})",
@@ -91,10 +91,25 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
     let mut out = DEFAULT_MARGINS;
     for (i, name) in MARGIN_KEYS.iter().enumerate() {
         if let Some(v) = map.get_item(name)? {
-            out[i] = v.extract()?;
+            out[i] = extract_as(&v, &format!("margins.{name}"), "page_setup")?;
         }
     }
     Ok(out)
+}
+
+/// A 0-based `first..=last` span, in order and on the sheet.
+fn check_span(key: &str, what: &str, first: u32, last: u32, max: u32) -> PyResult<()> {
+    if first > last {
+        return Err(value_err(format!(
+            "page_setup: '{key}' is inverted: the last {what} ({last}) precedes the first ({first})"
+        )));
+    }
+    if last > max {
+        return Err(value_err(format!(
+            "page_setup: '{key}' reaches {what} {last}, past Excel's last {what}, {max}"
+        )));
+    }
+    Ok(())
 }
 
 impl PageSetup {
@@ -108,10 +123,10 @@ impl PageSetup {
             .map_err(|_| value_err("page_setup must be a dict".to_string()))?;
 
         for (key, value) in map.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "page_setup")?;
             match name.as_str() {
-                "landscape" => setup.landscape = Some(value.extract()?),
-                "paper_size" => setup.paper_size = Some(value.extract()?),
+                "landscape" => setup.landscape = Some(extract_as(&value, &name, "page_setup")?),
+                "paper_size" => setup.paper_size = Some(extract_as(&value, &name, "page_setup")?),
                 "margins" => setup.margins = Some(margins(&value)?),
                 "print_area" => {
                     setup.print_area = Some(value.extract().map_err(|_| {
@@ -133,14 +148,24 @@ impl PageSetup {
                         )
                     })?)
                 }
-                "scale" => setup.scale = Some(value.extract()?),
-                "center_horizontally" => setup.center_horizontally = Some(value.extract()?),
-                "center_vertically" => setup.center_vertically = Some(value.extract()?),
-                "print_gridlines" => setup.print_gridlines = Some(value.extract()?),
-                "print_headings" => setup.print_headings = Some(value.extract()?),
-                "first_page_number" => setup.first_page_number = Some(value.extract()?),
-                "header" => setup.header = Some(value.extract()?),
-                "footer" => setup.footer = Some(value.extract()?),
+                "scale" => setup.scale = Some(extract_as(&value, &name, "page_setup")?),
+                "center_horizontally" => {
+                    setup.center_horizontally = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "center_vertically" => {
+                    setup.center_vertically = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "print_gridlines" => {
+                    setup.print_gridlines = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "print_headings" => {
+                    setup.print_headings = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "first_page_number" => {
+                    setup.first_page_number = Some(extract_as(&value, &name, "page_setup")?)
+                }
+                "header" => setup.header = Some(extract_as(&value, &name, "page_setup")?),
+                "footer" => setup.footer = Some(extract_as(&value, &name, "page_setup")?),
                 _ => {
                     return Err(value_err(format!(
                         "page_setup: unknown key '{name}' (expected one of {})",
@@ -157,7 +182,68 @@ impl PageSetup {
                     .to_string(),
             ));
         }
+        setup.check()?;
         Ok(setup)
+    }
+
+    /// Refuse what the crate would drop with only a line on stderr, or raise
+    /// later as a `RuntimeError`.
+    fn check(&self) -> PyResult<()> {
+        if let Some(s) = self.scale.filter(|s| !(10..=400).contains(s)) {
+            return Err(value_err(format!(
+                "page_setup: 'scale' must be 10 to 400 (percent), not {s}"
+            )));
+        }
+        for (key, text) in [("header", &self.header), ("footer", &self.footer)] {
+            let Some(text) = text else { continue };
+            // Excel's limit counts the codes the `&[Page]` style names stand
+            // for, in UTF-16 units, as the crate does.
+            let expanded = [
+                ("&[Tab]", "&A"),
+                ("&[Date]", "&D"),
+                ("&[File]", "&F"),
+                ("&[Page]", "&P"),
+                ("&[Path]", "&Z"),
+                ("&[Time]", "&T"),
+                ("&[Pages]", "&N"),
+                ("&[Picture]", "&G"),
+            ]
+            .iter()
+            .fold(text.clone(), |t, (long, short)| t.replace(long, short));
+            let len = expanded.encode_utf16().count();
+            if len > 255 {
+                return Err(value_err(format!(
+                    "page_setup: '{key}' is {len} characters; Excel allows 255"
+                )));
+            }
+        }
+        if let Some(m) = self.margins {
+            if let Some((name, v)) = MARGIN_KEYS
+                .iter()
+                .zip(m)
+                .find(|(_, v)| !v.is_finite() || *v < 0.0)
+            {
+                return Err(value_err(format!(
+                    "page_setup: margin '{name}' must be a non-negative number of inches, not {v}"
+                )));
+            }
+        }
+        let rows =
+            |key: &str, first: u32, last: u32| check_span(key, "row", first, last, 1_048_575);
+        let cols = |key: &str, first: u16, last: u16| {
+            check_span(key, "column", u32::from(first), u32::from(last), 16_383)
+        };
+        if let Some((r1, c1, r2, c2)) = self.print_area {
+            rows("print_area", r1, r2)?;
+            cols("print_area", c1, c2)?;
+        }
+        if let Some((first, last)) = self.repeat_rows {
+            rows("repeat_rows", first, last)?;
+        }
+        if let Some((first, last)) = self.repeat_columns {
+            cols("repeat_columns", first, last)?;
+        }
+        Ok(())
     }
 
     /// Applied before the first data row, like the rest of the per-sheet

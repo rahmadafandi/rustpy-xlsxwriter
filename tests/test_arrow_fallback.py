@@ -10,21 +10,16 @@ regression stays covered wherever the suite runs.
 """
 
 import datetime
+import io
 
 import openpyxl
 import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
 
+from conftest import Positional, StubSeries
 
-class _Series:
-    def __init__(self, values):
-        self._values = values
-
-    def tolist(self):
-        return list(self._values)
-
-    to_list = tolist
+_Series = StubSeries
 
 
 class _Dtype:
@@ -39,10 +34,11 @@ class _Dtype:
             "b": "Boolean",
             "O": "String",
             "M": "Datetime",
+            "T": "Time",
         }[self.kind]
 
 
-class _BrokenArrowFrame:
+class _BrokenArrowFrame(Positional):
     """Pandas-shaped, and its Arrow stream raises like pandas without pyarrow."""
 
     def __init__(self, data, kinds):
@@ -264,3 +260,78 @@ def test_fallback_handles_none(tmp_path, frame_cls):
 
     ws = openpyxl.load_workbook(path).active
     assert [ws.cell(r, 1).value for r in (2, 3, 4)] == [1, None, 3]
+
+
+def test_fallback_writes_pandas_na_in_an_integer_column_as_missing(tmp_path):
+    import warnings
+
+    import pandas as pd
+
+    path = tmp_path / "na.xlsx"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        write_worksheet(_BrokenArrowFrame({"v": [1, pd.NA, 3]}, ["i"]), str(path), na_rep="-")
+    ws = openpyxl.load_workbook(path).active
+    assert [ws.cell(r, 1).value for r in (2, 3, 4)] == [1, "-", 3]
+
+
+def test_real_pandas_without_pyarrow_writes_every_missing_marker_as_na_rep(tmp_path):
+    """Only an integer column used to check for pd.NA: a nullable boolean or
+    Float64 NA and a datetime NaT raised TypeError, and string NA became "<NA>"."""
+    from unittest import mock
+
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame(
+        {
+            "b": pd.array([True, None], dtype="boolean"),
+            "f": pd.array([1.5, None], dtype="Float64"),
+            "d": pd.to_datetime(["2020-01-01", None]),
+            "s": pd.array(["x", None], dtype="string"),
+        }
+    )
+    path = tmp_path / "missing.xlsx"
+    with mock.patch.object(
+        pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("no pyarrow"), create=True
+    ):
+        write_worksheet(df, str(path), na_rep="NA")
+    ws = openpyxl.load_workbook(path).active
+    assert [c.value for c in ws[2]] == [True, 1.5, datetime.datetime(2020, 1, 1), "x"]
+    assert [c.value for c in ws[3]] == ["NA"] * 4
+
+
+def test_polars_fallback_leaves_a_time_column_general(tmp_path):
+    """The datetime column format showed its header and empty cells as
+    dates; the cells carry the time format, as on the other paths."""
+    path = tmp_path / "time.xlsx"
+    write_worksheet(_BrokenArrowPolarsFrame({"t": [datetime.time(1, 2, 3), None]}, ["T"]), str(path))
+    ws = openpyxl.load_workbook(path).active
+    assert ws.column_dimensions["A"].number_format == "General"
+    assert ws["A2"].value == datetime.time(1, 2, 3)
+    assert ws["A2"].number_format == "hh:mm:ss"
+
+
+def test_fallback_refuses_a_polars_duration_like_arrow(tmp_path):
+    """It used to be written as str(timedelta)."""
+    frame = _BrokenArrowPolarsFrame({"d": [datetime.timedelta(days=1)]}, ["M"])
+    with pytest.raises(ValueError, match="column 'd'.*no duration type"):
+        write_worksheet(frame, str(tmp_path / "dur.xlsx"))
+
+
+@pytest.mark.parametrize("output_format", ["xlsx", "csv"])
+def test_polars_null_column_takes_the_arrow_path(monkeypatch, output_format):
+    """polars exports a Null column in a form the Arrow reader refused, which
+    sent the whole frame down the slow per-column path."""
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"a": [1, 2], "b": pl.Series([None, None], dtype=pl.Null)})
+
+    def no_fallback(*_args):
+        raise AssertionError("took the fallback path")
+
+    monkeypatch.setattr(pl.DataFrame, "get_column", no_fallback)
+    buf = io.BytesIO()
+    FastExcel(buf, output_format=output_format).format(na_rep="NA").sheet("S", frame).save()
+    if output_format == "csv":
+        assert buf.getvalue() == b"a,b\n1,NA\n2,NA\n"
+    else:
+        ws = openpyxl.load_workbook(buf).active
+        assert [[c.value for c in r] for r in ws.iter_rows()] == [["a", "b"], [1, "NA"], [2, "NA"]]

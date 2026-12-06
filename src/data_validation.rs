@@ -49,11 +49,74 @@ const KEYS: [&str; 14] = [
 #[derive(Default)]
 pub struct DataValidations(Vec<(String, DataValidation)>);
 
-fn get<'py>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
-    map.get_item(key)
+/// Read an optional key, as a `ValueError` naming the key when its value has
+/// the wrong type rather than pyo3's bare `TypeError`.
+pub fn typed<'py, T>(map: &Bound<'py, PyDict>, key: &str, what: &str) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    match map.get_item(key)? {
+        Some(v) => crate::options::extract_as(&v, key, what).map(Some),
+        None => Ok(None),
+    }
 }
 
-fn need<'py>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<Bound<'py, PyAny>> {
+/// Refuse a bool where a number is meant: `True` would pass as the int 1.
+pub fn not_bool(map: &Bound<'_, PyDict>, key: &str, what: &str) -> PyResult<()> {
+    match map.get_item(key)? {
+        Some(v) if v.extract::<bool>().is_ok() => Err(value_err(format!(
+            "{what}: '{key}' must be a number, not {v}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuse the keys a rule's `criteria` does not read, which would otherwise
+/// be dropped without a word: `min` under `>`, `value` under `between`.
+pub fn unused(map: &Bound<'_, PyDict>, criteria: &str, what: &str) -> PyResult<()> {
+    let ignored: &[&str] = if matches!(criteria, "between" | "not_between") {
+        &["value"]
+    } else {
+        &["min", "max"]
+    };
+    for key in ignored {
+        if map.contains(*key)? {
+            return Err(value_err(format!(
+                "{what}: '{key}' is not used with criteria '{criteria}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// An error's message without its type name, to wrap in another.
+pub fn message(err: &PyErr) -> String {
+    Python::attach(|py| err.value(py).to_string())
+}
+
+/// Add the column a rule belongs to, so a bad value can be found.
+pub fn in_column(err: PyErr, column: &str) -> PyErr {
+    if Python::attach(|py| err.is_instance_of::<pyo3::exceptions::PyValueError>(py)) {
+        value_err(format!("{} (column '{column}')", message(&err)))
+    } else {
+        err
+    }
+}
+
+fn get<'py, T>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    typed(map, key, "data_validations")
+}
+
+fn need<'py, T>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
     get(map, key)?
         .ok_or_else(|| value_err(format!("data_validations: a '{kind}' rule needs '{key}'")))
 }
@@ -78,7 +141,7 @@ enum Cmp {
 /// which also gives a place to reject 2.5 for a whole-number rule instead of
 /// quietly truncating it.
 fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64)> {
-    let criteria: String = need(map, "criteria", kind)?.extract()?;
+    let criteria: String = need(map, "criteria", kind)?;
     let cmp = match criteria.as_str() {
         "==" | "equal_to" => Cmp::EqualTo,
         "!=" | "not_equal_to" => Cmp::NotEqualTo,
@@ -95,14 +158,33 @@ fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64
             )))
         }
     };
+    unused(map, &criteria, "data_validations")?;
+    let num = |key: &str| -> PyResult<f64> {
+        not_bool(map, key, "data_validations")?;
+        let v: f64 = need(map, key, kind)?;
+        // Written as text into the rule's formula, where NaN or inf is not a
+        // number Excel can read.
+        if !v.is_finite() {
+            return Err(value_err(format!(
+                "data_validations: '{key}' of a '{kind}' rule must be a finite number, not {v}"
+            )));
+        }
+        Ok(v)
+    };
     match cmp {
-        Cmp::Between | Cmp::NotBetween => Ok((
-            cmp,
-            need(map, "min", kind)?.extract()?,
-            need(map, "max", kind)?.extract()?,
-        )),
+        Cmp::Between | Cmp::NotBetween => {
+            let (min, max) = (num("min")?, num("max")?);
+            // Excel refuses such a rule in its own dialog: no value is
+            // between, so it would reject or accept every entry.
+            if min > max {
+                return Err(value_err(format!(
+                    "data_validations: 'min' ({min}) of a '{kind}' rule is above 'max' ({max})"
+                )));
+            }
+            Ok((cmp, min, max))
+        }
         _ => {
-            let v: f64 = need(map, "value", kind)?.extract()?;
+            let v = num("value")?;
             Ok((cmp, v, v))
         }
     }
@@ -125,40 +207,40 @@ fn build_rule<T: rust_xlsxwriter::IntoDataValidationValue>(
     }
 }
 
-/// Narrow to a whole number, refusing a fraction rather than truncating it.
-fn whole(v: f64, kind: &str) -> PyResult<i64> {
+/// Narrow to the rule's integer type, refusing a fraction or a value out of
+/// its range rather than truncating or wrapping it.
+fn whole<T>(v: f64, kind: &str, min: T, max: T) -> PyResult<T>
+where
+    T: TryFrom<i64> + std::fmt::Display,
+{
     if v.fract() != 0.0 {
         return Err(value_err(format!(
             "data_validations: a '{kind}' rule needs whole numbers; got {v}"
         )));
     }
-    Ok(v as i64)
+    // `as` saturates, so a value past i64 still fails the conversion.
+    T::try_from(v as i64).map_err(|_| {
+        value_err(format!(
+            "data_validations: a '{kind}' rule takes {min} to {max}; got {v}"
+        ))
+    })
 }
 
 /// The messages and flags every rule type accepts.
 fn decorate(mut dv: DataValidation, map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
-    if let Some(v) = get(map, "input_title")? {
-        dv = dv
-            .set_input_title(v.extract::<String>()?)
-            .map_err(xlsx_err)?;
+    if let Some(v) = get::<String>(map, "input_title")? {
+        dv = dv.set_input_title(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get(map, "input_message")? {
-        dv = dv
-            .set_input_message(v.extract::<String>()?)
-            .map_err(xlsx_err)?;
+    if let Some(v) = get::<String>(map, "input_message")? {
+        dv = dv.set_input_message(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get(map, "error_title")? {
-        dv = dv
-            .set_error_title(v.extract::<String>()?)
-            .map_err(xlsx_err)?;
+    if let Some(v) = get::<String>(map, "error_title")? {
+        dv = dv.set_error_title(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get(map, "error_message")? {
-        dv = dv
-            .set_error_message(v.extract::<String>()?)
-            .map_err(xlsx_err)?;
+    if let Some(v) = get::<String>(map, "error_message")? {
+        dv = dv.set_error_message(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get(map, "error_style")? {
-        let name: String = v.extract()?;
+    if let Some(name) = get::<String>(map, "error_style")? {
         dv = dv.set_error_style(match name.as_str() {
             "stop" => DataValidationErrorStyle::Stop,
             "warning" => DataValidationErrorStyle::Warning,
@@ -171,28 +253,42 @@ fn decorate(mut dv: DataValidation, map: &Bound<'_, PyDict>) -> PyResult<DataVal
             }
         });
     }
-    if let Some(v) = get(map, "ignore_blank")? {
-        dv = dv.ignore_blank(v.extract()?);
+    if let Some(v) = get::<bool>(map, "ignore_blank")? {
+        dv = dv.ignore_blank(v);
     }
-    if let Some(v) = get(map, "show_dropdown")? {
-        dv = dv.show_dropdown(v.extract()?);
+    if let Some(v) = get::<bool>(map, "show_dropdown")? {
+        dv = dv.show_dropdown(v);
     }
     Ok(dv)
 }
 
 fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
     reject_unknown_keys(map, "data_validations", &KEYS)?;
-    let kind: String = need(map, "type", "data validation")?.extract()?;
+    let kind: String = need(map, "type", "data validation")?;
     let dv = DataValidation::new();
 
     let dv = match kind.as_str() {
         "list" => {
-            let values: Vec<String> = need(map, "values", "list")?.extract().map_err(|_| {
+            let values: Bound<'_, PyAny> = need(map, "values", "list")?;
+            let values: Vec<String> = values.extract().map_err(|_| {
                 value_err(
                     "data_validations: a 'list' rule needs 'values' as a list of strings"
                         .to_string(),
                 )
             })?;
+            if values.is_empty() {
+                return Err(value_err(
+                    "data_validations: a 'list' rule needs at least one value".to_string(),
+                ));
+            }
+            // The inline list is comma-separated with no escape, so "a,b"
+            // would become two items.
+            if let Some(v) = values.iter().find(|v| v.contains(',')) {
+                return Err(value_err(format!(
+                    "data_validations: list value '{v}' contains a comma, which Excel \
+                     would split into two dropdown items"
+                )));
+            }
             // Excel caps the inline list at 255 characters including
             // separators; the crate reports that rather than writing a file
             // Excel will refuse to open.
@@ -202,8 +298,8 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
             let (cmp, a, b) = numeric_parts(map, "whole_number")?;
             dv.allow_whole_number(build_rule(
                 cmp,
-                whole(a, "whole_number")? as i32,
-                whole(b, "whole_number")? as i32,
+                whole(a, "whole_number", i32::MIN, i32::MAX)?,
+                whole(b, "whole_number", i32::MIN, i32::MAX)?,
             ))
         }
         "decimal" => {
@@ -214,12 +310,13 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
             let (cmp, a, b) = numeric_parts(map, "text_length")?;
             dv.allow_text_length(build_rule(
                 cmp,
-                whole(a, "text_length")? as u32,
-                whole(b, "text_length")? as u32,
+                whole(a, "text_length", u32::MIN, u32::MAX)?,
+                whole(b, "text_length", u32::MIN, u32::MAX)?,
             ))
         }
         "custom" => {
-            let formula: String = need(map, "formula", "custom")?.extract()?;
+            let formula: String = need(map, "formula", "custom")?;
+            crate::formula::check_formula(&formula, "data_validations")?;
             dv.allow_custom(Formula::new(formula))
         }
         "any" => dv.allow_any_value(),
@@ -244,13 +341,14 @@ impl DataValidations {
         })?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = crate::options::key_str(&key, "data_validations")?;
             let rule = value.cast::<PyDict>().map_err(|_| {
                 value_err(format!(
                     "data_validations: the rule for '{column}' must be a dict"
                 ))
             })?;
-            out.push((column, parse_rule(rule)?));
+            let rule = parse_rule(rule).map_err(|e| in_column(e, &column))?;
+            out.push((column, rule));
         }
         Ok(DataValidations(out))
     }

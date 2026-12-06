@@ -7,6 +7,8 @@ import pytest
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
 
+from conftest import Positional, StubSeries
+
 BAND = "#F2F2F2"
 BAND_ARGB = "FFF2F2F2"
 NO_FILL = "00000000"
@@ -103,6 +105,31 @@ def test_merge_wrong_arity_raises(tmp_path):
         )
 
 
+@pytest.mark.parametrize("buffered", [False, True])
+def test_merge_value_keeps_its_type(tmp_path, buffered):
+    """None used to be written as the text "None", and a number as text."""
+    path = tmp_path / "typed-merge.xlsx"
+    write_worksheet(
+        [{"a": 1, "b": 2}],
+        str(path),
+        header_row=3,
+        # dedupe_strings buffers the sheet; without it the merges go through
+        # constant-memory mode, which must still reach the first cell.
+        dedupe_strings=buffered,
+        merge_ranges=[
+            (0, 0, 1, 1, None),
+            (0, 2, 1, 3, 42.5, Format().set_bold()),
+            (2, 0, 2, 1, True),
+        ],
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A1"].value in (None, "")
+    assert ws["C1"].value == 42.5 and ws["C1"].data_type == "n"
+    assert ws["C1"].font.b
+    assert ws["A3"].value is True
+    assert len(ws.merged_cells.ranges) == 3
+
+
 # --- row heights and row formats -----------------------------------------
 
 
@@ -122,7 +149,7 @@ def test_row_heights_and_row_formats(tmp_path):
 
 
 def test_row_height_survives_row_format_on_same_row(tmp_path):
-    """`set_row_format` resets a row's height unless the height lands first."""
+    """A height and a format on the same row both stick."""
     path = tmp_path / "both.xlsx"
     write_worksheet(
         _records(2),
@@ -135,9 +162,11 @@ def test_row_height_survives_row_format_on_same_row(tmp_path):
     assert ws["A1"].font.bold
 
 
-def test_negative_row_height_raises(tmp_path):
-    with pytest.raises(ValueError, match="must not be negative"):
-        write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), row_heights={0: -5})
+@pytest.mark.parametrize("height", [-5, float("nan"), float("inf"), 409.5])
+def test_a_row_height_outside_excel_range_raises(tmp_path, height):
+    """NaN used to hide the row, and inf or 500 wrote a height Excel lacks."""
+    with pytest.raises(ValueError, match=r"row_heights\[1\] must be a height from 0 to 409"):
+        write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), row_heights={1: height})
 
 
 def test_row_formats_rejects_non_format(tmp_path):
@@ -231,6 +260,12 @@ def test_banding_offset_by_header_row(tmp_path):
 def test_bad_band_colour_raises(tmp_path):
     with pytest.raises(ValueError):
         write_worksheet([{"a": 1}], str(tmp_path / "bad.xlsx"), banded_rows="not-a-colour")
+
+
+def test_bad_band_colour_raises_without_rows_too(tmp_path):
+    """It used to be parsed only once there was a row to band."""
+    with pytest.raises(ValueError, match="banded_rows: invalid color 'nope'"):
+        write_worksheet([], str(tmp_path / "bad.xlsx"), banded_rows="nope")
 
 
 # --- builder + multi-sheet ------------------------------------------------
@@ -361,7 +396,7 @@ def test_banding_on_datetime_dataframe_column(tmp_path):
     assert "yyyy" in ws.cell(row=3, column=1).number_format
 
 
-class _FakeFrame:
+class _FakeFrame(Positional):
     """Pandas-shaped object without ``__arrow_c_stream__``.
 
     Modern pandas and Polars both expose the Arrow stream, so the
@@ -373,12 +408,7 @@ class _FakeFrame:
         def __init__(self, kind):
             self.kind = kind
 
-    class _Series:
-        def __init__(self, values):
-            self._values = values
-
-        def tolist(self):
-            return list(self._values)
+    _Series = StubSeries
 
     def __init__(self, data, kinds):
         self._data = data
@@ -418,6 +448,31 @@ def test_banding_on_dataframe_fallback_path(tmp_path):
     assert ws.cell(row=3, column=5).value == datetime.datetime(2026, 1, 2)
 
 
+@pytest.mark.parametrize("path_kind", ["records", "fallback", "arrow"])
+def test_banding_keeps_column_formats_on_text_and_bools(tmp_path, path_kind):
+    """A string or bool cell on a band row used to take only the band fill,
+    dropping its column format there."""
+    data = {"name": ["a", "b", "c"], "ok": [True, False, True]}
+    if path_kind == "records":
+        src = [dict(zip(data, row)) for row in zip(*data.values())]
+    elif path_kind == "fallback":
+        src = _FakeFrame(data, kinds=["O", "b"])
+    else:
+        src = pytest.importorskip("polars").DataFrame(data)
+    path = tmp_path / "fmt.xlsx"
+    write_worksheet(
+        src,
+        str(path),
+        banded_rows=BAND,
+        column_formats={"name": Format().set_bold(), "ok": Format().set_italic()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert _fills(ws, 3, 2) == [BAND_ARGB] * 2
+    for row in (2, 3, 4):
+        assert ws.cell(row=row, column=1).font.b, (path_kind, row)
+        assert ws.cell(row=row, column=2).font.i, (path_kind, row)
+
+
 def test_header_row_offset_on_dataframe_fallback_path(tmp_path):
     df = _FakeFrame({"a": [1, 2], "b": [3, 4]}, kinds=["i", "i"])
     path = tmp_path / "fallback-offset.xlsx"
@@ -428,3 +483,309 @@ def test_header_row_offset_on_dataframe_fallback_path(tmp_path):
     assert ws["A1"].value == "Banner"
     assert [c.value for c in ws[2]] == ["a", "b"]
     assert [c.value for c in ws[3]] == [1, 3]
+
+
+def test_row_options_survive_cells_on_several_title_rows(tmp_path):
+    # Constant-memory mode reads a row's options when it flushes the row,
+    # so they must be set before the cells above the header are written.
+    path = tmp_path / "titles.xlsx"
+    write_worksheet(
+        _records(2),
+        str(path),
+        header_row=3,
+        cells={"A1": "Title", "A2": "Sub"},
+        merge_ranges=[(2, 0, 2, 1, "Band", None)],
+        row_heights={0: 30.0, 1: 20.0, 4: 25.0},
+        row_formats={1: Format().set_border_bottom("thin")},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws.row_dimensions[1].height == pytest.approx(30.0, abs=0.5)
+    assert ws.row_dimensions[2].height == pytest.approx(20.0, abs=0.5)
+    assert ws.row_dimensions[5].height == pytest.approx(25.0, abs=0.5)
+    assert ws["A1"].value == "Title" and ws["A3"].value == "Band"
+
+
+def test_a_merged_date_with_a_format_keeps_its_date_format(tmp_path):
+    path = tmp_path / "m.xlsx"
+    write_worksheet(
+        _records(1),
+        str(path),
+        header_row=2,
+        merge_ranges=[(0, 0, 0, 2, datetime.date(2026, 1, 1), Format().set_align("center"))],
+    )
+    cell = openpyxl.load_workbook(path).active["A1"]
+    assert cell.value == datetime.datetime(2026, 1, 1)
+    assert cell.number_format == "yyyy-mm-dd"
+    assert cell.alignment.horizontal == "center"
+
+
+def test_a_merge_value_of_another_type_is_written_as_its_text(tmp_path):
+    import uuid
+
+    value = uuid.UUID(int=1)
+    path = tmp_path / "m.xlsx"
+    write_worksheet(_records(1), str(path), header_row=2, merge_ranges=[(0, 0, 0, 2, value)])
+    assert openpyxl.load_workbook(path).active["A1"].value == str(value)
+
+
+def _dated(kind, n=5):
+    cols = {
+        "d": [datetime.datetime(2024, 1, i + 1) for i in range(n)],
+        "x": list(range(n)),
+    }
+    if kind == "records":
+        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+    return pytest.importorskip(kind).DataFrame(cols)
+
+
+@pytest.mark.parametrize("kind", ["records", "pandas", "polars"])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_a_formatted_row_with_a_height_or_group_keeps_its_dates(tmp_path, kind, buffered):
+    """A date takes its number format from the column format merged with the
+    row's, which the crate only stores when the row format comes first."""
+    path = tmp_path / "dates.xlsx"
+    bold = Format().set_bold()
+    write_worksheet(
+        _dated(kind),
+        str(path),
+        dedupe_strings=buffered,
+        row_formats={r: bold for r in (1, 2, 3, 4, 5)},
+        row_heights={2: 30, 3: 0, 5: 25},
+        outline={"rows": [{"from": 1, "to": 3}, {"from": 5, "to": 5, "collapsed": True}]},
+    )
+    ws = openpyxl.load_workbook(path).active
+    for r in range(2, 7):
+        cell = ws.cell(row=r, column=1)
+        assert cell.is_date and cell.font.b, (r, cell.number_format)
+    dims = ws.row_dimensions
+    assert dims[3].height == pytest.approx(30, abs=0.5) and not dims[3].hidden
+    # A height of 0 hides the row inside an open group too.
+    assert dims[4].hidden and not dims[2].hidden
+    assert dims[6].hidden and dims[6].height == pytest.approx(25, abs=0.5)
+    assert [dims[r].outlineLevel for r in range(2, 7)] == [1, 1, 1, 0, 1]
+
+
+# A cell with a format of its own ignores its row's in Excel, so the row's
+# is merged into it.
+def _bottom(ws, ref):
+    return ws[ref].border.bottom.style
+
+
+def test_row_format_reaches_formatted_cells(tmp_path):
+    border = Format().set_border_bottom("thin")
+    rows = [{"a": "x", "f": 1.5, "d": datetime.date(2020, 1, 1)} for _ in range(4)]
+    path = tmp_path / "rf.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        bold_headers=True,
+        banded_rows="#EEEEEE",
+        float_format="0.00",
+        row_formats={0: border, 2: border},
+        totals_row={"f": "sum"},
+        totals_format=Format().set_bold(),
+        column_formats={"a": Format().set_italic()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    for ref in ("A1", "B1", "C1"):
+        assert ws[ref].font.bold and _bottom(ws, ref) == "thin"
+    # Row 2 (0-based) is a band row: fill, number format and border together.
+    assert ws["B3"].fill.fgColor.rgb.endswith("EEEEEE")
+    assert ws["B3"].number_format == "0.00" and _bottom(ws, "B3") == "thin"
+    assert ws["A3"].font.italic and _bottom(ws, "A3") == "thin"
+    assert _bottom(ws, "C3") == "thin"
+    assert _bottom(ws, "B2") is None
+
+
+def test_row_format_reaches_totals_cells(tmp_path):
+    rows = [{"f": 1.0}, {"f": 2.0}]
+    path = tmp_path / "rt.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        totals_row={"f": "sum"},
+        totals_format=Format().set_bold(),
+        row_formats={3: Format().set_border_top("thin")},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].font.bold and ws["A4"].border.top.style == "thin"
+
+
+def test_row_index_past_last_row_names_the_option():
+    import io
+
+    for option in ("row_heights", "row_formats"):
+        value = 20 if option == "row_heights" else Format()
+        with pytest.raises(ValueError, match=f"{option}: row 2000000 is past"):
+            write_worksheet([{"a": 1}], io.BytesIO(), **{option: {2_000_000: value}})
+
+
+def _cell_fills(path, cells):
+    ws = openpyxl.load_workbook(path).active
+    return [ws[c].fill.fgColor.rgb for c in cells]
+
+
+def test_row_format_on_the_first_date_stays_on_its_row(tmp_path):
+    from unittest import mock
+
+    import pandas as pd
+
+    red = Format().set_background_color("#FF0000")
+    recs = [{"d": datetime.datetime(2024, 1, i + 1)} for i in range(4)]
+    frames = [pd.DataFrame(recs).astype(object), pd.DataFrame(recs)]
+    for data in [recs, *frames]:
+        path = tmp_path / "rf.xlsx"
+        with mock.patch.object(
+            pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("no pyarrow"), create=True
+        ):
+            write_worksheet(data, str(path), row_formats={1: red})
+        assert _cell_fills(path, ["A1", "A2", "A3", "A4"]) == [NO_FILL, "FFFF0000", NO_FILL, NO_FILL]
+
+
+def test_row_format_reaches_numbers_after_dates_cells_merges_and_links(tmp_path):
+    red = Format().set_background_color("#FF0000")
+    path = tmp_path / "a.xlsx"
+    write_worksheet(
+        [{"m": datetime.date(2024, 1, 1)}, {"m": 5}], str(path), row_formats={2: red}
+    )
+    assert _cell_fills(path, ["A3"]) == ["FFFF0000"]
+
+    path = tmp_path / "b.xlsx"
+    write_worksheet(
+        [{"a": 1, "b": 2}],
+        str(path),
+        header_row=2,
+        row_formats={0: red, 1: red},
+        cells={"C1": datetime.date(2024, 1, 1), "D1": {"value": "x", "format": Format().set_bold()}},
+        merge_ranges=[(1, 0, 1, 1, "Banner", Format().set_bold())],
+    )
+    assert _cell_fills(path, ["C1", "D1", "A2"]) == ["FFFF0000"] * 3
+
+    path = tmp_path / "c.xlsx"
+    write_worksheet([{"u": "https://example.org"}], str(path), url_columns=["u"], row_formats={1: red})
+    assert _cell_fills(path, ["A2"]) == ["FFFF0000"]
+
+
+def test_arrow_dates_on_a_row_format_row_keep_the_column_format(tmp_path):
+    import pandas as pd
+
+    path = tmp_path / "d.xlsx"
+    frame = pd.DataFrame({"d": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"])})
+    write_worksheet(
+        frame,
+        str(path),
+        column_formats={"d": Format().set_num_format("dd/mm/yyyy")},
+        row_formats={2: Format().set_bold()},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"A{i}"].number_format for i in (2, 3, 4)] == ["dd/mm/yyyy"] * 3
+    assert ws["A3"].font.b
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_links_keep_their_style_on_band_rows_and_text_stays_plain(tmp_path, arrow):
+    import pandas as pd
+
+    def data(rows):
+        return pd.DataFrame(rows) if arrow else rows
+
+    path = tmp_path / "l.xlsx"
+    write_worksheet(data([{"u": "https://a.org"}] * 3), str(path), url_columns=["u"], banded_rows=BAND)
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"A{i}"].font.u for i in (2, 3, 4)] == ["single"] * 3
+    assert ws["A3"].fill.fgColor.rgb == BAND_ARGB
+
+    path = tmp_path / "t.xlsx"
+    write_worksheet(
+        data([{"u": "not a url"}, {"u": "x"}]), str(path), url_columns=["u"], row_formats={1: Format().set_bold()}
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A2"].font.u is None and ws["A2"].font.b
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_formula_columns_are_banded(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"a": 1}, {"a": 2}]
+    path = tmp_path / "f.xlsx"
+    write_worksheet(
+        pd.DataFrame(rows) if arrow else rows, str(path), banded_rows=BAND, formula_columns={"t": "=A{row}*2"}
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B3"].fill.fgColor.rgb == BAND_ARGB
+
+
+@pytest.mark.parametrize("kwargs", [{"header_format": Format().set_italic()}, {"float_format": "0.00"}, {"banded_rows": BAND}, {}])
+def test_index_columns_stay_bold(tmp_path, kwargs):
+    import pandas as pd
+    import polars as pl
+
+    rows = [
+        {"n": "a", "x": 1.5, "d": datetime.date(2024, 1, 1)},
+        {"n": "b", "x": 2.5, "d": datetime.date(2024, 1, 2)},
+    ]
+    frames = [rows, pd.DataFrame(rows).astype({"d": "datetime64[s]"}), pl.DataFrame(rows)]
+    for data in frames:
+        path = tmp_path / "i.xlsx"
+        write_worksheet(data, str(path), index_columns=["n", "x", "d"], **kwargs)
+        ws = openpyxl.load_workbook(path).active
+        assert all(ws[c].font.b for c in ("A2", "B2", "C2", "A3", "B3", "C3"))
+        assert ws["C2"].is_date
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_an_index_date_column_keeps_bold_and_date_on_totals(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"d": datetime.datetime(2024, 1, 1)}, {"d": datetime.datetime(2024, 1, 5)}]
+    path = tmp_path / "t.xlsx"
+    write_worksheet(pd.DataFrame(rows) if arrow else rows, str(path), index_columns=["d"], totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].number_format == ws["A2"].number_format and ws["A4"].font.b
+    assert ws["A2"].is_date and ws["A2"].font.b
+
+
+def test_an_index_formula_column_stays_bold_on_band_rows(tmp_path):
+    path = tmp_path / "f.xlsx"
+    write_worksheet(
+        [{"a": 1}, {"a": 2}, {"a": 3}],
+        str(path),
+        index_columns=["a", "t"],
+        formula_columns={"t": "=A{row}*2"},
+        banded_rows=BAND,
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert [ws[f"B{i}"].font.b for i in (2, 3, 4)] == [True] * 3
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_index_columns_with_a_table_keep_date_formats(tmp_path, arrow):
+    import pandas as pd
+
+    rows = [{"n": 1, "d": datetime.date(2020, 1, 1)}, {"n": 2, "d": datetime.date(2020, 1, 2)}]
+    data = pd.DataFrame(rows).astype({"d": "datetime64[s]"}) if arrow else rows
+    path = tmp_path / "t.xlsx"
+    write_worksheet(data, str(path), index_columns=["d"], table=True, totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B2"].is_date and ws["B2"].font.b
+    assert ws["B4"].number_format == ws["B2"].number_format and ws["B4"].font.b
+
+
+def test_totals_keep_dates_on_banded_and_index_formatted_columns(tmp_path):
+    rows = [{"n": 1.5, "d": datetime.date(2020, 1, 1)}, {"n": 2.5, "d": datetime.date(2020, 1, 2)}]
+    path = tmp_path / "b.xlsx"
+    write_worksheet(rows, str(path), banded_rows=BAND, totals_row={"d": "max"})
+    ws = openpyxl.load_workbook(path).active
+    assert ws["B4"].number_format == ws["B2"].number_format
+
+    path = tmp_path / "i.xlsx"
+    write_worksheet(
+        rows,
+        str(path),
+        index_columns=["n"],
+        column_formats={"n": Format().set_num_format("0.000")},
+        totals_row={"n": "sum"},
+    )
+    ws = openpyxl.load_workbook(path).active
+    assert ws["A4"].number_format == "0.000" and ws["A4"].font.b

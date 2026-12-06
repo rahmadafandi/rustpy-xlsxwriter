@@ -7,9 +7,13 @@
 
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString, PyTime, PyType};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyComplex, PyDate, PyDateAccess, PyDateTime, PyDelta, PyFloat,
+    PyInt, PyString, PyTime, PyType,
+};
 
-use crate::helpers::ColType;
+use crate::arrow_writer::{CONVERT_ADVICE, DURATION_ADVICE};
+use crate::helpers::{is_builtin_date, is_pandas_missing, ColType, Loc};
 
 /// A sink for one Python scalar. Implementors encode the per-target action for
 /// each detected type (formatting, escaping, etc.); the cascade itself only
@@ -26,6 +30,142 @@ pub trait CellWriter {
     /// A `decimal.Decimal`. Excel can only hold its nearest float; CSV can
     /// carry the exact digits.
     fn write_decimal(&mut self, d: &Bound<'_, PyAny>) -> PyResult<()>;
+    /// Styled text. Only a sheet can show the styles; elsewhere it is its
+    /// plain text.
+    fn write_rich(&mut self, r: &crate::rich_text::RichText) -> PyResult<()> {
+        self.write_str(&r.plain())
+    }
+    /// Where the value came from, for an error. Only a sink that knows says.
+    fn loc(&self) -> Loc<'_> {
+        Loc::Unknown
+    }
+}
+
+/// `pd.NaT` passes as a `datetime` but has no date to write. It is built as
+/// `datetime(1, 1, 1)`, so only a subclass value in year 1 pays for the type
+/// lookup. The cast comes first: it loads the datetime C API that
+/// [`is_builtin_date`] reads.
+#[inline]
+pub fn is_nat(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(value.cast::<PyDate>().is_ok_and(|d| d.get_year() == 1)
+        && !is_builtin_date(value)
+        && is_pandas_missing(value)?)
+}
+
+/// The error for a value that has no cell to go in, worded as the Arrow
+/// writer words the column type.
+#[cold]
+pub fn unwritable(loc: Loc<'_>, value: &Bound<'_, PyAny>, what: &str, advice: &str) -> PyErr {
+    crate::options::value_err(format!(
+        "{loc}: {} is {what}, which cannot be written. {advice}",
+        value.repr().map_or_else(|_| "?".into(), |r| r.to_string()),
+    ))
+}
+
+/// The values no other check claimed, before they would become their `str()`:
+/// `pd.NA`, numpy's datetimes, and the types the Arrow writer refuses as a
+/// column. `Ok(None)` leaves the value to the `str()` fallback.
+#[cold]
+fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResult<Option<ColType>> {
+    let refuse = |w: &W, what: &str, advice: &str| unwritable(w.loc(), value, what, advice);
+    if value.cast::<PyDelta>().is_ok() {
+        return Err(refuse(w, "a duration", DURATION_ADVICE));
+    }
+    if value.cast::<PyBytes>().is_ok()
+        || value.cast::<PyByteArray>().is_ok()
+        || value.cast::<pyo3::types::PyMemoryView>().is_ok()
+    {
+        return Err(refuse(w, "binary data", CONVERT_ADVICE));
+    }
+    let ty = value.get_type();
+    match &*ty.name()?.to_cow()? {
+        "NAType" => {
+            w.write_none()?;
+            Ok(Some(ColType::Unknown))
+        }
+        "timedelta64" => Err(refuse(w, "a duration", DURATION_ADVICE)),
+        "datetime64" => match datetime64_item(value)? {
+            Some(item) => classify_and_write(&item, w).map(Some),
+            None => Err(crate::options::value_err(format!(
+                "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
+                 Convert the column to text to keep it.",
+                w.loc()
+            ))),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// A numpy `datetime64` scalar as a `datetime`, or `None` (the Python value)
+/// for NaT. `Ok(None)` when its year is outside 1 to 9999.
+///
+/// The year is read first in the value's own unit: the cast to microseconds
+/// that a `datetime` needs overflows silently past about 292,000 years and
+/// wraps back into range. Coarsening to years never overflows, except that
+/// numpy has no years-to-unit factor for `ps`, `fs` and `as`; those units
+/// reach only days around 1970, so they skip the check.
+pub fn datetime64_item<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    match value.call_method1("astype", ("datetime64[Y]",)) {
+        Ok(year) => {
+            let year = year.call_method0("item")?;
+            // `item()` gives a `date` for a year it can hold and an int otherwise.
+            if !year.is_none() && year.cast::<PyDate>().is_err() {
+                return Ok(None);
+            }
+        }
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) => {}
+        Err(e) => return Err(e),
+    }
+    let item = value
+        .call_method1("astype", ("datetime64[us]",))?
+        .call_method0("item")?;
+    Ok((item.is_none() || item.cast::<PyDateTime>().is_ok()).then_some(item))
+}
+
+/// Refuse a list, tuple, dict, set or array value, as the Arrow writer
+/// refuses a list, struct or map column. A DataFrame takes the column-by-column
+/// fallback when its Arrow export fails, and there such a value would become
+/// its `str()`.
+pub fn refuse_nested(item: &Bound<'_, PyAny>, loc: Loc<'_>) -> PyResult<()> {
+    use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyTuple};
+    let what = if item.cast::<PyList>().is_ok() {
+        "a list"
+    } else if item.cast::<PyTuple>().is_ok() {
+        "a tuple"
+    } else if item.cast::<PyDict>().is_ok() {
+        "a dict"
+    } else if item.cast::<PySet>().is_ok() || item.cast::<PyFrozenSet>().is_ok() {
+        "a set"
+    } else if item.cast::<pyo3::types::PyMemoryView>().is_ok() {
+        "binary data"
+    } else if is_ndarray(item)? {
+        "an array"
+    } else {
+        return Ok(());
+    };
+    Err(unwritable(loc, item, what, CONVERT_ADVICE))
+}
+
+/// `true` for a numpy array of one or more dimensions. The type is looked up
+/// once per process, and is absent without numpy. (Not the C buffer check:
+/// PyPy has none.)
+fn is_ndarray(item: &Bound<'_, PyAny>) -> PyResult<bool> {
+    static NDARRAY: PyOnceLock<Option<Py<PyType>>> = PyOnceLock::new();
+    let py = item.py();
+    let ndarray = NDARRAY.get_or_init(py, || {
+        py.import("numpy")
+            .and_then(|np| np.getattr("ndarray"))
+            .and_then(|t| Ok(t.cast_into::<PyType>()?.unbind()))
+            .ok()
+    });
+    let Some(ndarray) = ndarray else {
+        return Ok(false);
+    };
+    Ok(item.is_instance(ndarray.bind(py))?
+        && item
+            .getattr(pyo3::intern!(py, "ndim"))
+            .and_then(|n| n.extract::<usize>())
+            .is_ok_and(|n| n >= 1))
 }
 
 /// `true` for a `decimal.Decimal`. The type is looked up once per process.
@@ -62,6 +202,10 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         return Ok(ColType::Int);
     }
     if let Ok(dt) = value.cast::<PyDateTime>() {
+        if is_nat(value)? {
+            w.write_none()?;
+            return Ok(ColType::Unknown);
+        }
         w.write_datetime(dt)?;
         return Ok(ColType::DateTime);
     }
@@ -83,17 +227,90 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         w.write_decimal(value)?;
         return Ok(ColType::Decimal);
     }
+    // Unknown rather than String: the cached fast path for a text column
+    // would miss on every RichText anyway.
+    if let Ok(r) = value.cast::<crate::rich_text::RichText>() {
+        w.write_rich(r.get())?;
+        return Ok(ColType::Unknown);
+    }
     // numpy scalar fallback: bool before f64 (numpy.bool_ extracts as f64 too).
     if let Ok(val) = value.extract::<bool>() {
         w.write_bool(val)?;
         return Ok(ColType::Bool);
     }
+    // A numpy integer, through `__index__`, before the f64 fallback would
+    // round one past 2^53. The slot check keeps the lookup off most other
+    // fallback values; an ndarray has the slot but raises for a float one,
+    // so a failure falls through to f64.
+    if unsafe { pyo3::ffi::PyIndex_Check(value.as_ptr()) } != 0 {
+        if let Some(i) = value
+            .call_method0("__index__")
+            .ok()
+            .and_then(|v| v.cast_into::<PyInt>().ok())
+        {
+            w.write_int(&i)?;
+            return Ok(ColType::Int);
+        }
+    }
+    // Values numpy gives a `__float__` the f64 fallback must not reach:
+    // `float()` of a complex is its real part, with only a warning, and of an
+    // ns-unit datetime64/timedelta64 is its raw count. numpy's `complex128`
+    // is a `complex` and its datetime scalars are known by type name. Other
+    // complex scalars and 0-d arrays are told apart by their dtype, and only
+    // they have `__complex__`, which keeps that lookup off a numpy float.
+    let kind = if value.cast::<PyComplex>().is_ok() {
+        Some('c')
+    } else if matches!(
+        // The raw `tp_name` costs no string object, unlike `type.__name__`.
+        unsafe { std::ffi::CStr::from_ptr((*pyo3::ffi::Py_TYPE(value.as_ptr())).tp_name) }
+            .to_bytes(),
+        b"numpy.datetime64" | b"numpy.timedelta64"
+    ) {
+        Some('M')
+    } else if value
+        .hasattr(pyo3::intern!(value.py(), "__complex__"))
+        .unwrap_or(false)
+    {
+        numpy_kind(value)
+    } else {
+        None
+    };
+    match kind {
+        Some('c') => {
+            return Err(unwritable(
+                w.loc(),
+                value,
+                "a complex number",
+                CONVERT_ADVICE,
+            ))
+        }
+        // `[()]` turns a 0-d array into the scalar `write_leftover` knows.
+        Some('M' | 'm') => {
+            if let Some(t) = write_leftover(&value.get_item(())?, w)? {
+                return Ok(t);
+            }
+        }
+        _ => {}
+    }
     if let Ok(val) = value.extract::<f64>() {
         w.write_float(val)?;
         return Ok(ColType::Float);
     }
+    if let Some(t) = write_leftover(value, w)? {
+        return Ok(t);
+    }
     w.write_str(&value.to_string())?;
     Ok(ColType::String)
+}
+
+/// The `dtype.kind` of a numpy scalar or array; `None` for anything else.
+pub fn numpy_kind(value: &Bound<'_, PyAny>) -> Option<char> {
+    let py = value.py();
+    let kind = value
+        .getattr(pyo3::intern!(py, "dtype"))
+        .and_then(|d| d.getattr(pyo3::intern!(py, "kind")))
+        .ok()?;
+    kind.cast::<PyString>().ok()?.to_str().ok()?.chars().next()
 }
 
 /// Fast path using a cached [`ColType`]. Returns `true` if the value matched
@@ -140,12 +357,21 @@ pub fn try_cached<W: CellWriter>(
         }
         ColType::DateTime => {
             if let Ok(dt) = value.cast::<PyDateTime>() {
+                if is_nat(value)? {
+                    return Ok(false);
+                }
                 w.write_datetime(dt)?;
                 return Ok(true);
             }
         }
         ColType::Date => {
+            // A datetime (and a `Timestamp`) is a subclass of date and must
+            // miss here, else its time is dropped and a far-year Timestamp's
+            // placeholder year is written. `NaT` is a datetime too.
             if let Ok(d) = value.cast::<PyDate>() {
+                if value.cast::<PyDateTime>().is_ok() {
+                    return Ok(false);
+                }
                 w.write_date(d)?;
                 return Ok(true);
             }

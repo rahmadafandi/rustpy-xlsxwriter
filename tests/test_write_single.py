@@ -1,6 +1,7 @@
+import io
 import os
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import openpyxl
 import pytest
@@ -160,6 +161,30 @@ class TestWriteSingleSheet:
 
         assert not os.path.exists(path)
 
+    def test_context_manager_does_not_save_twice(self, tmp_path):
+        """A save() in the block used to be followed by a second save on exit,
+        which re-read a spent generator and wrote only the header."""
+        path = str(tmp_path / "ctx_saved.xlsx")
+        with FastExcel(path) as f:
+            f.sheet("Sheet1", (row for row in [{"A": 1}, {"A": 2}]))
+            f.save()
+
+        wb = openpyxl.load_workbook(path)
+        assert [c.value for c in wb.active["A"]] == ["A", 1, 2]
+        wb.close()
+
+    def test_context_manager_warns_about_a_sheet_added_after_save(self, tmp_path):
+        path = str(tmp_path / "ctx_resave.xlsx")
+        with pytest.warns(UserWarning, match="changed after save"):
+            with FastExcel(path) as f:
+                f.sheet("One", [{"A": 1}])
+                f.save()
+                f.sheet("Two", [{"B": 2}])
+
+        wb = openpyxl.load_workbook(path)
+        assert wb.sheetnames == ["One"]
+        wb.close()
+
     def test_autofit_disabled(self, tmp_path):
         """autofit=False should still produce a valid file."""
         path = str(tmp_path / "no_autofit.xlsx")
@@ -190,3 +215,72 @@ class TestWriteSingleSheet:
         with zipfile.ZipFile(path) as zf:
             sheet = zf.read("xl/worksheets/sheet1.xml").decode()
         assert ("<cols>" in sheet) is expect_cols
+
+
+@pytest.mark.parametrize("output_format", ["xlsx", "csv"])
+def test_a_change_after_save_in_a_with_block_does_not_write_a_buffer_twice(output_format):
+    buf = io.BytesIO()
+    with pytest.warns(UserWarning, match="change is not in the output"):
+        with FastExcel(buf, output_format=output_format) as fx:
+            fx.sheet("S", [{"x": 1}, {"x": 2}]).save()
+            size = len(buf.getvalue())
+            fx.format(float_format="0.00")
+    assert len(buf.getvalue()) == size
+
+
+def test_a_change_after_save_in_a_with_block_is_not_saved_on_exit(tmp_path):
+    path = tmp_path / "f.xlsx"
+    with pytest.warns(UserWarning, match="changed after save"):
+        with FastExcel(str(path)) as fx:
+            fx.sheet("S", [{"a": 1}, {"a": 2}]).save()
+            fx.freeze(row=1)
+    ws = openpyxl.load_workbook(path).active
+    assert ws.freeze_panes is None and ws["A3"].value == 2
+
+
+def test_a_second_save_after_one_that_consumed_an_iterator_refuses(tmp_path):
+    path = tmp_path / "f.xlsx"
+    fx = FastExcel(str(path)).sheet("S", iter([{"a": 1}, {"a": 2}]))
+    fx.save()
+    with pytest.raises(RuntimeError, match="iterator"):
+        fx.freeze(row=1).save()
+    assert openpyxl.load_workbook(path).active["A3"].value == 2
+
+
+def test_a_second_save_after_one_that_consumed_an_arrow_stream_refuses(tmp_path):
+    """Not an ``Iterator``, yet the reader behind it is used up by the first save."""
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"a": [1, 2]})
+
+    class OneShot:
+        def __init__(self):
+            self.reader = pa.RecordBatchReader.from_batches(table.schema, table.to_batches())
+
+        def __arrow_c_stream__(self, requested_schema=None):
+            return self.reader.__arrow_c_stream__(requested_schema)
+
+    path = tmp_path / "f.xlsx"
+    fx = FastExcel(str(path)).sheet("S", OneShot())
+    fx.save()
+    with pytest.raises(RuntimeError, match="Arrow stream"):
+        fx.save()
+    assert openpyxl.load_workbook(path).active["A3"].value == 2
+    # A table or record batch exports afresh, so it may be saved twice.
+    for data in (table, table.to_batches()[0]):
+        fx = FastExcel(str(path)).sheet("S", data)
+        fx.save()
+        fx.save()
+
+
+@pytest.mark.parametrize("suffix", ["xlsx", "csv"])
+def test_a_save_that_failed_part_way_through_a_generator_is_not_retried(tmp_path, suffix):
+    path = tmp_path / f"f.{suffix}"
+    rows = ({"x": v} for v in [1, 2, timedelta(1), 4, 5])
+    with pytest.warns(UserWarning, match="that save failed"):
+        with FastExcel(str(path)) as fx:
+            fx.sheet("S", rows)
+            with pytest.raises(ValueError):
+                fx.save()
+    assert not path.exists()
+    with pytest.raises(RuntimeError, match="iterator"):
+        fx.save()

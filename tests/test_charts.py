@@ -8,6 +8,7 @@ with them. Those are read straight from the chart XML.
 import re
 import zipfile
 
+import pandas as pd
 import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
@@ -86,7 +87,31 @@ def test_ranges_follow_header_row(tmp_path):
 
 
 def test_no_data_rows_writes_no_chart(tmp_path):
-    assert not _has_chart(_write(tmp_path, [COLUMN], rows=[]))
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': the sheet has no data rows, chart skipped"):
+        path = _write(tmp_path, [COLUMN], rows=pd.DataFrame({"q1": []}))
+    assert not _has_chart(path)
+
+
+def test_no_data_rows_still_checks_the_columns(tmp_path):
+    with pytest.warns(UserWarning, match="on sheet 'Sheet1': unknown column 'nope', chart skipped"):
+        _write(tmp_path, [{"type": "line", "series": ["nope"]}], rows=[])
+
+
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        ({"height": 0}, "'height' must be above 0"),
+        ({"width": 0}, "'width' must be above 0"),
+        ({"height": 100_000_000}, "'height' makes it 100000000 px, which reaches past Excel's last row"),
+        ({"row": 2_000_000}, "'row' must be 0 to 1048575, not 2000000"),
+        ({"col": 16_384}, "'col' must be 0 to 16383, not 16384"),
+        ({"row": 1_048_570}, "its default height makes it 288 px"),
+        ({"col": 16_380}, "its default width makes it 480 px"),
+    ],
+)
+def test_a_chart_past_excels_limits_is_refused(tmp_path, extra, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, [{**COLUMN, **extra}])
 
 
 def test_multi_sheet_ranges_name_their_own_sheet(tmp_path):
@@ -187,7 +212,7 @@ def test_two_charts(tmp_path):
 
 def test_unknown_series_column_warns_and_skips_the_chart(tmp_path):
     """A chart missing a series would draw a misleading picture."""
-    with pytest.warns(UserWarning, match=r"charts\[0\]: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, [{"type": "column", "series": ["nope"]}])
     assert not _has_chart(path)
 
@@ -245,3 +270,101 @@ def test_builder(tmp_path):
     path = tmp_path / "b.xlsx"
     FastExcel(path).sheet("S", ROWS, charts=[COLUMN]).save()
     assert _has_chart(path)
+
+
+def test_unplaced_charts_stack_instead_of_replacing_each_other(tmp_path):
+    path = _write(
+        tmp_path,
+        [{"type": "line", "series": ["q1"]}, {"type": "line", "series": ["q2"], "height": 400}, {"type": "line", "series": ["q1"]}],
+    )
+    drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
+    rows = re.findall(r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>", drawing)
+    # 288 px is 15 rows of 20 px, plus a row of gap; 400 px is 20.
+    assert rows == ["0", "16", "37"]
+
+
+def test_two_charts_at_one_cell_are_refused(tmp_path):
+    chart = {"type": "line", "series": ["q1"], "row": 5, "col": 5}
+    with pytest.raises(ValueError, match=r"charts\[0\] and charts\[2\] are both at row 5, col 5"):
+        _write(tmp_path, [chart, {**chart, "row": 6}, chart])
+
+
+def test_an_unplaced_chart_steps_past_one_placed_in_its_column(tmp_path):
+    path = _write(tmp_path, [{"type": "line", "series": ["q1"]}, {"type": "line", "series": ["q2"], "row": 0, "col": 4}])
+    drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
+    assert len(re.findall(r"<xdr:graphicFrame", drawing)) == 2
+
+
+@pytest.mark.parametrize("series", [["q1", "q2"], ["q1"] * 5])
+def test_a_stock_chart_takes_3_or_4_series(tmp_path, series):
+    with pytest.raises(ValueError, match="3 or 4 series"):
+        _write(tmp_path, [{"type": "stock", "series": series}])
+
+
+def test_a_stock_series_takes_its_color_on_the_line(tmp_path):
+    series = [{"values": "q1", "color": "#1F4E78"}, "q2", "q1"]
+    xml = _chart(_write(tmp_path, [{"type": "stock", "series": series}]))
+    assert re.search(r'<a:ln[^>]*><a:solidFill><a:srgbClr val="1F4E78"', xml)
+
+
+@pytest.mark.parametrize(
+    "style, match",
+    [(0, "1 to 48"), (49, "1 to 48"), (300, "1 to 48"), (-1, "1 to 48")],
+)
+def test_a_style_out_of_range_is_refused(tmp_path, style, match):
+    with pytest.raises(ValueError, match=match):
+        _write(tmp_path, [{"type": "line", "series": ["q1"], "style": style}])
+
+
+def test_an_unplaced_chart_steps_past_one_placed_by_row_only(tmp_path):
+    path = _write(
+        tmp_path,
+        [{"type": "column", "series": ["q1"], "row": 0}, {"type": "line", "series": ["q2"]}],
+    )
+    drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
+    rows = sorted(int(r) for r in re.findall(r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>", drawing))
+    assert rows == [0, 16]
+
+
+@pytest.mark.parametrize("columns", [16378, 16383])
+def test_a_default_place_off_a_wide_sheet_warns_and_skips(tmp_path, columns):
+    row = {f"c{i}": i for i in range(columns)}
+    path = tmp_path / "wide.xlsx"
+    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': its default place"):
+        write_worksheet([row], str(path), charts=[{"type": "column", "series": ["c0"]}])
+    assert not _has_chart(path)
+
+
+def test_an_explicit_place_off_the_sheet_is_still_refused(tmp_path):
+    with pytest.raises(ValueError, match="reaches past Excel's last column"):
+        _write(tmp_path, [{**COLUMN, "row": 0, "col": 16380}])
+
+
+def test_the_chart_warnings_name_the_sheet():
+    import io
+
+    with pytest.warns(UserWarning, match="on sheet 'B': the sheet has no data rows"):
+        write_worksheets(
+            [("A", ROWS), ("B", pd.DataFrame({"q1": []}))],
+            io.BytesIO(),
+            charts={"B": [COLUMN]},
+        )
+
+
+@pytest.mark.parametrize(
+    "chart, match",
+    [
+        ({"type": "line", "series": "q1"}, "'series' must be a list"),
+        (
+            {"type": "line", "series": [{"values": "q1", "point_colors": "#FF0000"}]},
+            "'point_colors' must be a list",
+        ),
+        ({"type": "line", "series": ["q1"], "y2_axis": "Margin"}, "no series has"),
+        ({"type": "line", "series": ["q1"], "row": -1}, r"charts\[0\].*'row' is out of range"),
+    ],
+)
+def test_chart_option_mistakes_raise(chart, match):
+    import io
+
+    with pytest.raises(ValueError, match=match):
+        write_worksheet([{"q1": 1}, {"q1": 2}], io.BytesIO(), charts=[chart])

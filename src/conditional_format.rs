@@ -12,22 +12,21 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{
     ConditionalFormat2ColorScale, ConditionalFormat3ColorScale, ConditionalFormatAverage,
-    ConditionalFormatAverageRule, ConditionalFormatCell, ConditionalFormatCellRule,
-    ConditionalFormatDataBar, ConditionalFormatDuplicate, ConditionalFormatText,
-    ConditionalFormatTextRule, ConditionalFormatTop, ConditionalFormatTopRule,
-    Format as XlsxFormat, Worksheet,
+    ConditionalFormatAverageRule, ConditionalFormatBlank, ConditionalFormatCell,
+    ConditionalFormatCellRule, ConditionalFormatCustomIcon, ConditionalFormatDataBar,
+    ConditionalFormatDataBarAxisPosition, ConditionalFormatDataBarDirection, ConditionalFormatDate,
+    ConditionalFormatDateRule, ConditionalFormatDuplicate, ConditionalFormatError,
+    ConditionalFormatFormula, ConditionalFormatIconSet, ConditionalFormatIconType,
+    ConditionalFormatText, ConditionalFormatTextRule, ConditionalFormatTop,
+    ConditionalFormatTopRule, ConditionalFormatType, Format as XlsxFormat, Formula, Worksheet,
 };
 
 use crate::format::parse_color;
 use crate::options::{column_index, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
-/// Every key a rule may carry, across all nine types.
-///
-/// Checked as one set rather than per type, the same way `data_validations`
-/// does: a stray `color` on a `cell` rule is harmless, a misspelled key is
-/// a mistake either way.
-const KEYS: [&str; 11] = [
+/// Every key a rule may carry, across every type: the union of
+/// [`type_keys`], checked first so a misspelled key gets the full list.
+const KEYS: [&str; 25] = [
     "type",
     "criteria",
     "value",
@@ -39,18 +38,79 @@ const KEYS: [&str; 11] = [
     "min_color",
     "mid_color",
     "max_color",
+    "border_color",
+    "negative_color",
+    "negative_border_color",
+    "axis_color",
+    "axis_position",
+    "direction",
+    "solid",
+    "border",
+    "classic",
+    "icons",
+    "thresholds",
+    "threshold_type",
+    "reverse",
+    "icons_only",
 ];
 
-const TYPES: [&str; 9] = [
+const TYPES: [&str; 16] = [
     "cell",
     "data_bar",
     "2_color_scale",
     "3_color_scale",
+    "icon_set",
     "text",
     "top",
     "average",
     "duplicate",
     "unique",
+    "blank",
+    "no_blanks",
+    "error",
+    "no_errors",
+    "formula",
+    "date",
+];
+
+/// Icon sets by the name Excel's menu gives them, with how many icons each has.
+const ICON_SETS: [(&str, ConditionalFormatIconType, usize); 20] = [
+    ("3arrows", ConditionalFormatIconType::ThreeArrows, 3),
+    ("3arrowsgray", ConditionalFormatIconType::ThreeArrowsGray, 3),
+    ("3flags", ConditionalFormatIconType::ThreeFlags, 3),
+    (
+        "3trafficlights",
+        ConditionalFormatIconType::ThreeTrafficLights,
+        3,
+    ),
+    (
+        "3trafficlightswithrim",
+        ConditionalFormatIconType::ThreeTrafficLightsWithRim,
+        3,
+    ),
+    ("3signs", ConditionalFormatIconType::ThreeSigns, 3),
+    (
+        "3symbolscircled",
+        ConditionalFormatIconType::ThreeSymbolsCircled,
+        3,
+    ),
+    ("3symbols", ConditionalFormatIconType::ThreeSymbols, 3),
+    ("3stars", ConditionalFormatIconType::ThreeStars, 3),
+    ("3triangles", ConditionalFormatIconType::ThreeTriangles, 3),
+    ("4arrows", ConditionalFormatIconType::FourArrows, 4),
+    ("4arrowsgray", ConditionalFormatIconType::FourArrowsGray, 4),
+    ("4redtoblack", ConditionalFormatIconType::FourRedToBlack, 4),
+    ("4histograms", ConditionalFormatIconType::FourHistograms, 4),
+    (
+        "4trafficlights",
+        ConditionalFormatIconType::FourTrafficLights,
+        4,
+    ),
+    ("5arrows", ConditionalFormatIconType::FiveArrows, 5),
+    ("5arrowsgray", ConditionalFormatIconType::FiveArrowsGray, 5),
+    ("5histograms", ConditionalFormatIconType::FiveHistograms, 5),
+    ("5quadrants", ConditionalFormatIconType::FiveQuadrants, 5),
+    ("5boxes", ConditionalFormatIconType::FiveBoxes, 5),
 ];
 
 /// One parsed rule, ready to hand to `add_conditional_format`.
@@ -66,17 +126,31 @@ pub enum Rule {
     Top(ConditionalFormatTop),
     Average(ConditionalFormatAverage),
     Duplicate(ConditionalFormatDuplicate),
+    IconSet(ConditionalFormatIconSet),
+    Blank(ConditionalFormatBlank),
+    Error(ConditionalFormatError),
+    Formula(ConditionalFormatFormula),
+    Date(ConditionalFormatDate),
 }
 
 /// Rules for one column, by header name.
 #[derive(Default)]
 pub struct ConditionalFormats(Vec<(String, Rule)>);
 
-fn get<'py>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
-    map.get_item(key)
+/// Read an optional key, naming it when its value has the wrong type.
+fn get<'py, T>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    crate::data_validation::typed(map, key, "conditional_formats")
 }
 
-fn need<'py>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<Bound<'py, PyAny>> {
+fn need<'py, T>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
     get(map, key)?.ok_or_else(|| {
         value_err(format!(
             "conditional_formats: a '{kind}' rule needs '{key}'"
@@ -84,32 +158,82 @@ fn need<'py>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<Bound<
     })
 }
 
+/// A number written into the rule's formula as text, where NaN or inf is not
+/// a number Excel can read.
+fn finite(v: f64, key: &str) -> PyResult<f64> {
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(value_err(format!(
+            "conditional_formats: '{key}' must be a finite number, not {v}"
+        )))
+    }
+}
+
 fn format_of(map: &Bound<'_, PyDict>) -> PyResult<Option<XlsxFormat>> {
-    match get(map, "format")? {
-        Some(obj) => Ok(Some(
-            obj.extract::<PyRef<'_, crate::format::Format>>()?
-                .inner
-                .clone(),
-        )),
+    Ok(get::<crate::format::Format>(map, "format")?.map(|f| f.inner))
+}
+
+fn color_of(map: &Bound<'_, PyDict>, key: &str) -> PyResult<Option<rust_xlsxwriter::Color>> {
+    match get::<String>(map, key)? {
+        Some(s) => Ok(Some(parse_color(&s).map_err(|e| {
+            value_err(format!(
+                "conditional_formats: '{key}': {}",
+                crate::data_validation::message(&e)
+            ))
+        })?)),
         None => Ok(None),
     }
 }
 
-fn color_of(map: &Bound<'_, PyDict>, key: &str) -> PyResult<Option<rust_xlsxwriter::Color>> {
-    match get(map, key)? {
-        Some(obj) => Ok(Some(parse_color(&obj.extract::<String>()?)?)),
-        None => Ok(None),
+/// The keys each rule type reads, besides `type`. One that a type does not
+/// read would otherwise be dropped without a word: a `format` on a data bar,
+/// a `min` on a colour scale.
+fn type_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "cell" => &["criteria", "value", "min", "max", "format"],
+        "text" | "top" => &["criteria", "value", "format"],
+        "average" | "date" => &["criteria", "format"],
+        "formula" => &["value", "format"],
+        "duplicate" | "unique" | "blank" | "no_blanks" | "error" | "no_errors" => &["format"],
+        "data_bar" => &[
+            "color",
+            "border_color",
+            "negative_color",
+            "negative_border_color",
+            "axis_color",
+            "axis_position",
+            "direction",
+            "solid",
+            "border",
+            "bar_only",
+            "classic",
+        ],
+        "2_color_scale" => &["min_color", "max_color"],
+        "3_color_scale" => &["min_color", "mid_color", "max_color"],
+        "icon_set" => &[
+            "icons",
+            "thresholds",
+            "threshold_type",
+            "reverse",
+            "icons_only",
+        ],
+        _ => &[],
     }
 }
 
 /// Comparison values are numeric. A text comparison is the `text` type,
 /// which has its own Excel rule rather than a string shoved through this one.
 fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>> {
-    let criteria: String = need(map, "criteria", "cell")?.extract()?;
+    let criteria: String = need(map, "criteria", "cell")?;
+    for key in ["value", "min", "max"] {
+        crate::data_validation::not_bool(map, key, "conditional_formats")?;
+    }
     match criteria.as_str() {
         "between" | "not_between" => {
-            let min: f64 = need(map, "min", "cell")?.extract()?;
-            let max: f64 = need(map, "max", "cell")?.extract()?;
+            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
+            let min = finite(need(map, "min", "cell")?, "min")?;
+            let max = finite(need(map, "max", "cell")?, "max")?;
             Ok(if criteria == "between" {
                 ConditionalFormatCellRule::Between(min, max)
             } else {
@@ -117,8 +241,8 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
             })
         }
         _ => {
-            let v: f64 = need(map, "value", "cell")?.extract()?;
-            Ok(match criteria.as_str() {
+            let v = finite(need(map, "value", "cell")?, "value")?;
+            let rule = match criteria.as_str() {
                 "==" | "equal_to" => ConditionalFormatCellRule::EqualTo(v),
                 "!=" | "not_equal_to" => ConditionalFormatCellRule::NotEqualTo(v),
                 ">" | "greater_than" => ConditionalFormatCellRule::GreaterThan(v),
@@ -131,14 +255,24 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
                          (expected ==, !=, >, >=, <, <=, between, not_between)"
                     )))
                 }
-            })
+            };
+            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
+            Ok(rule)
         }
     }
 }
 
 fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
-    let criteria: String = need(map, "criteria", "text")?.extract()?;
-    let value: String = need(map, "value", "text")?.extract()?;
+    let criteria: String = need(map, "criteria", "text")?;
+    let value: String = need(map, "value", "text")?;
+    // It goes into the rule's formula as a text constant, which Excel limits.
+    let units = value.encode_utf16().count();
+    if units > 255 {
+        return Err(value_err(format!(
+            "conditional_formats: a 'text' rule's value is {units} characters long, past \
+             the 255 Excel allows in a formula"
+        )));
+    }
     Ok(match criteria.as_str() {
         "contains" => ConditionalFormatTextRule::Contains(value),
         "does_not_contain" => ConditionalFormatTextRule::DoesNotContain(value),
@@ -154,14 +288,29 @@ fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
 }
 
 fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
-    let criteria: String = match get(map, "criteria")? {
-        Some(c) => c.extract()?,
-        None => "top".to_string(),
+    let criteria = get(map, "criteria")?.unwrap_or_else(|| "top".to_string());
+    crate::data_validation::not_bool(map, "value", "conditional_formats")?;
+    let n: u16 = get(map, "value")?.unwrap_or(10);
+    if !matches!(
+        criteria.as_str(),
+        "top" | "bottom" | "top_percent" | "bottom_percent"
+    ) {
+        return Err(value_err(format!(
+            "conditional_formats: unknown criteria '{criteria}' for a 'top' rule \
+             (expected top, bottom, top_percent, bottom_percent)"
+        )));
+    }
+    // Excel's ranges, which the crate checks only once there are rows.
+    let max = if criteria.ends_with("_percent") {
+        100
+    } else {
+        1000
     };
-    let n: u16 = match get(map, "value")? {
-        Some(v) => v.extract()?,
-        None => 10,
-    };
+    if !(1..=max).contains(&n) {
+        return Err(value_err(format!(
+            "conditional_formats: a '{criteria}' rule's value must be 1 to {max}, not {n}"
+        )));
+    }
     Ok(match criteria.as_str() {
         "top" => ConditionalFormatTopRule::Top(n),
         "bottom" => ConditionalFormatTopRule::Bottom(n),
@@ -177,10 +326,7 @@ fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
 }
 
 fn average_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatAverageRule> {
-    let criteria: String = match get(map, "criteria")? {
-        Some(c) => c.extract()?,
-        None => "above".to_string(),
-    };
+    let criteria = get(map, "criteria")?.unwrap_or_else(|| "above".to_string());
     Ok(match criteria.as_str() {
         "above" => ConditionalFormatAverageRule::AboveAverage,
         "below" => ConditionalFormatAverageRule::BelowAverage,
@@ -195,9 +341,215 @@ fn average_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatAverageRul
     })
 }
 
+/// `"3_traffic_lights"`, `"3 Traffic Lights"` and `"three_traffic_lights"`
+/// all reduce to `3trafficlights`.
+fn icon_key(name: &str) -> String {
+    let squashed: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    for (word, digit) in [("three", "3"), ("four", "4"), ("five", "5")] {
+        if let Some(rest) = squashed.strip_prefix(word) {
+            return format!("{digit}{rest}");
+        }
+    }
+    squashed
+}
+
+fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
+    let name: String = need(map, "icons", "icon_set")?;
+    let key = icon_key(&name);
+    let (_, kind, count) = ICON_SETS
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .ok_or_else(|| {
+            value_err(format!(
+                "conditional_formats: unknown icon set '{name}' (for example 3_arrows, \
+                 3_traffic_lights, 3_flags, 3_stars, 4_arrows, 4_red_to_black, 5_arrows, \
+                 5_quadrants, 5_boxes)"
+            ))
+        })?;
+    let mut rule = ConditionalFormatIconSet::new().set_icon_type(*kind);
+
+    let threshold_type: Option<String> = get(map, "threshold_type")?;
+    let thresholds: Option<Bound<'_, PyAny>> = get(map, "thresholds")?;
+    if threshold_type.is_some() && thresholds.is_none() {
+        return Err(value_err(
+            "conditional_formats: 'threshold_type' applies to 'thresholds', and this \
+             icon_set rule has none"
+                .to_string(),
+        ));
+    }
+    if let Some(thresholds) = thresholds {
+        let kind_name = threshold_type.unwrap_or_else(|| "percent".to_string());
+        let wrong_type = |e: PyErr| {
+            value_err(format!(
+                "conditional_formats: 'thresholds' has the wrong type: {}",
+                crate::data_validation::message(&e)
+            ))
+        };
+        let value_type = match kind_name.as_str() {
+            "percent" => ConditionalFormatType::Percent,
+            "number" => ConditionalFormatType::Number,
+            "percentile" => ConditionalFormatType::Percentile,
+            "formula" => ConditionalFormatType::Formula,
+            other => {
+                return Err(value_err(format!(
+                    "conditional_formats: unknown threshold_type '{other}' \
+                     (expected percent, number, percentile, formula)"
+                )))
+            }
+        };
+        let values: Vec<Bound<'_, PyAny>> = thresholds
+            .try_iter()
+            .map_err(wrong_type)?
+            .collect::<PyResult<_>>()?;
+        if values.len() != count - 1 {
+            return Err(value_err(format!(
+                "conditional_formats: {name} has {count} icons, so it takes {} thresholds, \
+                 not {}: one for where each icon after the first begins",
+                count - 1,
+                values.len()
+            )));
+        }
+        // The first icon covers everything below the first threshold. The
+        // crate writes it as ">= 0%" whatever it is given, as Excel does.
+        let mut icons = vec![ConditionalFormatCustomIcon::new().set_rule(value_type, 0)];
+        for value in &values {
+            let icon = if value_type == ConditionalFormatType::Formula {
+                let text: String = value.extract().map_err(wrong_type)?;
+                crate::formula::check_formula(&text, "conditional_formats")?;
+                ConditionalFormatCustomIcon::new().set_rule(value_type, Formula::new(text))
+            } else {
+                if value.extract::<bool>().is_ok() {
+                    return Err(value_err(format!(
+                        "conditional_formats: 'thresholds' must be numbers, not {value}"
+                    )));
+                }
+                let n = finite(value.extract().map_err(wrong_type)?, "thresholds")?;
+                let bounded = matches!(
+                    value_type,
+                    ConditionalFormatType::Percent | ConditionalFormatType::Percentile
+                );
+                if bounded && !(0.0..=100.0).contains(&n) {
+                    return Err(value_err(format!(
+                        "conditional_formats: a {kind_name} threshold must be 0 to 100, not {n}"
+                    )));
+                }
+                ConditionalFormatCustomIcon::new().set_rule(value_type, n)
+            };
+            icons.push(icon);
+        }
+        rule = rule.set_icons(&icons);
+    }
+    if let Some(v) = get::<bool>(map, "reverse")? {
+        rule = rule.reverse_icons(v);
+    }
+    if let Some(v) = get::<bool>(map, "icons_only")? {
+        rule = rule.show_icons_only(v);
+    }
+    Ok(rule)
+}
+
+fn data_bar(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatDataBar> {
+    let mut r = ConditionalFormatDataBar::new();
+    if let Some(c) = color_of(map, "color")? {
+        r = r.set_fill_color(c);
+    }
+    if let Some(c) = color_of(map, "border_color")? {
+        r = r.set_border_color(c);
+    }
+    if let Some(c) = color_of(map, "negative_color")? {
+        r = r.set_negative_fill_color(c);
+    }
+    if let Some(c) = color_of(map, "negative_border_color")? {
+        r = r.set_negative_border_color(c);
+    }
+    if let Some(c) = color_of(map, "axis_color")? {
+        r = r.set_axis_color(c);
+    }
+    if let Some(name) = get::<String>(map, "axis_position")? {
+        r = r.set_axis_position(match name.as_str() {
+            "automatic" => ConditionalFormatDataBarAxisPosition::Automatic,
+            "midpoint" => ConditionalFormatDataBarAxisPosition::Midpoint,
+            "none" => ConditionalFormatDataBarAxisPosition::None,
+            other => {
+                return Err(value_err(format!(
+                    "conditional_formats: unknown axis_position '{other}' \
+                     (expected automatic, midpoint, none)"
+                )))
+            }
+        });
+    }
+    if let Some(name) = get::<String>(map, "direction")? {
+        r = r.set_direction(match name.as_str() {
+            "context" => ConditionalFormatDataBarDirection::Context,
+            "left_to_right" => ConditionalFormatDataBarDirection::LeftToRight,
+            "right_to_left" => ConditionalFormatDataBarDirection::RightToLeft,
+            other => {
+                return Err(value_err(format!(
+                    "conditional_formats: unknown direction '{other}' \
+                     (expected context, left_to_right, right_to_left)"
+                )))
+            }
+        });
+    }
+    if let Some(v) = get::<bool>(map, "solid")? {
+        r = r.set_solid_fill(v);
+    }
+    if let Some(v) = get::<bool>(map, "border")? {
+        r = r.set_border_off(!v);
+    }
+    if let Some(v) = get::<bool>(map, "bar_only")? {
+        r = r.set_bar_only(v);
+    }
+    if let Some(v) = get::<bool>(map, "classic")? {
+        if v {
+            r = r.use_classic_style();
+        }
+    }
+    Ok(r)
+}
+
+fn date_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatDateRule> {
+    let criteria: String = need(map, "criteria", "date")?;
+    Ok(match criteria.as_str() {
+        "yesterday" => ConditionalFormatDateRule::Yesterday,
+        "today" => ConditionalFormatDateRule::Today,
+        "tomorrow" => ConditionalFormatDateRule::Tomorrow,
+        "last_7_days" => ConditionalFormatDateRule::Last7Days,
+        "last_week" => ConditionalFormatDateRule::LastWeek,
+        "this_week" => ConditionalFormatDateRule::ThisWeek,
+        "next_week" => ConditionalFormatDateRule::NextWeek,
+        "last_month" => ConditionalFormatDateRule::LastMonth,
+        "this_month" => ConditionalFormatDateRule::ThisMonth,
+        "next_month" => ConditionalFormatDateRule::NextMonth,
+        other => {
+            return Err(value_err(format!(
+                "conditional_formats: unknown criteria '{other}' for a 'date' rule \
+                 (expected yesterday, today, tomorrow, last_7_days, last_week, this_week, \
+                 next_week, last_month, this_month, next_month)"
+            )))
+        }
+    })
+}
+
 fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
     reject_unknown_keys(map, "conditional_formats", &KEYS)?;
-    let kind: String = need(map, "type", "conditional format")?.extract()?;
+    let kind: String = need(map, "type", "conditional format")?;
+    if TYPES.contains(&kind.as_str()) {
+        let used = type_keys(&kind);
+        for key in map.keys().iter() {
+            let name = crate::options::key_str(&key, "conditional_formats")?;
+            if name != "type" && !used.contains(&name.as_str()) {
+                return Err(value_err(format!(
+                    "conditional_formats: a '{kind}' rule does not use '{name}' (it takes {})",
+                    used.join(", ")
+                )));
+            }
+        }
+    }
     let fmt = format_of(map)?;
 
     Ok(match kind.as_str() {
@@ -208,15 +560,43 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
             }
             Rule::Cell(r)
         }
-        "data_bar" => {
-            let mut r = ConditionalFormatDataBar::new();
-            if let Some(c) = color_of(map, "color")? {
-                r = r.set_fill_color(c);
+        "data_bar" => Rule::DataBar(data_bar(map)?),
+        "icon_set" => Rule::IconSet(icon_set(map)?),
+        "blank" | "no_blanks" => {
+            let mut r = ConditionalFormatBlank::new();
+            if kind == "no_blanks" {
+                r = r.invert();
             }
-            if let Some(v) = get(map, "bar_only")? {
-                r = r.set_bar_only(v.extract()?);
+            if let Some(f) = fmt {
+                r = r.set_format(f);
             }
-            Rule::DataBar(r)
+            Rule::Blank(r)
+        }
+        "error" | "no_errors" => {
+            let mut r = ConditionalFormatError::new();
+            if kind == "no_errors" {
+                r = r.invert();
+            }
+            if let Some(f) = fmt {
+                r = r.set_format(f);
+            }
+            Rule::Error(r)
+        }
+        "formula" => {
+            let formula: String = need(map, "value", "formula")?;
+            crate::formula::check_formula(&formula, "conditional_formats")?;
+            let mut r = ConditionalFormatFormula::new().set_rule(formula.as_str());
+            if let Some(f) = fmt {
+                r = r.set_format(f);
+            }
+            Rule::Formula(r)
+        }
+        "date" => {
+            let mut r = ConditionalFormatDate::new().set_rule(date_rule(map)?);
+            if let Some(f) = fmt {
+                r = r.set_format(f);
+            }
+            Rule::Date(r)
         }
         "2_color_scale" => {
             let mut r = ConditionalFormat2ColorScale::new();
@@ -292,7 +672,10 @@ impl ConditionalFormats {
         })?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = crate::options::key_str(&key, "conditional_formats")?;
+            let parse_rule = |rule: &Bound<'_, PyDict>| {
+                parse_rule(rule).map_err(|e| crate::data_validation::in_column(e, &column))
+            };
             // One rule, or several stacked on the same column.
             let rules = match value.cast::<PyDict>() {
                 Ok(single) => vec![parse_rule(single)?],
@@ -353,9 +736,29 @@ impl ConditionalFormats {
                 Rule::Top(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Average(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Duplicate(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::IconSet(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::Blank(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::Error(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::Formula(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::Date(r) => worksheet.add_conditional_format(first, col, last, col, r),
             }
-            .map_err(xlsx_err)?;
+            .map_err(|e| {
+                crate::options::value_err(format!("conditional_formats['{column}']: {e}"))
+            })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{type_keys, KEYS, TYPES};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn keys_are_the_union_of_every_types_keys() {
+        let mut union: BTreeSet<&str> = TYPES.iter().flat_map(|t| type_keys(t)).copied().collect();
+        union.insert("type");
+        assert_eq!(union, KEYS.iter().copied().collect());
     }
 }

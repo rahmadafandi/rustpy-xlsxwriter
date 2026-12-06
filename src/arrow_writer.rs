@@ -1,7 +1,7 @@
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
 use arrow_array::{Array, ArrayRef, BooleanArray, RecordBatch};
-use arrow_schema::{DataType, Schema, TimeUnit};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
@@ -46,6 +46,14 @@ enum ColKind {
     /// The all-null type. Every cell is blank.
     Null,
 }
+
+/// Shared with the records writers, so a value they refuse is explained the
+/// same way as the Arrow column type.
+pub const DURATION_ADVICE: &str = "Excel and CSV have no duration type, and a guess at the unit \
+     would be silently wrong. Cast the column to a string, or to a number of seconds, first.";
+pub const CONVERT_ADVICE: &str = "Convert the column to a string or a number first.";
+pub const PERIOD_ADVICE: &str = "Convert it with `.dt.to_timestamp()` for a date, or \
+     `.astype(str)` for text such as 2026-01.";
 
 /// The error for a column this writer cannot represent.
 ///
@@ -97,22 +105,43 @@ fn classify(name: &str, dt: &DataType) -> PyResult<ColKind> {
         DataType::Dictionary(_, value) if !matches!(**value, DataType::Dictionary(..)) => {
             classify(name, value)?
         }
-        DataType::Duration(_) => {
-            return Err(unsupported(
-                name,
-                dt,
-                "Excel and CSV have no duration type, and a guess at the unit would be \
-                 silently wrong. Cast the column to a string, or to a number of seconds, first.",
-            ))
-        }
-        other => {
-            return Err(unsupported(
-                name,
-                other,
-                "Convert the column to a string or a number first.",
-            ))
-        }
+        DataType::Duration(_) => return Err(unsupported(name, dt, DURATION_ADVICE)),
+        other => return Err(unsupported(name, other, CONVERT_ADVICE)),
     })
+}
+
+/// Refuse an Arrow extension type the writer does not know.
+///
+/// An extension reaches the writer as its storage type, and the storage is an
+/// encoding: a pandas `Period` is int64 periods since 1970, so January 2026
+/// was written as 672. `arrow.json` is the exception, since its storage is the
+/// JSON text itself.
+fn check_extension(field: &Field) -> PyResult<()> {
+    let Some(name) = field.metadata().get("ARROW:extension:name") else {
+        return Ok(());
+    };
+    if name == "arrow.json" {
+        return Ok(());
+    }
+    if name == "arrow.uuid" {
+        return Err(value_err(format!(
+            "column '{}' holds UUIDs, which this Arrow stream carries as 16 raw bytes. \
+             Convert the column to str first (a pandas DataFrame is converted \
+             automatically).",
+            field.name()
+        )));
+    }
+    let advice = if name == "pandas.period" {
+        PERIOD_ADVICE
+    } else {
+        "Its stored values are an encoding, not the values themselves. Convert the \
+         column to a string or a number first."
+    };
+    Err(value_err(format!(
+        "column '{}' has the Arrow extension type '{name}', which cannot be written. \
+         {advice} (Earlier versions wrote the encoded values without an error.)",
+        field.name()
+    )))
 }
 
 /// Refuse a schema with a column the writer cannot represent, before anything
@@ -123,11 +152,88 @@ fn classify(name: &str, dt: &DataType) -> PyResult<ColKind> {
 /// `indices` limits the check to the selected columns.
 pub fn check_schema(schema: &Schema, indices: Option<&[usize]>) -> PyResult<()> {
     let fields = schema.fields();
-    let check = |i: usize| classify(fields[i].name(), fields[i].data_type()).map(|_| ());
+    let check = |i: usize| {
+        // A pandas frame's UUIDs go to the column-by-column writer, which
+        // writes their text; see `check_object_timestamps`.
+        if is_uuid(&fields[i]) {
+            return Ok(());
+        }
+        check_extension(&fields[i])?;
+        classify(fields[i].name(), fields[i].data_type()).map(|_| ())
+    };
     match indices {
         Some(ix) => ix.iter().try_for_each(|&i| check(i)),
         None => (0..fields.len()).try_for_each(check),
     }
+}
+
+/// An `arrow.uuid` column: pyarrow exports a pandas column of `uuid.UUID` so.
+fn is_uuid(field: &Field) -> bool {
+    field
+        .metadata()
+        .get("ARROW:extension:name")
+        .is_some_and(|n| n == "arrow.uuid")
+}
+
+/// [`crate::helpers::select_indices`] over the columns of `schema` that hold
+/// data. A pandas frame's Arrow export adds its index as columns when the
+/// index is named or is not a plain range, and lists them in the `pandas`
+/// schema metadata. They are left out, as the column-by-column writer leaves
+/// out the index, so a frame writes the same columns whichever path takes it.
+/// Only a pandas `source` loses them: any other stream carrying the metadata,
+/// such as `pa.Table.from_pandas`, lists them among its own columns.
+pub fn select_data_columns(
+    source: &Bound<'_, PyAny>,
+    schema: &Schema,
+    columns: Option<&Vec<String>>,
+    read_only: &[&str],
+) -> PyResult<Option<Vec<usize>>> {
+    let names: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+    let index = pandas_index_columns(source, schema)?;
+    // pyarrow appends the index fields last, and a data column may share an
+    // index's name, so they are dropped by position.
+    let n_data = names.len().saturating_sub(index.len());
+    if index.is_empty() || names[n_data..] != index[..] {
+        return crate::helpers::select_indices(&names, columns, read_only);
+    }
+    Ok(Some(
+        crate::helpers::select_indices(&names[..n_data], columns, read_only)?
+            .unwrap_or_else(|| (0..n_data).collect()),
+    ))
+}
+
+/// `true` when `obj` is a pandas object or a subclass of one.
+fn is_pandas(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    for cls in obj.get_type().mro().iter() {
+        let module = cls.getattr(pyo3::intern!(obj.py(), "__module__"))?;
+        if module
+            .extract::<&str>()
+            .is_ok_and(|m| m.starts_with("pandas"))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The index columns pandas listed in the schema's `pandas` metadata. A
+/// `RangeIndex` is listed as a dict and is not a column, so only names count.
+fn pandas_index_columns(source: &Bound<'_, PyAny>, schema: &Schema) -> PyResult<Vec<String>> {
+    let Some(meta) = schema.metadata().get("pandas") else {
+        return Ok(Vec::new());
+    };
+    if !is_pandas(source)? {
+        return Ok(Vec::new());
+    }
+    let py = source.py();
+    let parsed = py.import("json")?.call_method1("loads", (meta,))?;
+    let Ok(index) = parsed.get_item("index_columns") else {
+        return Ok(Vec::new());
+    };
+    Ok(index
+        .try_iter()?
+        .filter_map(|entry| entry.ok()?.extract::<String>().ok())
+        .collect())
 }
 
 /// The selected columns that hold timezone-aware timestamps, as
@@ -139,11 +245,86 @@ pub fn aware_timestamp_columns(
     let fields = schema.fields();
     let aware = |i: usize| match fields[i].data_type() {
         DataType::Timestamp(_, Some(tz)) => Some((fields[i].name().clone(), tz.to_string())),
+        DataType::Dictionary(_, v) => match v.as_ref() {
+            DataType::Timestamp(_, Some(tz)) => Some((fields[i].name().clone(), tz.to_string())),
+            _ => None,
+        },
         _ => None,
     };
     match indices {
         Some(ix) => ix.iter().filter_map(|&i| aware(i)).collect(),
         None => (0..fields.len()).filter_map(aware).collect(),
+    }
+}
+
+/// Check the pandas object columns pyarrow exports wrongly: a `Timestamp`
+/// outside the years 1 to 9999 (from its placeholder year, 1971 or 1972), a
+/// `datetime64` with a unit multiplier, and a value of another kind than the
+/// one pyarrow picked from the column's first value (a datetime in a date
+/// column, naive and aware values mixed, an aware time, a number or text in
+/// a temporal column, a bool in a number column). A naive year below 0
+/// or past 9999 is refused with `err`, as the object paths refuse it. `Ok(true)` asks the
+/// caller to write the frame column by column instead, which handles the
+/// rest. Only object columns are read, in Python, by
+/// `_timezones.misread_timestamp`.
+pub fn check_object_timestamps(
+    frame: &Bound<'_, PyAny>,
+    schema: &Schema,
+    indices: Option<&[usize]>,
+    err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
+) -> PyResult<bool> {
+    let fields = schema.fields();
+    let selected: Vec<usize> = match indices {
+        Some(ix) => ix.to_vec(),
+        None => (0..fields.len()).collect(),
+    };
+    // UUIDs are written as their text by the column-by-column writer, which
+    // only a pandas frame can take.
+    if let Some(&i) = selected.iter().find(|&&i| is_uuid(&fields[i])) {
+        if crate::utils::is_pandas_frame(frame)? {
+            return Ok(true);
+        }
+        check_extension(&fields[i])?;
+    }
+    let kind = |i: usize| {
+        let dt = match fields[i].data_type() {
+            DataType::Dictionary(_, v) => v.as_ref(),
+            dt => dt,
+        };
+        match dt {
+            DataType::Timestamp(_, None) => Some((i, "naive")),
+            DataType::Timestamp(_, Some(_)) => Some((i, "aware")),
+            DataType::Date32 | DataType::Date64 => Some((i, "date")),
+            DataType::Time32(_) | DataType::Time64(_) => Some((i, "time")),
+            dt if dt.is_numeric() => Some((i, "number")),
+            _ => None,
+        }
+    };
+    let positions: Vec<(usize, &str)> = match indices {
+        Some(ix) => ix.iter().filter_map(|&i| kind(i)).collect(),
+        None => (0..fields.len()).filter_map(kind).collect(),
+    };
+    if positions.is_empty() {
+        return Ok(false);
+    }
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = frame.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("misread_timestamp")?
+            .unbind())
+    })?;
+    let found: Option<(usize, Bound<'_, PyAny>, bool)> =
+        helper.call1(py, (frame, positions))?.extract(py)?;
+    match found {
+        Some((i, value, true)) => Err(err(
+            crate::helpers::Loc::Column(fields[i].name()),
+            &crate::helpers::iso_text(&value),
+            crate::helpers::WRONG_YEAR_NOTE,
+        )),
+        Some(_) => Ok(true),
+        None => Ok(false),
     }
 }
 
@@ -189,6 +370,11 @@ impl Col {
     /// Where row `row`'s value sits in `values`, or `None` for a null.
     #[inline]
     fn at(&self, row: usize) -> Option<usize> {
+        // A Null array has no validity buffer, so `is_null` says false for
+        // every row of it.
+        if matches!(self.kind, ColKind::Null) {
+            return None;
+        }
         let idx = match &self.keys {
             None => row,
             Some(keys) => {
@@ -210,6 +396,37 @@ impl Col {
             _ => None,
         }
     }
+}
+
+/// Refuse a note column that is not text, before any row is written.
+/// A dictionary of text, such as a polars Categorical, is text, and a Null
+/// column, which pandas makes of an object column of only `None`, is no notes.
+pub fn check_text_column(schema: &Schema, idx: usize) -> PyResult<()> {
+    let field = schema.field(idx);
+    match classify(field.name(), field.data_type()) {
+        Ok(ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View | ColKind::Null) => Ok(()),
+        _ => Err(value_err(format!(
+            "note_columns: '{}' must be a text column, not {}; cast it to str first",
+            field.name(),
+            field.data_type()
+        ))),
+    }
+}
+
+/// Each non-null text in column `idx`, with its row in the batch. The column
+/// has passed [`check_text_column`].
+pub fn for_each_text(
+    batch: &RecordBatch,
+    idx: usize,
+    mut f: impl FnMut(usize, &str) -> PyResult<()>,
+) -> PyResult<()> {
+    let col = Col::new(batch.schema().field(idx).name(), batch.column(idx))?;
+    for row in 0..batch.num_rows() {
+        if let Some(text) = col.at(row).and_then(|i| col.str_at(i)) {
+            f(row, text)?;
+        }
+    }
+    Ok(())
 }
 
 fn batch_cols(batch: &RecordBatch) -> PyResult<Vec<Col>> {
@@ -302,6 +519,90 @@ fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     )
 }
 
+/// Mark the columns of a batch that get a number cell. A missing value, a
+/// NaN, an infinity and an int past 2^53 are written as text, so a numeric
+/// column of only those holds no number. Stops at a column's first number.
+fn mark_numbers(cols: &[Col], num_rows: usize, unfilterable: &crate::filter::Unfilterable) {
+    use crate::helpers::MAX_EXACT_INT;
+    for (c, col) in cols.iter().enumerate() {
+        let numeric = !matches!(
+            col.kind,
+            ColKind::Bool
+                | ColKind::Utf8
+                | ColKind::LargeUtf8
+                | ColKind::Utf8View
+                | ColKind::Date32
+                | ColKind::Date64
+                | ColKind::Timestamp(..)
+                | ColKind::Time(_)
+                | ColKind::Null
+        );
+        if !numeric || unfilterable.has_numbers(c) {
+            continue;
+        }
+        let v = &col.values;
+        let number = |i: usize| match col.kind {
+            ColKind::Int8
+            | ColKind::Int16
+            | ColKind::Int32
+            | ColKind::UInt8
+            | ColKind::UInt16
+            | ColKind::UInt32 => true,
+            ColKind::Int64 => {
+                v.as_primitive::<Int64Type>().value(i).unsigned_abs() <= MAX_EXACT_INT
+            }
+            ColKind::UInt64 => v.as_primitive::<UInt64Type>().value(i) <= MAX_EXACT_INT,
+            ColKind::Float16 => v
+                .as_primitive::<Float16Type>()
+                .value(i)
+                .to_f64()
+                .is_finite(),
+            ColKind::Float32 => v.as_primitive::<Float32Type>().value(i).is_finite(),
+            ColKind::Float64 => v.as_primitive::<Float64Type>().value(i).is_finite(),
+            ColKind::Decimal32(_)
+            | ColKind::Decimal64(_)
+            | ColKind::Decimal128(_)
+            | ColKind::Decimal256(_) => {
+                decimal_at(col, i).is_ok_and(|n| n.is_some_and(f64::is_finite))
+            }
+            _ => false,
+        };
+        if (0..num_rows).any(|r| col.at(r).is_some_and(number)) {
+            unfilterable.mark_number(c as u16);
+        }
+    }
+}
+
+/// Mark the columns of a batch that get a blank cell: a null with a blank
+/// `na_rep`, a NaN or infinity whose text is blank, or an empty string.
+fn mark_blanks(
+    cols: &[Col],
+    num_rows: usize,
+    unfilterable: &crate::filter::Unfilterable,
+    reps: crate::helpers::NumReps<'_>,
+) {
+    let na_blank = reps.na_text().is_empty();
+    let blank_num = |f: f64| !f.is_finite() && reps.text_for(f).is_none_or(|t| t.is_empty());
+    for (c, col) in cols.iter().enumerate() {
+        if unfilterable.has_blanks(c) {
+            continue;
+        }
+        let v = &col.values;
+        let blank = |r: usize| match col.at(r) {
+            None => na_blank,
+            Some(i) => match col.kind {
+                ColKind::Float16 => blank_num(v.as_primitive::<Float16Type>().value(i).to_f64()),
+                ColKind::Float32 => blank_num(f64::from(v.as_primitive::<Float32Type>().value(i))),
+                ColKind::Float64 => blank_num(v.as_primitive::<Float64Type>().value(i)),
+                _ => col.str_at(i).is_some_and(str::is_empty),
+            },
+        };
+        if (0..num_rows).any(blank) {
+            unfilterable.mark_blank(c as u16);
+        }
+    }
+}
+
 /// Write an Arrow `RecordBatch` starting at `start_row`.
 /// Column types are classified once; each cell dispatches on the cached kind.
 ///
@@ -334,6 +635,10 @@ pub fn write_arrow_batch(
         None => Vec::new(),
     };
     let banding = layout.band_color.is_some();
+    if layout.unfilterable.on() {
+        mark_numbers(&cols, num_rows, &layout.unfilterable);
+        mark_blanks(&cols, num_rows, &layout.unfilterable, layout.reps());
+    }
 
     for row in 0..num_rows {
         let row_u32 = start_row + row as u32;
@@ -348,23 +653,47 @@ pub fn write_arrow_batch(
         } else {
             &plain_cols
         };
+        let (merged, merged_cols);
+        let (pal, overrides) = match layout.row_format(row_u32) {
+            Some(row_fmt) => {
+                merged = pal.with_row_format(row_fmt);
+                merged_cols = (0..num_cols).map(|c| merged.col(c)).collect::<Vec<_>>();
+                (&merged, &merged_cols)
+            }
+            None => (pal, overrides),
+        };
         // On a band row this carries the fill for cells that would otherwise
         // be written unformatted.
-        let text_fmt = pal.text.as_ref();
+        let row_pal = pal;
+        // A date takes its format from the column, which cannot carry a
+        // band or a row's format, so on such a row it rides on the cell.
+        let per_row_date = banding || layout.row_format(row_u32).is_some();
 
         for col_idx in 0..num_cols {
             let col_u16 = col_idx as u16;
             let col = &cols[col_idx];
             let column = &col.values;
-            let col_override = overrides[col_idx].or(text_fmt);
+            // An `index_columns` column takes the bold twin of the palette,
+            // and its dates carry it, since the column's format is bold.
+            let pal = row_pal.for_col(col_idx);
+            let index_col = !std::ptr::eq(pal, row_pal);
+            let own = if index_col {
+                pal.col(col_idx)
+            } else {
+                overrides[col_idx]
+            };
+            let text_fmt = pal.text.as_ref();
+            let per_cell_date = per_row_date || index_col;
+            let col_override = own.or(text_fmt);
 
+            // The column's format too, as the records path does.
             let Some(i) = col.at(row) else {
                 write_string_opt(
                     worksheet,
                     row_u32,
                     col_u16,
                     layout.reps().na_text(),
-                    text_fmt,
+                    col_override,
                 )?;
                 continue;
             };
@@ -373,6 +702,20 @@ pub fn write_arrow_batch(
                 ($ty:ty) => {{
                     let val = column.as_primitive::<$ty>().value(i) as f64;
                     write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
+                }};
+            }
+            // Only the 64-bit kinds can pass 2^53.
+            macro_rules! write_wide_int {
+                ($ty:ty) => {{
+                    let val = column.as_primitive::<$ty>().value(i);
+                    layout.big_ints.write(
+                        worksheet,
+                        row_u32,
+                        col_u16,
+                        i64::try_from(val).ok(),
+                        || Ok(val.to_string()),
+                        col_override,
+                    )?;
                 }};
             }
             // A url_columns entry turns text cells into links; anything that
@@ -394,12 +737,20 @@ pub fn write_arrow_batch(
                             row_u32,
                             col_u16,
                             val,
-                            col_override,
+                            own,
+                            text_fmt.or(layout.row_format(row_u32)),
                             url_text,
-                        )?
+                        )
                     } else {
-                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)?
+                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)
                     }
+                    .map_err(|e| {
+                        crate::helpers::string_err(
+                            e,
+                            val,
+                            crate::helpers::Loc::Column(schema.field(col_idx).name()),
+                        )
+                    })?
                 }};
             }
 
@@ -407,23 +758,23 @@ pub fn write_arrow_batch(
                 ColKind::Int8 => write_int!(Int8Type),
                 ColKind::Int16 => write_int!(Int16Type),
                 ColKind::Int32 => write_int!(Int32Type),
-                ColKind::Int64 => write_int!(Int64Type),
+                ColKind::Int64 => write_wide_int!(Int64Type),
                 ColKind::UInt8 => write_int!(UInt8Type),
                 ColKind::UInt16 => write_int!(UInt16Type),
                 ColKind::UInt32 => write_int!(UInt32Type),
-                ColKind::UInt64 => write_int!(UInt64Type),
-                ColKind::Float16 => {
-                    let val = column.as_primitive::<Float16Type>().value(i).to_f64();
-                    write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
-                }
-                ColKind::Float32 => {
-                    let val = column.as_primitive::<Float32Type>().value(i) as f64;
+                ColKind::UInt64 => write_wide_int!(UInt64Type),
+                ColKind::Float16 | ColKind::Float32 => {
+                    let val = if matches!(col.kind, ColKind::Float16) {
+                        column.as_primitive::<Float16Type>().value(i).to_f64()
+                    } else {
+                        column.as_primitive::<Float32Type>().value(i) as f64
+                    };
                     write_num(
                         worksheet,
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -434,7 +785,7 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -448,7 +799,7 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         val,
-                        overrides[col_idx].or(pal.float.as_ref()),
+                        own.or(pal.float.as_ref()),
                         layout.reps(),
                     )?;
                 }
@@ -457,7 +808,7 @@ pub fn write_arrow_batch(
                         .as_any()
                         .downcast_ref::<BooleanArray>()
                         .expect("Boolean dtype guarantees downcast");
-                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), text_fmt)?;
+                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
                 }
                 ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
                     write_str!(col.str_at(i).expect("string kind"))
@@ -471,8 +822,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         days_to_excel_date(days as i64),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -484,8 +835,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         epoch_to_excel_datetime(secs, nanos),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -499,8 +850,8 @@ pub fn write_arrow_batch(
                         row_u32,
                         col_u16,
                         epoch_to_excel_datetime(secs, nanos),
-                        banding,
-                        overrides[col_idx].unwrap_or(&pal.datetime),
+                        per_cell_date,
+                        own.unwrap_or(&pal.datetime),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
@@ -514,13 +865,11 @@ pub fn write_arrow_batch(
                         col_u16,
                         crate::helpers::excel_time(h, m, s, ns),
                         true,
-                        overrides[col_idx].unwrap_or(&pal.time),
+                        own.unwrap_or(&pal.time),
                         || out_of_range(schema.field(col_idx).name(), col, i),
                     )?;
                 }
-                ColKind::Null => {
-                    write_string_opt(worksheet, row_u32, col_u16, "", text_fmt)?;
-                }
+                ColKind::Null => unreachable!("`Col::at` is None for every Null row"),
             }
         }
         // Written inside the row loop: constant-memory mode flushes each row as
@@ -532,7 +881,7 @@ pub fn write_arrow_batch(
                 n_data_cols as u16,
                 row_u32,
                 layout.first_data_row(),
-                None,
+                &row_pal.formula_fmts(n_data_cols, formula_cols.len()),
             )?;
         }
     }
@@ -560,17 +909,20 @@ where
     let cols = batch_cols(batch)?;
 
     for row in 0..num_rows {
+        let row_start = output.len();
         for (col_idx, col) in cols.iter().enumerate() {
             if col_idx > 0 {
                 output.push(delim);
             }
             let Some(i) = col.at(row) else {
+                // The representations are the caller's own text, not data,
+                // so the formula guard does not apply to them.
                 if let Some(text) = reps.na {
-                    crate::helpers::write_csv_escaped_guarded(output, text, sanitize);
+                    crate::helpers::write_csv_escaped_guarded(output, text, delim, false);
                 }
                 continue;
             };
-            if !emit_arrow_cell_csv(output, col, i, sanitize, reps)? {
+            if !emit_arrow_cell_csv(output, col, i, delim, sanitize, reps)? {
                 let value = expanded_iso(col, i).unwrap_or_else(|| "the value".to_string());
                 return Err(crate::helpers::iso_range_err(
                     crate::helpers::Loc::Column(schema.field(col_idx).name()),
@@ -579,7 +931,7 @@ where
                 ));
             }
         }
-        output.push(b'\n');
+        crate::helpers::end_csv_row(output, row_start, cols.len());
         row_done(output)?;
     }
     Ok(())
@@ -591,6 +943,7 @@ fn emit_arrow_cell_csv(
     output: &mut Vec<u8>,
     col: &Col,
     i: usize,
+    delim: u8,
     sanitize: bool,
     reps: crate::helpers::NumReps<'_>,
 ) -> PyResult<bool> {
@@ -598,7 +951,9 @@ fn emit_arrow_cell_csv(
 
     macro_rules! emit_int {
         ($ty:ty) => {{
-            let val = column.as_primitive::<$ty>().value(i) as i64;
+            // Each type in its own width: a u64 past i64::MAX cast to i64
+            // would print negative.
+            let val = column.as_primitive::<$ty>().value(i);
             let mut buf = itoa::Buffer::new();
             output.extend_from_slice(buf.format(val).as_bytes());
         }};
@@ -611,7 +966,7 @@ fn emit_arrow_cell_csv(
                 // Without a representation the field stays empty, as it always
                 // has — matching the Records path exactly.
                 if let Some(text) = reps.text_for(v) {
-                    crate::helpers::write_csv_escaped_guarded(output, &text, sanitize);
+                    crate::helpers::write_csv_escaped_guarded(output, &text, delim, false);
                 }
             } else {
                 let mut buf = ryu::Buffer::new();
@@ -657,7 +1012,7 @@ fn emit_arrow_cell_csv(
             output.extend_from_slice(if arr.value(i) { b"true" } else { b"false" });
         }
         ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
-            write_csv_escaped_guarded(output, col.str_at(i).expect("string kind"), sanitize)
+            write_csv_escaped_guarded(output, col.str_at(i).expect("string kind"), delim, sanitize)
         }
         ColKind::Date32 => {
             let days = column.as_primitive::<Date32Type>().value(i);
@@ -678,7 +1033,7 @@ fn emit_arrow_cell_csv(
             let (h, m, s, ns) = time_parts(column, unit, i);
             crate::helpers::write_iso_time(output, h, m, s, ns);
         }
-        ColKind::Null => {}
+        ColKind::Null => unreachable!("`Col::at` is None for every Null row"),
     }
     Ok(true)
 }
@@ -753,15 +1108,22 @@ fn emit_timestamp_csv(output: &mut Vec<u8>, secs: i64, nanos: u32, aware: bool) 
 pub fn set_datetime_column_formats(
     worksheet: &mut Worksheet,
     batch: &RecordBatch,
-    datetime_fmt: &Format,
+    plain: &crate::format::RowPalette,
 ) -> PyResult<()> {
     for (col_idx, field) in batch.schema().fields().iter().enumerate() {
+        // A dictionary column (a pandas categorical of dates) is written
+        // as its values, so its format follows the value type too.
+        let dt = match field.data_type() {
+            DataType::Dictionary(_, value) => value.as_ref(),
+            dt => dt,
+        };
         if matches!(
-            field.data_type(),
+            dt,
             DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _)
         ) {
+            // Bold for an `index_columns` column, so a totals cell keeps both.
             worksheet
-                .set_column_format(col_idx as u16, datetime_fmt)
+                .set_column_format(col_idx as u16, &plain.for_col(col_idx).datetime)
                 .map_err(xlsx_err)?;
         }
     }
@@ -770,13 +1132,12 @@ pub fn set_datetime_column_formats(
 
 fn days_to_excel_date(days_since_epoch: i64) -> Option<ExcelDateTime> {
     let (y, m, d) = chrono_from_days(days_since_epoch)?;
-    ExcelDateTime::from_ymd(y, m, d).ok()
+    crate::helpers::excel_ymd(y, m, d)
 }
 
 fn epoch_to_excel_datetime(secs: i64, nanos: u32) -> Option<ExcelDateTime> {
     let (year, month, day, hour, minute, second) = epoch_to_civil(secs)?;
-    let whole = ExcelDateTime::from_ymd(year, month, day)
-        .ok()?
+    let whole = crate::helpers::excel_ymd(year, month, day)?
         .and_hms(hour as u16, minute as u8, second)
         .ok()?;
     Some(crate::helpers::with_subsecond(whole, nanos))

@@ -9,12 +9,16 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
-use rust_xlsxwriter::Worksheet;
+use rust_xlsxwriter::{Worksheet, XlsxError};
 
-use crate::options::value_err;
+use crate::options::{extract_as, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["rows", "columns", "symbols_above", "symbols_to_left"];
+
+/// The crate's default column width in pixels, for the default format this
+/// crate always uses.
+const DEFAULT_COL_WIDTH: u32 = 64;
 
 #[derive(Default)]
 pub struct Outline {
@@ -42,7 +46,7 @@ fn group_parts<'py>(
         ))
     })?;
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = crate::options::key_str(&key, "outline")?;
         if !["from", "to", "collapsed"].contains(&name.as_str()) {
             return Err(value_err(format!(
                 "outline: unknown key '{name}' in a '{what}' group \
@@ -57,10 +61,39 @@ fn group_parts<'py>(
         .get_item("to")?
         .ok_or_else(|| value_err(format!("outline: a '{what}' group needs 'to'")))?;
     let collapsed = match map.get_item("collapsed")? {
-        Some(v) => v.extract()?,
+        Some(v) => extract_as(&v, "collapsed", "outline")?,
         None => false,
     };
     Ok((first, last, collapsed))
+}
+
+/// The list of groups under `rows` or `columns`.
+fn groups<'py>(
+    value: &Bound<'py, PyAny>,
+    what: &str,
+) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
+    let err = || value_err(format!("outline: '{what}' must be a list of groups"));
+    // A dict iterates its keys, so a single group would read as a list of
+    // its key names.
+    if value.is_instance_of::<PyDict>() {
+        return Err(err());
+    }
+    value.try_iter().map_err(|_| err())
+}
+
+/// The crate's refusal of a group, as a `ValueError` naming the option.
+fn group_err(e: XlsxError) -> PyErr {
+    match e {
+        XlsxError::MaxGroupLevelExceeded => {
+            value_err("outline: groups nest more than 7 deep, Excel's limit".to_string())
+        }
+        XlsxError::RowColumnLimitError => value_err(
+            "outline: a group reaches past Excel's last row or column, or a collapsed \
+                 group ends on it, leaving no row or column after it for the collapse marker"
+                .to_string(),
+        ),
+        e => xlsx_err(e),
+    }
 }
 
 impl Outline {
@@ -74,26 +107,34 @@ impl Outline {
             .map_err(|_| value_err("outline must be a dict".to_string()))?;
 
         for (key, value) in map.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "outline")?;
             match name.as_str() {
                 "rows" => {
-                    for item in value.try_iter()? {
+                    for item in groups(&value, "rows")? {
                         let (first, last, collapsed) = group_parts(&item?, "rows")?;
-                        outline
-                            .rows
-                            .push((first.extract()?, last.extract()?, collapsed));
+                        outline.rows.push((
+                            extract_as(&first, "from", "outline")?,
+                            extract_as(&last, "to", "outline")?,
+                            collapsed,
+                        ));
                     }
                 }
                 "columns" => {
-                    for item in value.try_iter()? {
+                    for item in groups(&value, "columns")? {
                         let (first, last, collapsed) = group_parts(&item?, "columns")?;
-                        outline
-                            .columns
-                            .push((first.extract()?, last.extract()?, collapsed));
+                        outline.columns.push((
+                            extract_as(&first, "from", "outline")?,
+                            extract_as(&last, "to", "outline")?,
+                            collapsed,
+                        ));
                     }
                 }
-                "symbols_above" => outline.symbols_above = Some(value.extract()?),
-                "symbols_to_left" => outline.symbols_to_left = Some(value.extract()?),
+                "symbols_above" => {
+                    outline.symbols_above = Some(extract_as(&value, &name, "outline")?)
+                }
+                "symbols_to_left" => {
+                    outline.symbols_to_left = Some(extract_as(&value, &name, "outline")?)
+                }
                 _ => {
                     return Err(value_err(format!(
                         "outline: unknown key '{name}' (expected one of {})",
@@ -113,14 +154,19 @@ impl Outline {
         Ok(outline)
     }
 
-    /// `true` when any row group was asked for.
-    ///
-    /// Callers use this to keep the sheet out of constant-memory mode:
-    /// `write_constant_table_row` writes `hidden` but not `outlineLevel`, so a
-    /// collapsed group there produces hidden rows with no bracket to reopen
-    /// them — worse than not offering the feature.
-    pub fn needs_buffered_rows(&self) -> bool {
-        !self.rows.is_empty()
+    /// True when a collapsed group hides this sheet row.
+    pub fn hides_row(&self, row: u32) -> bool {
+        self.rows
+            .iter()
+            .any(|&(first, last, collapsed)| collapsed && (first..=last).contains(&row))
+    }
+
+    /// True when a collapsed group hides this column.
+    pub fn hides_column(&self, col: usize, headers: &[String]) -> bool {
+        let at = |name: &String| headers.iter().position(|h| h == name);
+        self.columns.iter().any(|(from, to, collapsed)| {
+            *collapsed && matches!((at(from), at(to)), (Some(f), Some(l)) if (f..=l).contains(&col))
+        })
     }
 
     /// Row groups and the symbol positions, before the first data row.
@@ -131,13 +177,24 @@ impl Outline {
         if let Some(on) = self.symbols_to_left {
             worksheet.group_symbols_to_left(on);
         }
+        // The crate raises the sheet's outline level, which Excel sizes the
+        // +/- gutter from, only for a row that already has options; hiding
+        // then unhiding the row creates that entry, or leaves a row format's
+        // as it was. Nothing hides a row before this: heights, a height of 0
+        // included, come after; see `SheetLayout::apply`.
+        for row in self.rows.iter().flat_map(|(first, last, _)| *first..=*last) {
+            worksheet
+                .set_row_hidden(row)
+                .and_then(|w| w.set_row_unhidden(row))
+                .map_err(group_err)?;
+        }
         for (first, last, collapsed) in &self.rows {
             if *collapsed {
                 worksheet.group_rows_collapsed(*first, *last)
             } else {
                 worksheet.group_rows(*first, *last)
             }
-            .map_err(xlsx_err)?;
+            .map_err(group_err)?;
         }
         Ok(())
     }
@@ -150,6 +207,7 @@ impl Outline {
         &self,
         worksheet: &mut Worksheet,
         headers: &[String],
+        autofit: bool,
         py: Python,
     ) -> PyResult<()> {
         if self.columns.is_empty() {
@@ -174,12 +232,32 @@ impl Outline {
                     "outline: column group '{from}' comes after '{to}' in the data"
                 )));
             }
+            // As for rows: a column needs options for the sheet's level to
+            // be raised. The default width the crate's own entry would have
+            // keeps the column as it was; widths are set after this. Under
+            // autofit it goes in as an autofit width, which `autofit()` then
+            // replaces; a user width it would only ever widen.
+            for col in first as u16..=last as u16 {
+                if autofit {
+                    worksheet.set_column_autofit_width(col, DEFAULT_COL_WIDTH)
+                } else {
+                    worksheet.set_column_width_pixels(col, DEFAULT_COL_WIDTH)
+                }
+                .map_err(group_err)?;
+            }
+            // A collapsed group marks the column after it with the crate's
+            // own fixed-width entry, which autofit would only widen.
+            if *collapsed && autofit && last + 1 < headers.len() {
+                worksheet
+                    .set_column_autofit_width(last as u16 + 1, DEFAULT_COL_WIDTH)
+                    .map_err(group_err)?;
+            }
             if *collapsed {
                 worksheet.group_columns_collapsed(first as u16, last as u16)
             } else {
                 worksheet.group_columns(first as u16, last as u16)
             }
-            .map_err(xlsx_err)?;
+            .map_err(group_err)?;
         }
         Ok(())
     }

@@ -76,3 +76,15 @@ def test_multi_sheet_csv_is_rejected():
     writer = FastExcel(buf, output_format="csv").sheet("A", ROWS).sheet("B", ROWS)
     with pytest.raises(ValueError, match="single sheet"):
         writer.save()
+
+
+def test_a_bytes_path_is_not_sniffed_as_csv():
+    import os
+
+    from rustpy_xlsxwriter import _detect_format
+
+    class BytesPath(os.PathLike):
+        def __fspath__(self):
+            return b"out.csv"
+
+    assert _detect_format(BytesPath()) == "xlsx"

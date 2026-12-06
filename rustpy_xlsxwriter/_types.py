@@ -13,17 +13,24 @@ message naming the rule kind.
 
 from __future__ import annotations
 
+import datetime
 import os
 from typing import TYPE_CHECKING, Dict, List, Tuple, TypedDict, Union
 
 if TYPE_CHECKING:
-    from .rustpy_xlsxwriter import Format
+    from .rustpy_xlsxwriter import Format, RichText
 
 __all__ = [
+    "Button",
+    "CellSpec",
     "Chart",
+    "ChartErrorBars",
     "ChartSeries",
+    "ChartTrendline",
+    "Chartsheet",
     "ConditionalRule",
     "DataValidation",
+    "DocProperties",
     "Image",
     "Margins",
     "Note",
@@ -31,9 +38,66 @@ __all__ = [
     "OutlineColumnGroup",
     "OutlineRowGroup",
     "PageSetup",
+    "Protection",
     "SheetView",
     "Sparkline",
+    "FilterRule",
+    "TableOptions",
+    "Textbox",
 ]
+
+
+class DocProperties(TypedDict, total=False):
+    """Document properties, shown under File > Info in Excel."""
+
+    title: str
+    subject: str
+    author: str
+    manager: str
+    company: str
+    category: str
+    keywords: str
+    comment: str
+    status: str
+    hyperlink_base: str
+    custom: Dict[str, Union[str, int, float, bool, datetime.date, datetime.datetime]]
+
+
+class Protection(TypedDict, total=False):
+    """What a user may still do on a protected sheet.
+
+    ``True`` allows the action. Anything left out keeps Excel's default:
+    selecting cells and editing contents allowed, everything else locked.
+    """
+
+    select_locked_cells: bool
+    select_unlocked_cells: bool
+    format_cells: bool
+    format_columns: bool
+    format_rows: bool
+    insert_columns: bool
+    insert_rows: bool
+    insert_links: bool
+    delete_columns: bool
+    delete_rows: bool
+    sort: bool
+    use_autofilter: bool
+    use_pivot_tables: bool
+    edit_scenarios: bool
+    edit_objects: bool
+    contents: bool
+
+
+class TableOptions(TypedDict, total=False):
+    """An Excel table over the header and data. ``True`` means all defaults."""
+
+    name: str
+    style: str
+    banded_rows: bool
+    banded_columns: bool
+    first_column: bool
+    last_column: bool
+    autofilter: bool
 
 
 class Margins(TypedDict, total=False):
@@ -108,10 +172,42 @@ class Note(TypedDict, total=False):
 
     text: str
     author: str
-    width: float
-    height: float
+    width: int
+    height: int
     visible: bool
     background_color: str
+
+
+class Textbox(TypedDict, total=False):
+    """One textbox, placed by 0-based ``row`` and ``col``."""
+
+    text: str
+    row: int
+    col: int
+    width: int
+    height: int
+    fill: str
+    border: Union[str, bool]
+    font_color: str
+    font_size: float
+    bold: bool
+    italic: bool
+    align: str
+    valign: str
+    url: str
+    alt_text: str
+
+
+class Button(TypedDict, total=False):
+    """A button that runs a macro, placed by 0-based ``row`` and ``col``."""
+
+    macro: str
+    caption: str
+    row: int
+    col: int
+    width: int
+    height: int
+    alt_text: str
 
 
 class Image(TypedDict, total=False):
@@ -130,11 +226,34 @@ class Image(TypedDict, total=False):
     url: str
 
 
+class ChartTrendline(TypedDict, total=False):
+    """A trend line on a series. A plain type name is the short form."""
+
+    type: str
+    order: int
+    period: int
+    name: str
+    equation: bool
+    r_squared: bool
+
+
+class ChartErrorBars(TypedDict, total=False):
+    """Error bars on a series. A plain type name is the short form."""
+
+    type: str
+    value: float
+
+
 class ChartSeries(TypedDict, total=False):
     """One series. A plain column name is the short form for ``{"values": ...}``."""
 
     values: str
     name: str
+    color: str
+    point_colors: List[str]
+    trendline: Union[str, ChartTrendline]
+    error_bars: Union[str, ChartErrorBars]
+    secondary_axis: bool
 
 
 class Chart(TypedDict, total=False):
@@ -148,10 +267,47 @@ class Chart(TypedDict, total=False):
     title: str
     x_axis: str
     y_axis: str
+    y2_axis: str
     width: int
     height: int
     style: int
     legend: bool
+
+
+class Chartsheet(TypedDict, total=False):
+    """A sheet that is only a chart: a :class:`Chart` without ``row``,
+    ``col``, ``width`` and ``height`` (it fills its tab), plus the data sheet
+    it reads and, optionally, its position among all the sheets (0-based;
+    left out, it goes after them)."""
+
+    source: str
+    position: int
+    type: str
+    series: List[Union[str, ChartSeries]]
+    categories: str
+    title: str
+    x_axis: str
+    y_axis: str
+    y2_axis: str
+    style: int
+    legend: bool
+
+
+# ``and`` and ``or`` are keywords, so this one has to use the functional form.
+FilterRule = TypedDict(
+    "FilterRule",
+    {
+        "criteria": str,
+        "value": Union[str, float],
+        "and": "FilterRule",
+        "or": "FilterRule",
+    },
+    total=False,
+)
+"""One autofilter condition, with an optional second under ``and`` or ``or``."""
+
+FilterSpec = Union[List[Union[str, float, None]], FilterRule]
+"""A column's filter: the values to keep (``None`` or NaN for blanks), or a condition."""
 
 
 Sparkline = TypedDict(
@@ -200,7 +356,7 @@ class ConditionalRule(TypedDict, total=False):
 
     type: str
     criteria: str
-    value: float
+    value: Union[float, str]
     min: float
     max: float
     format: "Format"
@@ -209,6 +365,30 @@ class ConditionalRule(TypedDict, total=False):
     min_color: str
     mid_color: str
     max_color: str
+    border_color: str
+    negative_color: str
+    negative_border_color: str
+    axis_color: str
+    axis_position: str
+    direction: str
+    solid: bool
+    border: bool
+    classic: bool
+    icons: str
+    thresholds: List[Union[float, str]]
+    threshold_type: str
+    reverse: bool
+    icons_only: bool
+
+
+class CellSpec(TypedDict, total=False):
+    """One cell of ``cells``, for a value that needs a format, a note, or is
+    a formula. A bare value is the short form for ``{"value": ...}``."""
+
+    value: Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None]
+    formula: str
+    format: "Format"
+    note: str
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +400,18 @@ Notes = Dict[str, Union[str, Note]]
 
 Images = List[Image]
 """Images anchored to a cell."""
+
+Textboxes = List[Textbox]
+"""Textboxes floating above the grid."""
+
+Buttons = List[Button]
+"""Buttons that run a macro."""
+
+Cells = Dict[
+    str,
+    Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None, CellSpec],
+]
+"""Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
 
 Charts = List[Chart]
 """Charts anchored to a cell."""

@@ -71,6 +71,33 @@ def test_hidden(tmp_path):
     assert book["A"].sheet_state == "visible"
 
 
+def test_hidden_first_sheet_stays_hidden(tmp_path):
+    """The crate made the first sheet active at save, which unhid it."""
+    path = tmp_path / "h.xlsx"
+    write_worksheets(
+        [("A", ROWS), ("B", ROWS), ("C", ROWS)],
+        str(path),
+        sheet_view={"A": {"hidden": True}},
+    )
+    book = openpyxl.load_workbook(path)
+    assert book["A"].sheet_state == "hidden"
+    assert book.active.title == "B"
+
+
+def test_every_sheet_hidden_raises(tmp_path):
+    with pytest.raises(ValueError, match="every sheet is hidden"):
+        write_worksheets(
+            [("A", ROWS), ("B", ROWS)],
+            str(tmp_path / "h.xlsx"),
+            sheet_view={"A": {"hidden": True}, "B": {"hidden": True}},
+        )
+
+
+def test_hiding_the_only_sheet_raises(tmp_path):
+    with pytest.raises(ValueError, match="every sheet is hidden"):
+        _write(tmp_path, sheet_view={"hidden": True})
+
+
 def test_unknown_key_raises(tmp_path):
     with pytest.raises(ValueError, match="sheet_view: unknown key 'tabcolor'"):
         _write(tmp_path, sheet_view={"tabcolor": "red"})
@@ -90,6 +117,13 @@ def test_must_be_a_dict(tmp_path):
 def test_bad_colour_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="invalid color"):
         _write(tmp_path, sheet_view={"tab_color": "not-a-colour"})
+
+
+@pytest.mark.parametrize("zoom", [5, 401])
+def test_zoom_outside_excels_range_raises(tmp_path, zoom):
+    """The crate drops it with only a line on stderr."""
+    with pytest.raises(ValueError, match="'zoom' must be 10 to 400"):
+        _write(tmp_path, sheet_view={"zoom": zoom})
 
 
 # --- ignore_errors ----------------------------------------------------------
@@ -165,3 +199,19 @@ def test_builder_passes_both(tmp_path):
     ).save()
     assert openpyxl.load_workbook(path).active.sheet_view.zoomScale == 150
     assert _ignored(path) == [("A2:A3", "numberStoredAsText")]
+
+
+def test_a_selected_sheet_opens_alone_when_the_first_is_hidden(tmp_path):
+    path = tmp_path / "v.xlsx"
+    write_worksheets(
+        [("A", ROWS), ("B", ROWS), ("C", ROWS)],
+        str(path),
+        sheet_view={"A": {"hidden": True}, "C": {"selected": True}},
+    )
+    z = zipfile.ZipFile(path)
+    selected = [
+        n for n in (1, 2, 3)
+        if 'tabSelected="1"' in z.read(f"xl/worksheets/sheet{n}.xml").decode()
+    ]
+    assert selected == [3]
+    assert 'activeTab="2"' in z.read("xl/workbook.xml").decode()

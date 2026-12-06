@@ -202,3 +202,23 @@ class TestWidthWarningsAndIndex:
         none = widths(p, "None")
         assert has["A"] == approx_width(15)
         assert none == {}  # no explicit width set for the unmatched sheet
+
+
+def test_fastexcel_column_width_zero_hides_columns(tmp_path):
+    # 0 is falsy, and sheet() used to drop it as if it were unset.
+    path = tmp_path / "w.xlsx"
+    FastExcel(str(path)).sheet("S", RECORDS, column_width=0).save()
+    wb = openpyxl.load_workbook(str(path))
+    assert wb["S"].column_dimensions["A"].hidden
+    wb.close()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"column_width": 1e10}, {"column_widths": {"var": 1e10}}, {"column_widths": [1, 1e10]}],
+)
+def test_width_above_excels_max_is_capped(tmp_path, kwargs):
+    # Past about 6e8 the crate's pixel conversion used to wrap to a 4 px column.
+    p = tmp_path / "w.xlsx"
+    write_worksheet(RECORDS, p, autofit=False, **kwargs)
+    assert widths(p)["B"] == approx_width(255)

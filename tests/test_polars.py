@@ -5,7 +5,7 @@ import openpyxl
 import polars as pl
 import pytest
 
-from rustpy_xlsxwriter import FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheet
 
 from conftest import XLSX_MAGIC
 
@@ -170,3 +170,69 @@ class TestPolarsStyling:
         assert ws.cell(2, 1).font.bold is True
         assert ws.cell(2, 2).font.bold is not True
         wb.close()
+
+
+def test_polars_object_column_is_written_like_a_pandas_object_column():
+    # Never exported: the export holds opaque bytes, and aborts on old polars.
+    from rustpy_xlsxwriter import write_csv, write_worksheet
+
+    class Thing:
+        def __str__(self):
+            return "thing"
+
+    df = pl.DataFrame({"o": pl.Series([Thing()], dtype=pl.Object)})
+    buf = io.BytesIO()
+    write_worksheet(df, buf)
+    assert openpyxl.load_workbook(buf).active["A2"].value == "thing"
+    buf = io.BytesIO()
+    write_csv(df, buf)
+    assert buf.getvalue() == b"o\nthing\n"
+
+
+def test_a_far_year_beside_an_object_column_raises_value_error():
+    import datetime as dt
+    import io
+
+    from rustpy_xlsxwriter import write_csv
+
+    a = (
+        pl.Series([dt.datetime(9999, 12, 31, 23)])
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone("Etc/GMT-5")
+    )
+    frame = pl.DataFrame({"a": a, "o": pl.Series([object()], dtype=pl.Object)})
+    for write in (write_csv, write_worksheet):
+        with pytest.raises(ValueError, match="column 'a' holds a date outside"):
+            write(frame, io.BytesIO())
+
+
+def test_far_year_checks_on_the_fallback_handle_regex_names_and_utc_years():
+    import datetime as dt
+    import io
+
+    from rustpy_xlsxwriter import write_csv
+
+    o = pl.Series("o", [object()], dtype=pl.Object)
+    d = pl.Series("d", [19000], dtype=pl.Int32).cast(pl.Date).alias("^d.*$")
+    write_worksheet(pl.DataFrame([d, o]), io.BytesIO())
+    write_csv(pl.DataFrame([d, o]), io.BytesIO())
+
+    t = pl.Series("t", [dt.datetime(9999, 12, 31, 22)]).dt.replace_time_zone("America/New_York")
+    with pytest.raises(ValueError, match="column 't'"):
+        write_csv(pl.DataFrame([o, t]), io.BytesIO())
+
+    s = (
+        pl.DataFrame({"a": pl.Series([3_000_000], dtype=pl.Int32).cast(pl.Date)})
+        .select(pl.struct("a").alias("s"))
+        .to_series()
+    )
+    with pytest.raises(ValueError, match="column 's'"):
+        write_worksheet(pl.DataFrame([o, s]), io.BytesIO())
+
+
+def test_an_all_null_binary_column_is_refused_on_the_fallback():
+    frame = pl.DataFrame(
+        {"x": pl.Series([None, None], dtype=pl.Binary), "o": pl.Series([object()] * 2, dtype=pl.Object)}
+    )
+    with pytest.raises(ValueError, match="dtype Binary"):
+        write_worksheet(frame, io.BytesIO())

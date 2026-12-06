@@ -37,6 +37,19 @@ def test_a_missing_key_leaves_its_cell_empty(tmp_path):
     assert _cells(path) == [["a", "b"], [1, 2], [None, 20]]
 
 
+def test_a_missing_key_takes_na_rep_and_the_band(tmp_path):
+    """It used to stay blank, ignoring na_rep, and left an unshaded gap."""
+    path = str(tmp_path / "missing-na.xlsx")
+    rows = [{"a": 1, "b": 2}, {"b": 20}, {"a": 3}]
+    write_worksheet(rows, path, na_rep="NA", banded_rows="#F2F2F2")
+    assert _cells(path) == [["a", "b"], [1, 2], ["NA", 20], [3, "NA"]]
+    ws = openpyxl.load_workbook(path).active
+    assert ws.cell(3, 1).fill.fgColor.rgb == "FFF2F2F2"
+    csv_path = tmp_path / "missing-na.csv"
+    write_csv(rows, str(csv_path), na_rep="NA")
+    assert csv_path.read_text() == "a,b\n1,2\nNA,20\n3,NA\n"
+
+
 def test_an_unknown_key_raises_and_names_the_column(tmp_path):
     with pytest.raises(ValueError, match=r"record 1: no column 'c'"):
         write_worksheet(

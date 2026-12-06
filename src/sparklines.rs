@@ -21,8 +21,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
 
-use crate::format::parse_color;
-use crate::options::value_err;
+use crate::options::{color_at, extract_as, key_str, opt_at, value_err};
 use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 13] = [
@@ -55,8 +54,10 @@ pub struct Spark {
 pub struct Sparklines(Vec<Spark>);
 
 fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
+    let what = format!("sparklines['{column}']");
+    let what = what.as_str();
     for key in map.keys().iter() {
-        let name: String = key.extract()?;
+        let name = key_str(&key, what)?;
         if !KEYS.contains(&name.as_str()) {
             return Err(value_err(format!(
                 "sparklines: unknown key '{name}' for '{column}' (expected one of {})",
@@ -66,15 +67,20 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
     }
     let need = |key: &str| -> PyResult<String> {
         map.get_item(key)?
-            .ok_or_else(|| value_err(format!("sparklines: '{column}' needs '{key}'")))?
-            .extract()
+            .ok_or_else(|| value_err(format!("sparklines: '{column}' needs '{key}'")))
+            .and_then(|v| extract_as(&v, key, what))
     };
     let from = need("from")?;
     let to = need("to")?;
+    // The crate wants a 2D range, and one column per row is a single cell.
+    if from == to {
+        return Err(value_err(format!(
+            "sparklines: '{column}' spans only '{from}'; 'from' and 'to' must be different columns"
+        )));
+    }
 
     let mut sparkline = Sparkline::new();
-    if let Some(v) = map.get_item("type")? {
-        let name: String = v.extract()?;
+    if let Some(name) = opt_at::<String>(map, "type", what)? {
         sparkline = sparkline.set_type(match name.as_str() {
             "line" => SparklineType::Line,
             "column" => SparklineType::Column,
@@ -86,11 +92,18 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
             }
         });
     }
-    if let Some(v) = map.get_item("color")? {
-        sparkline = sparkline.set_sparkline_color(parse_color(&v.extract::<String>()?)?);
+    // The crate drops any other style with only a print to stderr.
+    if let Some(v) = opt_at::<i64>(map, "style", what)? {
+        if !(1..=36).contains(&v) {
+            return Err(value_err(format!(
+                "sparklines: '{column}' style must be 1 to 36, not {v}"
+            )));
+        }
+        sparkline = sparkline.set_style(v as u8);
     }
-    if let Some(v) = map.get_item("style")? {
-        sparkline = sparkline.set_style(v.extract()?);
+    // After the style, which sets its own series color.
+    if let Some(v) = opt_at::<String>(map, "color", what)? {
+        sparkline = sparkline.set_sparkline_color(color_at(&v, what)?);
     }
     for (key, on) in [
         ("high_point", 0),
@@ -102,10 +115,9 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
         ("axis", 6),
         ("right_to_left", 7),
     ] {
-        let Some(v) = map.get_item(key)? else {
+        let Some(enable) = opt_at::<bool>(map, key, what)? else {
             continue;
         };
-        let enable: bool = v.extract()?;
         sparkline = match on {
             0 => sparkline.show_high_point(enable),
             1 => sparkline.show_low_point(enable),
@@ -137,7 +149,7 @@ impl Sparklines {
             .map_err(|_| value_err("sparklines must be a dict keyed by column name".to_string()))?;
 
         for (key, value) in map.iter() {
-            let column: String = key.extract()?;
+            let column = key_str(&key, "sparklines")?;
             let rule = value.cast::<PyDict>().map_err(|_| {
                 value_err(format!(
                     "sparklines: the rule for '{column}' must be a dict"
@@ -158,7 +170,7 @@ impl Sparklines {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
+        if self.0.is_empty() {
             return Ok(());
         }
         let warnings = py.import("warnings")?;
@@ -176,7 +188,8 @@ impl Sparklines {
                 warnings.call_method1(
                     "warn",
                     (format!(
-                        "sparklines: unknown column in '{}' ('{}'..'{}'), skipped",
+                        "sparklines on sheet '{sheet}': unknown column in '{}' ('{}'..'{}'), \
+                         skipped",
                         spark.column, spark.from, spark.to
                     ),),
                 )?;
@@ -184,14 +197,26 @@ impl Sparklines {
             };
             if from > to {
                 return Err(value_err(format!(
-                    "sparklines: '{}' comes after '{}' in the data",
+                    "sparklines on sheet '{sheet}': '{}' comes after '{}' in the data",
                     spark.from, spark.to
                 )));
             }
+            if data_rows == 0 {
+                warnings.call_method1(
+                    "warn",
+                    (format!(
+                        "sparklines on sheet '{sheet}': the sheet has no data rows, '{}' \
+                         skipped",
+                        spark.column
+                    ),),
+                )?;
+                continue;
+            }
 
             // A group takes the whole block — every data row by the span —
-            // and splits it into one chart per row itself. Naming only the
-            // first row is rejected as "must be a 2D range".
+            // and splits it into one chart per row itself, but refuses a
+            // single row as "must be a 2D range"; that one gets a lone
+            // sparkline instead.
             let sparkline = spark.sparkline.clone().set_range((
                 sheet.as_str(),
                 first,
@@ -199,9 +224,12 @@ impl Sparklines {
                 last,
                 to as u16,
             ));
-            worksheet
-                .add_sparkline_group(first, target as u16, last, target as u16, &sparkline)
-                .map_err(xlsx_err)?;
+            if data_rows == 1 {
+                worksheet.add_sparkline(first, target as u16, &sparkline)
+            } else {
+                worksheet.add_sparkline_group(first, target as u16, last, target as u16, &sparkline)
+            }
+            .map_err(xlsx_err)?;
         }
         Ok(())
     }

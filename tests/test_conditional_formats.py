@@ -345,3 +345,72 @@ def test_unknown_key_raises(tmp_path):
 def test_unknown_key_names_the_accepted_ones(tmp_path):
     with pytest.raises(ValueError, match="bar_only"):
         _sheet(tmp_path, {"score": {"type": "duplicate", "nope": 1}})
+
+
+@pytest.mark.parametrize(
+    "rule, key",
+    [
+        ({"type": "2_color_scale", "min": 0, "max": 100}, "min"),
+        ({"type": "data_bar", "format": Format().set_bold()}, "format"),
+        ({"type": "3_color_scale", "format": Format().set_bold()}, "format"),
+        ({"type": "icon_set", "icons": "3_arrows", "format": Format()}, "format"),
+        ({"type": "duplicate", "color": "red"}, "color"),
+    ],
+)
+def test_a_key_the_rule_type_does_not_use_raises(tmp_path, rule, key):
+    """Each used to be accepted and silently ignored."""
+    with pytest.raises(ValueError, match=f"rule does not use '{key}'"):
+        _sheet(tmp_path, {"score": rule})
+
+
+def test_threshold_type_without_thresholds_raises(tmp_path):
+    with pytest.raises(ValueError, match="threshold_type"):
+        _sheet(
+            tmp_path,
+            {"score": {"type": "icon_set", "icons": "3_arrows", "threshold_type": "number"}},
+        )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"type": "cell", "criteria": ">", "value": float("inf")},
+        {"type": "cell", "criteria": "between", "min": float("nan"), "max": 1},
+        {
+            "type": "icon_set",
+            "icons": "3_arrows",
+            "thresholds": [1, float("inf")],
+            "threshold_type": "number",
+        },
+    ],
+)
+def test_non_finite_value_raises(tmp_path, rule):
+    """It would be written into the rule's formula as 'inf' or 'NaN'."""
+    with pytest.raises(ValueError, match="finite"):
+        _sheet(tmp_path, {"score": rule})
+
+
+def test_wrong_value_type_names_the_key_and_column(tmp_path):
+    with pytest.raises(ValueError, match=r"'value' has the wrong type.*column 'score'"):
+        _sheet(tmp_path, {"score": {"type": "cell", "criteria": ">", "value": "ten"}})
+
+
+@pytest.mark.parametrize(
+    "rule, match",
+    [
+        ({"type": "cell", "criteria": ">", "value": 1, "min": 5}, "'min' is not used"),
+        ({"type": "cell", "criteria": "between", "min": 1, "max": 5, "value": 3},
+         "'value' is not used"),
+        ({"type": "cell", "criteria": ">", "value": True}, "must be a number"),
+        ({"type": "top", "value": True}, "must be a number"),
+    ],
+)
+def test_a_key_the_criteria_ignores_or_a_bool_number_raises(tmp_path, rule, match):
+    """These were dropped, or taken as 1, without a word."""
+    with pytest.raises(ValueError, match=match):
+        _sheet(tmp_path, {"score": rule})
+
+
+def test_a_rule_value_the_crate_refuses_is_a_value_error(tmp_path):
+    with pytest.raises(ValueError, match="score"):
+        _sheet(tmp_path, {"score": {"type": "top", "value": 0}})

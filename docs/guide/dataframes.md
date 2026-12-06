@@ -16,6 +16,22 @@ df_pl = pl.DataFrame({"Name": ["Alice", "Bob"], "Score": [88.5, 92.3]})
 FastExcel("polars.xlsx").sheet("Data", df_pl).save()
 ```
 
+A pandas index is not written, for xlsx as for CSV: only the columns are.
+A data column that shares the index's name is still written. To keep the
+index, make it a column first:
+
+```python
+FastExcel("totals.xlsx").sheet("Data", df.groupby("region").sum().reset_index()).save()
+```
+
+Earlier versions wrote a named index (such as the one `groupby` leaves) as an extra
+last column, unless another column's type sent the frame down the slower
+column-by-column path, which left it out.
+
+This applies to a pandas DataFrame only. A pyarrow `Table` made with
+`pa.Table.from_pandas` lists the index among its columns, and they are
+written, or picked with `columns`, like any other.
+
 ## Selecting columns
 
 `columns` picks and orders the columns to write, for xlsx as for CSV, without
@@ -104,6 +120,20 @@ always on. The cost is a flat 432 bytes per file.
 
 Excel's own limits still apply, and those are reported: 1,048,576 rows and
 16,384 columns per sheet, and 32,767 characters per cell.
+
+## Replacing an existing file
+
+A workbook written to a path goes to a temporary file beside it, which is
+renamed onto the path once the zip is complete. If the write fails part-way,
+on a full disk say, the file that was there before is still there, and no
+temporary is left behind; before, it was left truncated. A mistake in the data,
+such as a table name used twice, is caught before anything is written at all.
+
+The replacement keeps the old file's permissions. A symlink is followed rather
+than replaced, and a FIFO, a hard-linked file, a file you may not write and one
+owned by another user or group are written through directly, as before: a
+rename would leave the other links on the old content, replace a read-only file
+that should raise `PermissionError`, and hand someone else's file to you.
 
 ## Compression level
 

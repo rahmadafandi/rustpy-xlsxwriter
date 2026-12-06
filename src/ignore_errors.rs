@@ -63,7 +63,7 @@ impl IgnoreErrors {
 
         if let Ok(map) = spec.cast::<PyDict>() {
             for (key, value) in map.iter() {
-                let column: String = key.extract()?;
+                let column = crate::options::key_str(&key, "ignore_errors")?;
                 let name: String = value.extract().map_err(|_| {
                     value_err(format!(
                         "ignore_errors: '{column}' must be a single error name — \
@@ -82,6 +82,13 @@ impl IgnoreErrors {
                 )
             })?;
             for column in columns {
+                // The crate refuses a second rule on a cell only at save.
+                if out.iter().any(|(c, _)| *c == column) {
+                    return Err(value_err(format!(
+                        "ignore_errors: '{column}' is listed twice; Excel allows one ignore \
+                         rule per cell"
+                    )));
+                }
                 out.push((column, IgnoreError::NumberStoredAsText));
             }
         }
