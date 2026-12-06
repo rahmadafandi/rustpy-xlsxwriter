@@ -138,19 +138,34 @@ pub fn refuse_nested(item: &Bound<'_, PyAny>, loc: Loc<'_>) -> PyResult<()> {
         "a set"
     } else if item.cast::<pyo3::types::PyMemoryView>().is_ok() {
         "binary data"
-    // A numpy array has the buffer slot, which keeps the `ndim` lookup off
-    // text and numbers; a numpy scalar has it too, with `ndim` 0.
-    } else if unsafe { pyo3::ffi::PyObject_CheckBuffer(item.as_ptr()) } != 0
-        && item
-            .getattr(pyo3::intern!(item.py(), "ndim"))
-            .and_then(|n| n.extract::<usize>())
-            .is_ok_and(|n| n >= 1)
-    {
+    } else if is_ndarray(item)? {
         "an array"
     } else {
         return Ok(());
     };
     Err(unwritable(loc, item, what, CONVERT_ADVICE))
+}
+
+/// `true` for a numpy array of one or more dimensions. The type is looked up
+/// once per process, and is absent without numpy. (Not the C buffer check:
+/// PyPy has none.)
+fn is_ndarray(item: &Bound<'_, PyAny>) -> PyResult<bool> {
+    static NDARRAY: PyOnceLock<Option<Py<PyType>>> = PyOnceLock::new();
+    let py = item.py();
+    let ndarray = NDARRAY.get_or_init(py, || {
+        py.import("numpy")
+            .and_then(|np| np.getattr("ndarray"))
+            .and_then(|t| Ok(t.cast_into::<PyType>()?.unbind()))
+            .ok()
+    });
+    let Some(ndarray) = ndarray else {
+        return Ok(false);
+    };
+    Ok(item.is_instance(ndarray.bind(py))?
+        && item
+            .getattr(pyo3::intern!(py, "ndim"))
+            .and_then(|n| n.extract::<usize>())
+            .is_ok_and(|n| n >= 1))
 }
 
 /// `true` for a `decimal.Decimal`. The type is looked up once per process.
