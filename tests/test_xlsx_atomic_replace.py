@@ -64,7 +64,12 @@ def test_an_io_error_part_way_leaves_the_old_file(tmp_path, name):
             print("OSError", e)
         """
     )
-    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    # Under coverage instrumentation the child's profile would be cut off at
+    # the same limit, and a cut-off profile fails the whole coverage merge.
+    env = {**os.environ, "LLVM_PROFILE_FILE": os.devnull}
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, env=env
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("OSError"), done.stdout + done.stderr
     assert path.read_bytes() == old
