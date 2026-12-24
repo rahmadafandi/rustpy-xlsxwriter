@@ -98,7 +98,8 @@ def test_header_at_excels_limit_is_kept(tmp_path):
 
 def test_first_page_number(tmp_path):
     path, _ = _sheet(tmp_path, first_page_number=3)
-    assert 'useFirstPageNumber="3"' in _page_setup_xml(path)
+    xml = _page_setup_xml(path)
+    assert 'firstPageNumber="3"' in xml and 'useFirstPageNumber="1"' in xml
 
 
 # --- repeated titles and print area -----------------------------------------
