@@ -37,6 +37,8 @@ def test_point_colors_give_each_point_its_own():
         ("linear", '<c:trendlineType val="linear"/>'),
         ({"type": "polynomial", "order": 3}, '<c:order val="3"/>'),
         ({"type": "moving_average", "period": 3}, '<c:period val="3"/>'),
+        ({"type": "polynomial", "order": 6}, '<c:order val="6"/>'),
+        ({"type": "moving_average", "period": 4}, '<c:period val="4"/>'),
     ],
 )
 def test_trendline(spec, tag):
@@ -82,7 +84,7 @@ def test_secondary_axis_and_its_title():
         ({"values": "sales", "error_bars": "fixed"}, "need a 'value'"),
         ({"values": "sales", "error_bars": {"type": "range"}}, "unknown error_bars 'range'"),
         ({"values": "sales", "color": "notacolor"}, "notacolor"),
-        ({"values": "sales", "trendline": {"type": "moving_average", "period": 9}}, "period"),
+        ({"values": "sales", "trendline": {"type": "moving_average", "period": 256}}, "period"),
     ],
 )
 def test_bad_series_options_are_refused(series, match):
@@ -119,9 +121,9 @@ def test_pie_doughnut_and_radar_take_no_trendline_or_error_bars(kind, extra):
 @pytest.mark.parametrize(
     "trendline, match",
     [
-        ({"type": "polynomial", "order": 6}, "'order' must be 2 to 5, not 6"),
-        ({"type": "moving_average", "period": 4}, "'period' must be 2 to 3, not 4"),
-        ({"type": "moving_average", "period": 1}, "'period' must be 2 to 3, not 1"),
+        ({"type": "polynomial", "order": 7}, "'order' must be 2 to 6, not 7"),
+        ({"type": "moving_average", "period": 256}, "'period' must be 2 to 255, not 256"),
+        ({"type": "moving_average", "period": 1}, "'period' must be 2 to 255, not 1"),
     ],
 )
 def test_trendline_limits_are_said_up_front(trendline, match):
@@ -153,8 +155,8 @@ def test_zero_percent_error_bars_are_allowed():
 @pytest.mark.parametrize(
     "trendline, match",
     [
-        ({"type": "polynomial", "order": 300}, "'order' must be 2 to 5, not 300"),
-        ({"type": "moving_average", "period": -1}, "'period' must be 2 to 3, not -1"),
+        ({"type": "polynomial", "order": 300}, "'order' must be 2 to 6, not 300"),
+        ({"type": "moving_average", "period": -1}, "'period' must be 2 to 255, not -1"),
         ({"type": "polynomial", "order": 10**30}, "'order' is out of range"),
     ],
 )
