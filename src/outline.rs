@@ -177,17 +177,6 @@ impl Outline {
         if let Some(on) = self.symbols_to_left {
             worksheet.group_symbols_to_left(on);
         }
-        // The crate raises the sheet's outline level, which Excel sizes the
-        // +/- gutter from, only for a row that already has options; hiding
-        // then unhiding the row creates that entry, or leaves a row format's
-        // as it was. Nothing hides a row before this: heights, a height of 0
-        // included, come after; see `SheetLayout::apply`.
-        for row in self.rows.iter().flat_map(|(first, last, _)| *first..=*last) {
-            worksheet
-                .set_row_hidden(row)
-                .and_then(|w| w.set_row_unhidden(row))
-                .map_err(group_err)?;
-        }
         for (first, last, collapsed) in &self.rows {
             if *collapsed {
                 worksheet.group_rows_collapsed(*first, *last)

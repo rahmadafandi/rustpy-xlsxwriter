@@ -143,9 +143,8 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
             None => Ok(None),
         }
     };
-    // rust_xlsxwriter 0.105 refuses an order past 5 and a period past 3,
-    // narrower than Excel, and only once the chart is inserted. Said here,
-    // with the limits it actually holds.
+    // Excel's limits, which the crate checks only once the chart is
+    // inserted; said here, before any row is written.
     let number = |key: &str, max: u8| -> PyResult<u8> {
         let n: i64 = match map {
             Some(m) => opt_at(m, key, &format!("{at} trendline"))?,
@@ -172,8 +171,8 @@ fn trendline(value: &Bound<'_, PyAny>, at: &str) -> PyResult<ChartTrendline> {
         "exponential" => ChartTrendlineType::Exponential,
         "logarithmic" => ChartTrendlineType::Logarithmic,
         "power" => ChartTrendlineType::Power,
-        "polynomial" => ChartTrendlineType::Polynomial(number("order", 5)?),
-        "moving_average" => ChartTrendlineType::MovingAverage(number("period", 3)?),
+        "polynomial" => ChartTrendlineType::Polynomial(number("order", 6)?),
+        "moving_average" => ChartTrendlineType::MovingAverage(number("period", 255)?),
         other => {
             return Err(value_err(format!(
                 "{at}: unknown trendline '{other}' (expected linear, exponential, \

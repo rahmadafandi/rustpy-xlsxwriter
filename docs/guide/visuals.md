@@ -59,9 +59,9 @@ charts=[{
   chart's too).
 - `point_colors` gives each point its own colour, for a pie or one highlighted bar.
 - `trendline`: `linear`, `exponential`, `logarithmic`, `power`, `polynomial`
-  (with `order`, 2 to 5) or `moving_average` (with `period`, 2 to 3), plus
-  `name`, `equation` and `r_squared`. A bare type name is the short form. The
-  limits are rust_xlsxwriter's, narrower than Excel's. `order` or `period` on
+  (with `order`, 2 to 6) or `moving_average` (with `period`, 2 to 255), plus
+  `name`, `equation` and `r_squared`. A bare type name is the short form.
+  `order` or `period` on
   any other type raises `ValueError`. Pie, doughnut and radar
   charts take no trendline or error bars.
 - `error_bars`: `fixed` (needs `value`, above 0), `percent` or `std_dev`
