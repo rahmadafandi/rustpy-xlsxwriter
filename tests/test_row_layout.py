@@ -825,4 +825,7 @@ def test_header_row_past_the_last_row_names_the_sheet(tmp_path):
 
 
 def test_header_row_on_the_last_row_still_writes_an_empty_sheet(tmp_path):
-    write_worksheet([], str(tmp_path / "h.xlsx"), header_row=1_048_575)
+    path = tmp_path / "h.xlsx"
+    write_worksheet([], str(path), header_row=1_048_575)
+    ws = openpyxl.load_workbook(path).active
+    assert ws.max_row == 1 and ws["A1"].value is None
