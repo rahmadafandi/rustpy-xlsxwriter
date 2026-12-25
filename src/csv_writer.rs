@@ -25,12 +25,10 @@ const CHUNK: usize = 64 * 1024;
 
 /// Where `write_csv` sends its bytes.
 ///
-/// The rows are encoded into one `Vec<u8>`. For a path, that buffer is
-/// emptied into the file whenever it passes [`CHUNK`], so memory stays at
-/// about one chunk however large the file gets. The buffer already batches
-/// the writes, so a `BufWriter` around the file would only copy them twice.
-/// A file-like object still receives the whole file as one `bytes`, which
-/// its `.write()` needs.
+/// The rows are encoded into one `Vec<u8>`, which is emptied into the target
+/// whenever it passes [`CHUNK`], so memory stays at about one chunk however
+/// large the file gets. The buffer already batches the writes, so a
+/// `BufWriter` around the file would only copy them twice.
 enum CsvSink {
     Path {
         path: std::path::PathBuf,
@@ -38,7 +36,15 @@ enum CsvSink {
         /// then leaves a file already at the path untouched.
         open: Option<OpenFile>,
     },
-    Writer(Py<PyAny>),
+    Writer {
+        write: Py<PyAny>,
+        /// A raw file object (unbuffered, a non-blocking pipe) may take fewer
+        /// bytes than given; it returns the count, or None when it would
+        /// block. Any other writer takes everything or raises.
+        raw: bool,
+        /// Bytes have been handed to `write`, which cannot take them back.
+        flushed: bool,
+    },
 }
 
 /// The file bytes are going into, and where it has to end up.
@@ -58,7 +64,13 @@ impl CsvSink {
             return Ok(CsvSink::Path { path, open: None });
         }
         if let Ok(write) = target.getattr(py, "write") {
-            return Ok(CsvSink::Writer(write));
+            let raw_io = py.import("io")?.getattr("RawIOBase")?;
+            let raw = target.bind(py).is_instance(&raw_io)?;
+            return Ok(CsvSink::Writer {
+                write,
+                raw,
+                flushed: false,
+            });
         }
         Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
             "Argument must be a path (str or os.PathLike) or a file-like object with a 'write' method",
@@ -90,20 +102,33 @@ impl CsvSink {
     }
 
     fn write_out(&mut self, output: &[u8]) -> PyResult<()> {
-        if let CsvSink::Path { path, open } = self {
-            // Without the GIL: a FIFO blocks until it is read, and its reader
-            // may be a thread of this process.
-            Python::attach(|py| {
-                py.detach(|| {
-                    let f = match open {
-                        Some(f) => f,
-                        None => open.insert(Self::open_target(path)?),
-                    };
-                    f.file.write_all(output).map_err(io_err)
+        match self {
+            CsvSink::Path { path, open } => {
+                // Without the GIL: a FIFO blocks until it is read, and its
+                // reader may be a thread of this process.
+                Python::attach(|py| {
+                    py.detach(|| {
+                        let f = match open {
+                            Some(f) => f,
+                            None => open.insert(Self::open_target(path)?),
+                        };
+                        f.file.write_all(output).map_err(io_err)
+                    })
                 })
-            })?;
+            }
+            CsvSink::Writer {
+                write,
+                raw,
+                flushed,
+            } => {
+                if output.is_empty() {
+                    return Ok(());
+                }
+                Python::attach(|py| write_to_python(py, write, *raw, output))?;
+                *flushed = true;
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     /// Write `output` out once it passes a chunk. Callers call this only
@@ -111,7 +136,7 @@ impl CsvSink {
     /// the whole row to rewind.
     #[inline]
     fn row_done(&mut self, output: &mut Vec<u8>) -> PyResult<()> {
-        if output.len() >= CHUNK && matches!(self, CsvSink::Path { .. }) {
+        if output.len() >= CHUNK {
             self.write_out(output)?;
             output.clear();
         }
@@ -120,13 +145,14 @@ impl CsvSink {
 
     /// Whether [`Self::restart`] can take back what was written. Bytes
     /// already sent in place to a FIFO or a device have been read by the
-    /// other end and cannot be.
+    /// other end and cannot be, nor can bytes handed to a file object.
     fn can_restart(&self) -> bool {
         match self {
             CsvSink::Path {
                 open: Some(open), ..
             } => open.temp.is_some() || open.file.metadata().is_ok_and(|m| m.is_file()),
-            _ => true,
+            CsvSink::Path { open: None, .. } => true,
+            CsvSink::Writer { flushed, .. } => !flushed,
         }
     }
 
@@ -147,59 +173,22 @@ impl CsvSink {
     ///
     /// The rename is the moment the new file becomes visible, so a reader
     /// sees either the old file or the whole new one.
-    fn finish(&mut self, py: Python, output: &[u8]) -> PyResult<()> {
-        match self {
-            CsvSink::Path { .. } => {
-                self.write_out(output)?;
-                if let CsvSink::Path {
-                    path,
-                    open: Some(open),
-                } = self
-                {
-                    if let Some(temp) = open.temp.take() {
-                        open.file.flush().map_err(io_err)?;
-                        std::fs::rename(&temp, &*path).map_err(|e| {
-                            let _ = std::fs::remove_file(&temp);
-                            io_err(e)
-                        })?;
-                    }
-                }
-                Ok(())
-            }
-            CsvSink::Writer(write) => {
-                // Only a raw file object (unbuffered, a non-blocking pipe) may
-                // take fewer bytes than given; it returns the count, or None
-                // when it would block. Any other writer takes everything or
-                // raises, whatever it returns.
-                let raw = py.import("io")?.getattr("RawIOBase")?;
-                let is_raw = write
-                    .bind(py)
-                    .getattr("__self__")
-                    .is_ok_and(|o| o.is_instance(&raw).unwrap_or(false));
-                let mut rest = output;
-                loop {
-                    let n = write.call1(py, (pyo3::types::PyBytes::new(py, rest),))?;
-                    if !is_raw {
-                        break;
-                    }
-                    let Ok(n) = n.extract::<usize>(py) else {
-                        return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
-                            "the target's write() could not take the CSV without blocking",
-                        ));
-                    };
-                    if n == 0 {
-                        return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
-                            "the target's write() took none of the CSV",
-                        ));
-                    }
-                    rest = &rest[n.min(rest.len())..];
-                    if rest.is_empty() {
-                        break;
-                    }
-                }
-                Ok(())
+    fn finish(&mut self, output: &[u8]) -> PyResult<()> {
+        self.write_out(output)?;
+        if let CsvSink::Path {
+            path,
+            open: Some(open),
+        } = self
+        {
+            if let Some(temp) = open.temp.take() {
+                open.file.flush().map_err(io_err)?;
+                std::fs::rename(&temp, &*path).map_err(|e| {
+                    let _ = std::fs::remove_file(&temp);
+                    io_err(e)
+                })?;
             }
         }
+        Ok(())
     }
 
     /// After an error, leave nothing half-written behind.
@@ -242,6 +231,43 @@ impl CsvSink {
     }
 }
 
+/// Hand `bytes` to a file object's `write`, all of them.
+fn write_to_python(py: Python, write: &Py<PyAny>, raw: bool, bytes: &[u8]) -> PyResult<()> {
+    let mut rest = bytes;
+    loop {
+        let n = write
+            .call1(py, (pyo3::types::PyBytes::new(py, rest),))
+            .map_err(|e| {
+                if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
+                    return e;
+                }
+                let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                    "file_name: the target's write() does not take bytes. Open the file in \
+                     binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
+                );
+                err.set_cause(py, Some(e));
+                err
+            })?;
+        if !raw {
+            return Ok(());
+        }
+        let Ok(n) = n.extract::<usize>(py) else {
+            return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
+                "the target's write() could not take the CSV without blocking",
+            ));
+        };
+        if n == 0 {
+            return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
+                "the target's write() took none of the CSV",
+            ));
+        }
+        rest = &rest[n.min(rest.len())..];
+        if rest.is_empty() {
+            return Ok(());
+        }
+    }
+}
+
 /// Write one value through the type cache, falling back to the full cascade.
 /// Returns the detected type when the cascade ran, for the caller to cache.
 #[inline]
@@ -262,6 +288,39 @@ fn not_iterable(_: PyErr) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyTypeError, _>(
         "records must be an iterable of dicts, a DataFrame, or an Arrow stream",
     )
+}
+
+/// Refuse a dict, str or bytes given as the data. Each is iterable, so the
+/// records path would read its keys or characters as rows and fail on the
+/// first with a message about the items.
+fn refuse_one_row(data: &Bound<'_, PyAny>) -> PyResult<()> {
+    use pyo3::types::{PyBytes, PyDict, PyString};
+    let what = if data.cast::<PyDict>().is_ok() {
+        "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
+    } else if data.cast::<PyString>().is_ok() || data.cast::<PyBytes>().is_ok() {
+        "a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or an \
+         Arrow table"
+    } else {
+        return Ok(());
+    };
+    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "records: {what}"
+    )))
+}
+
+/// Refuse to write rows of no fields: every line would be blank.
+fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyResult<()> {
+    if !headers.is_empty() {
+        return Ok(());
+    }
+    Err(value_err(
+        if selection.is_some() {
+            "columns: the list is empty, so there is nothing to write"
+        } else {
+            "the data has no columns, so there is nothing to write"
+        }
+        .to_string(),
+    ))
 }
 
 /// Name the key a record carries that the header has no column for.
@@ -377,7 +436,7 @@ pub fn write_csv(
         header,
         reps,
     )
-    .and_then(|()| target.finish(py, &output));
+    .and_then(|()| target.finish(&output));
     if written.is_err() {
         target.abandon();
     }
@@ -462,6 +521,7 @@ fn write_csv_rows(
             .collect::<PyResult<_>>()?;
         let indices = select_indices(&all_columns, selection, &[])?;
         let columns = apply_selection(all_columns, indices.as_ref());
+        refuse_no_columns(&columns, selection)?;
         if header {
             write_csv_row_strings(output, &columns, delim_byte, sanitize_formulas);
         }
@@ -478,6 +538,10 @@ fn write_csv_rows(
         for (name, &i) in columns.iter().zip(&positions) {
             crate::dataframe::check_dtype(name, &dtypes[i])?;
         }
+        let single: Vec<bool> = positions
+            .iter()
+            .map(|&i| is_single_float(&dtypes[i]))
+            .collect();
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
@@ -533,6 +597,7 @@ fn write_csv_rows(
                     crate::value_cascade::refuse_nested(&item, loc)?;
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     sink.utc = true;
+                    sink.single = single[i];
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
                 }
                 end_csv_row(output, row_start, columns.len());
@@ -549,6 +614,7 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
+        refuse_one_row(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;
         for (index, row_res) in rows.enumerate() {
@@ -576,6 +642,7 @@ fn write_csv_rows(
                     keys.clone(),
                     select_indices(&keys, selection, &[])?.as_ref(),
                 );
+                refuse_no_columns(&headers, selection)?;
                 if header {
                     write_csv_row_strings(output, &headers, delim_byte, sanitize_formulas);
                 }
@@ -700,7 +767,8 @@ fn write_csv_via_arrow(
         &schema,
         indices.as_deref(),
         crate::datetime::iso_range_err,
-    )? {
+    )? || object_decimals(records.bind(py), &schema, indices.as_deref())?
+    {
         // Not a ValueError, so the caller writes the frame column by column,
         // unless the target cannot be rewound.
         return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
@@ -708,9 +776,10 @@ fn write_csv_via_arrow(
              cannot be rewound to write it column by column",
         ));
     }
+    let headers = apply_selection(headers, indices.as_ref());
+    refuse_no_columns(&headers, columns)?;
     if header {
-        let out = apply_selection(headers, indices.as_ref());
-        write_csv_row_strings(output, &out, delim, sanitize);
+        write_csv_row_strings(output, &headers, delim, sanitize);
     }
 
     // A frame built in one go is often a single batch, so the chunking has
@@ -736,6 +805,52 @@ fn write_csv_via_arrow(
         )?;
     }
     Ok(())
+}
+
+/// Whether a selected column is a pandas object column of `Decimal`s.
+/// pyarrow exports one at the largest scale among its values, so `2.5` next
+/// to `1.10` would read `2.50`; written column by column, each value keeps its
+/// own digits, as in records.
+fn object_decimals(
+    frame: &Bound<'_, PyAny>,
+    schema: &arrow_schema::Schema,
+    indices: Option<&[usize]>,
+) -> PyResult<bool> {
+    let fields = schema.fields();
+    let decimal = |i: &usize| {
+        matches!(
+            fields[*i].data_type(),
+            arrow_schema::DataType::Decimal32(..)
+                | arrow_schema::DataType::Decimal64(..)
+                | arrow_schema::DataType::Decimal128(..)
+                | arrow_schema::DataType::Decimal256(..)
+        )
+    };
+    let all: Vec<usize> = (0..fields.len()).collect();
+    let selected = indices.unwrap_or(&all);
+    if !selected.iter().any(decimal) || !crate::dataframe::is_pandas_frame(frame)? {
+        return Ok(false);
+    }
+    let dtypes = frame.getattr("dtypes")?.getattr("iloc")?;
+    for i in selected.iter().filter(|i| decimal(i)) {
+        let kind = dtypes.get_item(*i)?.getattr("kind")?;
+        if kind.extract::<String>()? == "O" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A pandas or numpy float dtype of 32 bits or fewer, or polars `Float32` or
+/// `Float16`.
+fn is_single_float(dtype: &Bound<'_, PyAny>) -> bool {
+    if let (Ok(kind), Ok(size)) = (dtype.getattr("kind"), dtype.getattr("itemsize")) {
+        return kind.extract::<String>().is_ok_and(|k| k == "f")
+            && size.extract::<usize>().is_ok_and(|n| n <= 4);
+    }
+    dtype
+        .str()
+        .is_ok_and(|s| matches!(s.to_str(), Ok("Float32" | "Float16")))
 }
 
 fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, sanitize: bool) {
@@ -782,13 +897,24 @@ fn emit_datetime_fields(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, year: u32)
         u32::from(dt.get_hour()),
         u32::from(dt.get_minute()),
         u32::from(dt.get_second()),
-        dt.get_microsecond() * 1_000,
+        dt.get_microsecond() * 1_000 + extra_nanos(dt),
     );
     // Naive values, the common case, stop at a pointer check.
     if dt.get_tzinfo().is_some() {
         emit_utc_offset(output, &dt.call_method0("utcoffset")?)?;
     }
     Ok(())
+}
+
+/// The nanoseconds past the microsecond a pandas `Timestamp` carries, which
+/// its `datetime` fields leave out. The Arrow path writes all nine digits.
+fn extra_nanos(dt: &Bound<PyDateTime>) -> u32 {
+    if crate::datetime::is_builtin_date(dt.as_any()) {
+        return 0;
+    }
+    dt.getattr(pyo3::intern!(dt.py(), "nanosecond"))
+        .and_then(|ns| ns.extract::<u32>())
+        .map_or(0, |ns| ns % 1_000)
 }
 
 /// A datetime whose year (in UTC with `utc`) lies outside the years 1 to
@@ -917,6 +1043,9 @@ struct CsvCell<'a> {
     /// Write an aware datetime as UTC, as the Arrow path writes a DataFrame
     /// column, rather than in its own offset.
     utc: bool,
+    /// The value comes from a 32- or 16-bit float column; see
+    /// [`crate::csv_text::write_csv_float`].
+    single: bool,
 }
 
 impl<'a> CsvCell<'a> {
@@ -934,6 +1063,7 @@ impl<'a> CsvCell<'a> {
             reps,
             loc,
             utc: false,
+            single: false,
         }
     }
 }
@@ -963,15 +1093,7 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_float(&mut self, f: f64) -> PyResult<()> {
-        if f.is_nan() || f.is_infinite() {
-            // Without a representation the field stays empty, as it always has.
-            if let Some(text) = self.reps.text_for(f) {
-                write_csv_escaped_guarded(self.output, &text, self.delim, false);
-            }
-            return Ok(());
-        }
-        let mut buf = ryu::Buffer::new();
-        self.output.extend_from_slice(buf.format(f).as_bytes());
+        crate::csv_text::write_csv_float(self.output, f, self.single, self.delim, self.reps);
         Ok(())
     }
 

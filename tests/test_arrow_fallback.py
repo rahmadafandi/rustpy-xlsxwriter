@@ -334,3 +334,15 @@ def test_polars_null_column_takes_the_arrow_path(monkeypatch, output_format):
     else:
         ws = openpyxl.load_workbook(buf).active
         assert [[c.value for c in r] for r in ws.iter_rows()] == [["a", "b"], [1, "NA"], [2, "NA"]]
+
+
+def test_a_stream_that_is_not_a_capsule_raises_a_clear_error(tmp_path):
+    """The failed capsule lookup used to leave its error set, so the next
+    Python call raised a SystemError."""
+
+    class NotACapsule:
+        def __arrow_c_stream__(self, requested_schema=None):
+            return 5
+
+    with pytest.raises(ValueError, match="did not return an 'arrow_array_stream' PyCapsule"):
+        write_worksheet(NotACapsule(), str(tmp_path / "out.xlsx"))
