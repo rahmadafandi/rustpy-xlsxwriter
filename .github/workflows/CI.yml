@@ -386,21 +386,26 @@ jobs:
         run: pip install -e ".[tests]"
       - name: Install (free-threaded)
         if: matrix.freethreaded
-        # Not every backend ships a free-threaded wheel (polars does not yet).
-        # Install what has one; a stub then skips the tests that need the rest.
+        # Polars has no free-threaded wheel yet; if it still fails to install,
+        # a stub skips the tests that need it. The other backends must install.
         run: |
           pip install -e . pytest faker openpyxl
-          stubs="$RUNNER_TEMP/stubs"
-          mkdir -p "$stubs"
-          for p in numpy pandas pyarrow polars; do
-            if ! pip install --only-binary :all: "$p"; then
-              echo "::warning::$p has no free-threaded wheel; its tests are skipped"
-              printf 'import pytest\n\npytest.skip("no free-threaded wheel", allow_module_level=True)\n' \
-                > "$stubs/$p.py"
-            fi
-          done
-          echo "PYTHONPATH=$stubs" >> "$GITHUB_ENV"
+          pip install --only-binary :all: numpy pandas pyarrow
+          if ! pip install --only-binary :all: polars; then
+            echo "::warning::polars has no free-threaded wheel; its tests are skipped"
+            stubs="$RUNNER_TEMP/stubs"
+            mkdir -p "$stubs"
+            printf 'import pytest\n\npytest.skip("no free-threaded wheel", allow_module_level=True)\n' \
+              > "$stubs/polars.py"
+            echo "PYTHONPATH=$stubs" >> "$GITHUB_ENV"
+          fi
           python -c "import sys, rustpy_xlsxwriter; assert not sys._is_gil_enabled(), 'the extension re-enabled the GIL'"
+      - name: Install LibreOffice
+        if: matrix.lint
+        # So test_formula_recalc.py runs instead of skipping.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libreoffice-calc-nogui
       - name: Test
         run: pytest tests/ -ra
       - name: Benchmarks
@@ -421,6 +426,12 @@ jobs:
           pip install ruff==0.17.8
           ruff check .
           ruff format --check .
+      - name: Mypy
+        if: matrix.lint
+        # Type-checks a usage sample against the shipped stubs.
+        run: |
+          pip install mypy==2.5.0
+          mypy --strict tests/typecheck/usage.py
       - name: Examples
         if: matrix.lint
         # Run every example so one cannot rot against an API change.
