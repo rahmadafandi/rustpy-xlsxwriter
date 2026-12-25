@@ -18,7 +18,7 @@ The examples below reuse `rows` and the imports above.
 
 The same inputs as for Excel work here: records, generators, DataFrames and
 Arrow tables; DataFrames go through Arrow. A CSV or TSV file holds a single
-sheet, so a second `.sheet()` call raises `ValueError`.
+sheet, so a second sheet raises `ValueError` at `save()`.
 
 ## Choosing the format
 
@@ -118,9 +118,11 @@ target is ignored, and the builder says so.
       rather than `0.10000000149011612`. In xlsx it is stored as that short
       decimal too, from a DataFrame column or a numpy scalar in a record.
     - An Arrow `date64` value that falls on a whole day is written as a date.
-    - `columns=[]`, or data that has no columns, raises `ValueError`, since
-      there would be nothing to write, for xlsx as well. An empty list of
-      records writes an empty file, or just the header with `columns=[...]`.
+    - Data that has no columns, such as an empty `DataFrame`, raises
+      `ValueError`, since there would be nothing to write; in xlsx it writes
+      an empty sheet. `columns=[]` raises `ValueError` in both formats. An
+      empty list of records writes an empty file, or just the header with
+      `columns=[...]`.
 
 ## Large files
 

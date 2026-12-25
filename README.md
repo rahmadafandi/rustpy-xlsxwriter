@@ -48,8 +48,9 @@ and how to reproduce them are on the [Performance](https://rahmadafandi.github.i
 ## Features
 
 **Input**: lists of dicts, generators, pandas and polars DataFrames, pyarrow
-tables; every Python scalar type plus numpy scalars, `Decimal` and timezone-aware
-datetimes.
+tables; `str`, `int`, `float`, `bool`, `None`, `Decimal`, dates, times,
+timezone-aware datetimes and numpy scalars (a `timedelta`, `bytes` or `complex`
+value is refused).
 
 **Output**: `.xlsx`, `.xlsm`, `.csv` and `.tsv`, picked from the extension, to a
 path or an in-memory buffer; several sheets per workbook; CSV with a custom
