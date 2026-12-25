@@ -106,7 +106,7 @@ def test_fallback_honours_formatting_options(tmp_path):
     assert ws.cell(row=2, column=2).number_format == "0.00"
     assert ws.cell(row=3, column=1).fill.fgColor.rgb == "FFF2F2F2"
     assert ws.auto_filter.ref == "A1:C4"
-    assert ws["C5"].value == "=SUM(C2:C4)"
+    assert ws["C5"].value == "=SUBTOTAL(109,C2:C4)"
 
 
 def test_fallback_handles_datetimes(tmp_path):
