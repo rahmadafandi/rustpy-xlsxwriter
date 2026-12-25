@@ -767,7 +767,8 @@ fn write_csv_via_arrow(
         &schema,
         indices.as_deref(),
         crate::datetime::iso_range_err,
-    )? {
+    )? || object_decimals(records.bind(py), &schema, indices.as_deref())?
+    {
         // Not a ValueError, so the caller writes the frame column by column,
         // unless the target cannot be rewound.
         return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
@@ -804,6 +805,40 @@ fn write_csv_via_arrow(
         )?;
     }
     Ok(())
+}
+
+/// Whether a selected column is a pandas object column of `Decimal`s.
+/// pyarrow exports one at the largest scale among its values, so `2.5` next
+/// to `1.10` would read `2.50`; written column by column, each value keeps its
+/// own digits, as in records.
+fn object_decimals(
+    frame: &Bound<'_, PyAny>,
+    schema: &arrow_schema::Schema,
+    indices: Option<&[usize]>,
+) -> PyResult<bool> {
+    let fields = schema.fields();
+    let decimal = |i: &usize| {
+        matches!(
+            fields[*i].data_type(),
+            arrow_schema::DataType::Decimal32(..)
+                | arrow_schema::DataType::Decimal64(..)
+                | arrow_schema::DataType::Decimal128(..)
+                | arrow_schema::DataType::Decimal256(..)
+        )
+    };
+    let all: Vec<usize> = (0..fields.len()).collect();
+    let selected = indices.unwrap_or(&all);
+    if !selected.iter().any(decimal) || !crate::dataframe::is_pandas_frame(frame)? {
+        return Ok(false);
+    }
+    let dtypes = frame.getattr("dtypes")?.getattr("iloc")?;
+    for i in selected.iter().filter(|i| decimal(i)) {
+        let kind = dtypes.get_item(*i)?.getattr("kind")?;
+        if kind.extract::<String>()? == "O" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A pandas or numpy float dtype of 32 bits or fewer, or polars `Float32` or
