@@ -601,7 +601,8 @@ fn write_csv_rows(
             let row_start = output.len();
             let fast = selection.is_none() && row_dict.len() == headers.len() && {
                 let mut ok = true;
-                for (col, (key, value)) in row_dict.iter().enumerate() {
+                let mut items = crate::value_cascade::RecordItems::new(row_dict, index);
+                while let Some((col, key, value)) = items.next()? {
                     if !header_keys.get(col).is_some_and(|k| k.is(&key)) {
                         ok = false;
                         break;
@@ -621,13 +622,6 @@ fn write_csv_rows(
                         if col_types[col] == ColType::Unknown {
                             col_types[col] = detected;
                         }
-                    }
-                    // Checked before the iterator's next step, which panics
-                    // on a resized dict.
-                    if row_dict.len() != headers.len() {
-                        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-                            "record {index}: the dict changed size while it was being written"
-                        )));
                     }
                 }
                 ok

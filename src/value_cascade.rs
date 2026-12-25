@@ -42,6 +42,8 @@ pub trait CellWriter {
     }
     /// The error for a numpy `datetime64` past what a Python `datetime`
     /// holds, `value` as text. A sheet names Excel's calendar instead.
+    #[cold]
+    #[inline(never)]
     fn date_range_err(&self, value: &str) -> PyErr {
         crate::options::value_err(format!(
             "{}: {value} is outside the years 1 to 9999 a record's date can hold, so it \
@@ -112,6 +114,8 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
 /// A `datetime64[ns]` with nanoseconds past the microsecond, as a pandas
 /// `Timestamp`, which keeps them where a `datetime` cannot; `None` when there
 /// are none, or pandas is not installed, and the `datetime` is exact enough.
+#[cold]
+#[inline(never)]
 fn nanosecond_timestamp<'py>(value: &Bound<'py, PyAny>) -> Option<Bound<'py, PyAny>> {
     let py = value.py();
     let dtype = value.getattr(pyo3::intern!(py, "dtype")).ok()?.str().ok()?;
@@ -142,6 +146,8 @@ fn nanosecond_timestamp<'py>(value: &Bound<'py, PyAny>) -> Option<Bound<'py, PyA
 /// wraps back into range. Coarsening to years never overflows, except that
 /// numpy has no years-to-unit factor for `ps`, `fs` and `as`; those units
 /// reach only days around 1970, so they skip the check.
+#[cold]
+#[inline(never)]
 pub fn datetime64_item<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
     match value.call_method1("astype", ("datetime64[Y]",)) {
         Ok(year) => {
@@ -492,17 +498,22 @@ impl<'py> RecordItems<'py> {
         let py = self.dict.py();
         let dict = self.dict.as_ptr();
         let (pos, len, left) = (&mut self.pos, self.len, self.left);
+        // `PyDict_Next` stays memory-safe on a dict that changes, so the
+        // size is compared once, at the end, not on every cell: that check
+        // cost the records path about 4% of a CSV write.
         let step = pyo3::sync::critical_section::with_critical_section(self.dict.as_any(), || {
-            if unsafe { pyo3::ffi::PyDict_Size(dict) } != len {
-                return Err("size");
-            }
             let (mut key, mut value) = (std::ptr::null_mut(), std::ptr::null_mut());
             if unsafe { pyo3::ffi::PyDict_Next(dict, pos, &mut key, &mut value) } == 0 {
+                if unsafe { pyo3::ffi::PyDict_Size(dict) } != len {
+                    return Err("size");
+                }
                 return Ok(None);
             }
-            // More items than it had, at the same size: a key was swapped.
+            // More items than it had: one was added, or, at the same size,
+            // a key was swapped.
             if left == 0 {
-                return Err("keys");
+                let grown = unsafe { pyo3::ffi::PyDict_Size(dict) } != len;
+                return Err(if grown { "size" } else { "keys" });
             }
             // Owned before the lock is let go: another thread could drop them.
             Ok(Some(unsafe {
