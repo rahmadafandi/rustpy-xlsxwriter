@@ -382,6 +382,10 @@ impl DataValidations {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
+        // No header at all (empty records): there is no column to check against.
+        if headers.is_empty() {
+            return Ok(());
+        }
         let first = header_row + 1;
         let last = header_row + data_rows;
 
