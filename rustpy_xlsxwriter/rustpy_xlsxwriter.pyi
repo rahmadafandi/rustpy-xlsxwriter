@@ -48,8 +48,8 @@ Example:
     ```
 """
 
-ColumnWidths = Union[Dict[str, float], List[float]]
-"""Per-column width — a dict keyed by header name or a positional list of widths."""
+ColumnWidths = Union[Dict[str, float], List[Optional[float]]]
+"""Per-column width — a dict keyed by header name or a positional list of widths (``None`` skips a column)."""
 
 ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
 """Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""

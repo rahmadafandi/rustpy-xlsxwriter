@@ -420,7 +420,7 @@ class FastExcel:
         data: Any,
         *,
         column_width: Optional[float] = None,
-        column_widths: Optional[Union[Dict[str, float], List[float]]] = None,
+        column_widths: Optional[Union[Dict[str, float], List[Optional[float]]]] = None,
         column_formats: Optional[Union[Dict[str, "Format"], List[Optional["Format"]]]] = None,
         header_format: Optional["Format"] = None,
         dedupe_strings: bool = False,
@@ -462,9 +462,12 @@ class FastExcel:
                 (``pyarrow.Table``, ``RecordBatchReader``, or any object with
                 ``__arrow_c_stream__``).
             column_width: Uniform width applied to every column of this sheet.
+                A width above 255, Excel's maximum, is written as 255; so is
+                one in ``column_widths``.
             column_widths: Per-column width — a dict keyed by header name
-                (``{"name": 22}``) or a positional list (``[7, 22, 40]``).
-                Overrides ``column_width`` for the columns it names.
+                (``{"name": 22}``) or a positional list (``[7, None, 40]``,
+                where ``None`` leaves a column alone). Overrides
+                ``column_width`` for the columns it names.
             column_formats: Per-column [`Format`][rustpy_xlsxwriter.Format] — a dict keyed by header
                 name (``{"name": Format().set_bold()}``) or a positional list
                 (``[Format().set_bold(), None]``).
