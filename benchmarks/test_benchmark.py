@@ -1,7 +1,7 @@
 """
 Benchmark tests — separated from unit tests.
 
-Run with: pytest tests/test_benchmark.py -m benchmark
+Run with: pytest benchmarks/ --codspeed
 """
 
 import os

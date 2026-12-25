@@ -8,8 +8,8 @@ Compares rustpy-xlsxwriter vs Python xlsxwriter for:
 - Polars DataFrame: 500K and 1M rows
 
 Usage:
-    python benchmark.py              # the comparison above
-    python benchmark.py --concurrent # 1M rows split across 1/2/4/8 threads
+    python benchmarks/benchmark.py               # the comparison above
+    python benchmarks/benchmark.py --concurrent  # 1M rows split across 1/2/4/8 threads
 
 Run the concurrency benchmark under both interpreters to see the difference.
 With the GIL, RustPy still gains from more workers — it releases the GIL
@@ -25,6 +25,7 @@ not.
 """
 
 import os
+import tempfile
 import random
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -47,7 +48,7 @@ except ImportError:  # pragma: no cover
 
 from rustpy_xlsxwriter import FastExcel, write_csv
 
-TMP_DIR = "/tmp/rustpy_benchmark"
+TMP_DIR = os.path.join(tempfile.gettempdir(), "rustpy_benchmark")
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +59,7 @@ TMP_DIR = "/tmp/rustpy_benchmark"
 def generate_records(count: int) -> List[Dict[str, Any]]:
     # Reuse the fixture builder to avoid a second copy of the schema.
     import sys
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "tests"))
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tests"))
     from conftest import _make_record  # type: ignore
 
     from faker import Faker
