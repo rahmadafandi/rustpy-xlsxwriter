@@ -18,7 +18,7 @@ WARNS = {"docs/guide/csv.md", "docs/guide/data-integrity.md"}
 
 
 def _blocks(page):
-    for indent, body in BLOCK.findall((ROOT / page).read_text()):
+    for indent, body in BLOCK.findall((ROOT / page).read_text(encoding="utf-8")):
         code = "\n".join(line[len(indent) :] for line in body.splitlines())
         if "--8<--" not in code and not any(name in code for name in NEEDS_FILES):
             yield code
@@ -30,7 +30,7 @@ def test_page_snippets_run(page, tmp_path, monkeypatch):
     (tmp_path / "logo.png").write_bytes(_png())
     ns = {"__name__": "__docs__"}
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore" if page in WARNS else "error", UserWarning)
+        warnings.simplefilter("ignore" if Path(page).as_posix() in WARNS else "error", UserWarning)
         for i, code in enumerate(_blocks(page)):
             exec(compile(code, f"{page} block {i}", "exec"), ns)
 
