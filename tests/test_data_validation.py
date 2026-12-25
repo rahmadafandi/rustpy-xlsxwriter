@@ -318,7 +318,10 @@ def test_wrong_value_type_names_the_key_and_column(tmp_path):
             {"type": "whole_number", "criteria": "between", "min": 1, "max": 5, "value": 3},
             "'value' is not used",
         ),
-        ({"type": "whole_number", "criteria": ">", "value": True}, "must be a number"),
+        (
+            {"type": "whole_number", "criteria": ">", "value": True},
+            "has the wrong type: expected a number",
+        ),
         ({"type": "list", "values": []}, "at least one value"),
     ],
 )
