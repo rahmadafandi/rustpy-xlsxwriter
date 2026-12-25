@@ -46,14 +46,11 @@ tests = [
     "pyarrow",
     "numpy",
 ]
-# Tests plus the build and formatting tools the Makefile drives.
+# Tests plus the build, lint and docs tools the Makefile drives.
 dev = [
     "rustpy-xlsxwriter[tests]",
     "maturin>=1.8,<2.0",
-    "autoflake",
-    "black",
-    "isort",
-    "pyclean",
+    "ruff",
     "mkdocs-material",
     "mkdocstrings[python]",
 ]
@@ -63,6 +60,20 @@ features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]
 markers = [
-    "benchmark: performance benchmarks, deselected by default in CI",
+    "benchmark: performance benchmarks under benchmarks/, run on demand",
     "recalc: opens output in LibreOffice to verify computed formula results",
 ]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+extend-exclude = ["*.ipynb", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# The stub documents each alias next to its definition, imports included.
+"*.pyi" = ["E402", "E501"]
+# Each timed lambda runs inside the iteration that defines it.
+"benchmarks/*" = ["B023"]

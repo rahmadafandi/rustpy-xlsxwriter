@@ -216,7 +216,7 @@ jobs:
   test:
     needs: [version]
     # Every other job only proves the extension compiles. This one is the only
-    # place the 400+ tests and clippy actually run.
+    # place the tests, the linters and the examples actually run.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -234,6 +234,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Rustfmt
         run: cargo fmt --check
+      - name: Ruff
+        run: |
+          pip install ruff
+          ruff check .
+          ruff format --check .
       - name: Examples
         # 16 scripts and a notebook ship in the repo; nothing ran them, so
         # nothing would have noticed them rotting against an API change.
