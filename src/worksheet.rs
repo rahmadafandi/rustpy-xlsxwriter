@@ -4,8 +4,6 @@ use pyo3::{Py, PyAny, Python};
 use rust_xlsxwriter::Format;
 use std::collections::HashMap;
 
-use crate::cell::ColType;
-use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::data_types::{FreezePanesConfig, WorksheetData};
 use crate::dataframe::{map_pandas_kind, polars_kind, write_dataframe};
 use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
@@ -16,6 +14,8 @@ use crate::errors::{string_err, Loc};
 use crate::excel_write::{
     write_all_headers, write_bool_opt, write_num, write_string_opt, write_url_or_text,
 };
+use crate::value_cascade::ColType;
+use crate::value_cascade::{classify_and_write, try_cached, CellWriter};
 use crate::workbook_io::save_workbook;
 
 /// Run `rustpy_xlsxwriter._timezones.local_wall_clock` on a frame; see that
@@ -42,7 +42,7 @@ fn local_wall_clock(
 /// `col_override` is an explicit per-column `Format` (from `column_formats`).
 /// When `Some`, it wins over `float_fmt` for numeric cells and over
 /// `datetime_fmt` for datetime cells. The detection order lives in
-/// [`crate::cell`]; this only encodes the per-type Excel action.
+/// [`crate::value_cascade`]; this only encodes the per-type Excel action.
 pub(crate) struct ExcelCell<'a> {
     pub(crate) worksheet: &'a mut rust_xlsxwriter::Worksheet,
     pub(crate) row: u32,

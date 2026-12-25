@@ -93,7 +93,7 @@ fn custom_property(
 ) -> PyResult<DocProperties> {
     // NaT is a datetime subclass whose fields fail deep in the conversion;
     // a missing value is refused like `None`, naming the property.
-    if crate::cell::is_pandas_missing(value)? {
+    if crate::value_cascade::is_pandas_missing(value)? {
         return Err(unsupported_property(&name, value));
     }
     // bool before int: a Python bool is an int. `extract` takes numpy's

@@ -9,9 +9,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyInt, PyList, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
-use crate::cell::is_pandas_missing;
 use crate::excel_write::MAX_EXACT_INT;
 use crate::options::{reject_unknown_keys, value_err};
+use crate::value_cascade::is_pandas_missing;
 
 const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
 

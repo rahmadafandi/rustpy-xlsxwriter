@@ -5,13 +5,13 @@ use pyo3::types::{PyBool, PyDate, PyDateTime, PyFloat, PyInt, PyString, PyTime};
 use pyo3::{Py, PyAny, Python};
 use rust_xlsxwriter::Format;
 
-use crate::cell::classify_and_write;
 use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
 use crate::errors::Loc;
 use crate::errors::{check_column_count, row_limit_err, xlsx_err, LAST_ROW};
 use crate::excel_write::{
     write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
 };
+use crate::value_cascade::classify_and_write;
 use crate::worksheet::{index_mask, DateCol, ExcelCell};
 
 /// Per-column scalar classification shared by the Pandas and Polars writers.
@@ -174,14 +174,14 @@ where
             // for the lookup; the cascade checks the Other kind itself.
             let kind = kind_at(col_idx);
             let missing = |native: bool| -> PyResult<bool> {
-                Ok(!native && crate::cell::is_pandas_missing(&item)?)
+                Ok(!native && crate::value_cascade::is_pandas_missing(&item)?)
             };
             let is_missing = item.is_none()
                 || match kind {
                     ScalarKind::Int => missing(item.is_instance_of::<PyInt>())?,
                     ScalarKind::Float => missing(item.is_instance_of::<PyFloat>())?,
                     ScalarKind::Bool => missing(item.is_instance_of::<PyBool>())?,
-                    ScalarKind::Temporal => crate::cell::is_nat(&item)?,
+                    ScalarKind::Temporal => crate::value_cascade::is_nat(&item)?,
                     ScalarKind::Other => false,
                 };
             if is_missing {
@@ -259,7 +259,7 @@ where
                 // A polars Duration reaches here as a `timedelta`, which the
                 // cascade refuses as the Arrow path does.
                 ScalarKind::Temporal | ScalarKind::Other => {
-                    crate::cell::refuse_nested(
+                    crate::value_cascade::refuse_nested(
                         &item,
                         Loc::Column(headers.get(col_idx).map_or("?", String::as_str)),
                     )?;

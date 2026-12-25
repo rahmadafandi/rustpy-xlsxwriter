@@ -250,7 +250,7 @@ pub fn insert_text_py(
     if !value.is_instance_of::<pyo3::types::PyString>()
         && !value.is_none()
         && !value.extract::<f64>().is_ok_and(f64::is_nan)
-        && !crate::cell::is_pandas_missing(value)?
+        && !crate::value_cascade::is_pandas_missing(value)?
     {
         return Err(value_err(format!(
             "note_columns: '{source}' must be a text column, but holds {}; cast it to str first",
@@ -270,7 +270,7 @@ pub fn insert_py(
 ) -> PyResult<()> {
     if value.is_none()
         || value.extract::<f64>().is_ok_and(f64::is_nan)
-        || crate::cell::is_pandas_missing(value)?
+        || crate::value_cascade::is_pandas_missing(value)?
     {
         return Ok(());
     }

@@ -11,14 +11,14 @@ use pyo3::types::{
 use pyo3::Py;
 
 use crate::atomic_file::io_err;
-use crate::cell::ColType;
-use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::columns::{apply_selection, select_indices};
 use crate::csv_text::{end_csv_row, write_csv_escaped_guarded};
 use crate::datetime::located;
 use crate::errors::Loc;
 use crate::excel_write::NumReps;
 use crate::options::value_err;
+use crate::value_cascade::ColType;
+use crate::value_cascade::{classify_and_write, try_cached, CellWriter};
 
 /// Output grows to about this much before a path target is written to.
 const CHUNK: usize = 64 * 1024;
@@ -530,7 +530,7 @@ fn write_csv_rows(
                     }
                     let item = block.get_item(row)?;
                     let loc = Loc::Column(&columns[i]);
-                    crate::cell::refuse_nested(&item, loc)?;
+                    crate::value_cascade::refuse_nested(&item, loc)?;
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     sink.utc = true;
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
@@ -901,7 +901,7 @@ fn emit_date(output: &mut Vec<u8>, d: &Bound<PyDate>) {
 }
 
 /// [`CellWriter`] sink that appends one Python scalar to a CSV byte buffer.
-/// The type-detection order lives in [`crate::cell`]; this only encodes the
+/// The type-detection order lives in [`crate::value_cascade`]; this only encodes the
 /// per-type CSV serialization (and the optional formula-injection guard for
 /// strings).
 ///
