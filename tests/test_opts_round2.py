@@ -149,3 +149,25 @@ def test_merge_ranges_accepts_a_tuple_of_lists(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), header_row=2, merge_ranges=([0, 0, 0, 1, "x"],))
     assert '<mergeCell ref="A1:B1"/>' in _xml(p)
+
+
+# --- defined names -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        ({"x": ""}, r"defined_names\['x'\]: the formula looks malformed: it is empty"),
+        ({"x": "=SUM(A1"}, r"defined_names\['x'\]: the formula looks malformed"),
+        ({"Nope!x": "=A1"}, r"defined_names\['Nope!x'\]: the scope names sheet 'Nope'"),
+    ],
+)
+def test_defined_names_are_checked(tmp_path, names, message):
+    with pytest.raises(ValueError, match=message):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), defined_names=names)
+
+
+def test_defined_name_scoped_to_a_quoted_sheet(tmp_path):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(ROWS, str(p), sheet_name="It's", defined_names={"'It''s'!x": "=A1"})
+    assert 'localSheetId="0">' in _xml(p, "xl/workbook.xml")
