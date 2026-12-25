@@ -43,8 +43,6 @@ Funding = "https://saweria.co/rahmadafandi"
 # the Arrow path is exercised against.
 tests = [
     "pytest",
-    "pytest-benchmark",
-    "XlsxWriter",
     "faker",
     "openpyxl",
     "pandas",
@@ -59,10 +57,12 @@ docs = [
     "mkdocstrings[python]",
     "ruff",
 ]
-# Tests plus the build, lint and docs tools the Makefile drives.
+# Tests plus the build, lint, docs and benchmark tools the Makefile drives.
 dev = [
     "rustpy-xlsxwriter[tests,docs]",
     "maturin>=1.9,<2.0",
+    "pytest-benchmark",
+    "XlsxWriter",
 ]
 
 [tool.maturin]
