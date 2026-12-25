@@ -90,7 +90,7 @@ def test_no_data_rows_writes_no_chart(tmp_path):
 
 
 def test_no_data_rows_still_checks_the_columns(tmp_path):
-    with pytest.warns(UserWarning, match="on sheet 'Sheet1': unknown column 'nope', chart skipped"):
+    with pytest.warns(UserWarning, match="on sheet 'Sheet1': unknown column 'nope', skipped"):
         _write(tmp_path, [{"type": "line", "series": ["nope"]}], rows=[])
 
 

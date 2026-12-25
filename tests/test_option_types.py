@@ -61,12 +61,8 @@ def test_typed_dict_matches_the_rust_keys(name):
     assert set(getattr(_types, name).__annotations__) == _rust_keys(filename, const)
 
 
-def test_outline_groups_match_their_inline_keys():
-    """These keys are an inline array in ``group_parts``, not a named const."""
-    source = (SRC / "outline.rs").read_text()
-    match = re.search(r"if !\[(.*?)\]\.contains", source, re.DOTALL)
-    assert match, "the group key list moved"
-    keys = set(re.findall(r'"([^"]+)"', match.group(1)))
+def test_outline_groups_match_their_keys():
+    keys = _rust_keys("outline.rs", "GROUP_KEYS")
 
     assert set(_types.OutlineRowGroup.__annotations__) == keys
     assert set(_types.OutlineColumnGroup.__annotations__) == keys
