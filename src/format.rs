@@ -204,7 +204,7 @@ where
     type Error = PyErr;
 
     fn extract(ob: pyo3::Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        if ob.is_instance_of::<pyo3::types::PyBool>() {
+        if crate::options::is_bool(&ob) {
             return Err(pyo3::exceptions::PyTypeError::new_err(
                 "expected a number, not bool",
             ));
