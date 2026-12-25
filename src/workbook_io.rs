@@ -44,7 +44,7 @@ pub fn apply_compression_level(
     let Some(given) = level.filter(|v| !v.is_none()) else {
         return Ok(());
     };
-    if given.is_instance_of::<pyo3::types::PyBool>() {
+    if crate::options::is_bool(given) {
         return Err(crate::options::value_err(format!(
             "compression_level must be an int from 1 to 9, not the bool {given}"
         )));
@@ -135,39 +135,72 @@ pub fn write_all(write: &Bound<'_, PyAny>, raw: bool, bytes: &[u8]) -> PyResult<
     // A raw writer that keeps taking nothing would loop forever.
     const ZERO_LIMIT: u32 = 3;
     let py = write.py();
-    let mut rest = bytes;
+    let os_err = |msg: String| PyErr::new::<pyo3::exceptions::PyOSError, _>(msg);
+    // One copy of the bytes; a short write is followed up with a slice of a
+    // view on it rather than a fresh copy of the rest.
+    let whole = pyo3::types::PyBytes::new(py, bytes);
+    let view = if raw {
+        Some(
+            py.import("builtins")?
+                .getattr("memoryview")?
+                .call1((&whole,))?,
+        )
+    } else {
+        None
+    };
+    let mut done = 0usize;
     let mut zeros = 0;
-    while !rest.is_empty() {
-        let n = write
-            .call1((pyo3::types::PyBytes::new(py, rest),))
-            .map_err(|e| {
-                if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
-                    return e;
-                }
-                let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                    "file_name: the target's write() does not take bytes. Open the file in \
-                     binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
-                );
-                err.set_cause(py, Some(e));
-                err
-            })?;
+    while done < bytes.len() {
+        let chunk = match &view {
+            Some(view) if done > 0 => view.get_item(pyo3::types::PySlice::new(
+                py,
+                done as isize,
+                bytes.len() as isize,
+                1,
+            ))?,
+            _ => whole.clone().into_any(),
+        };
+        let n = write.call1((chunk,)).map_err(|e| {
+            if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
+                return e;
+            }
+            let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                "file_name: the target's write() does not take bytes. Open the file in \
+                 binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
+            );
+            err.set_cause(py, Some(e));
+            err
+        })?;
         if !raw {
             return Ok(());
         }
         if n.is_none() {
-            return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
+            let err = PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
                 "file_name: the target's write() could not take the bytes without blocking",
-            ));
+            );
+            err.value(py).setattr("characters_written", done)?;
+            return Err(err);
         }
-        let n: usize = n.extract().map_err(|_| {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!(
+        let not_count = || {
+            os_err(format!(
                 "file_name: the target's write() returned {n}, which is not a byte count"
             ))
-        })?;
+        };
+        if crate::options::is_bool(&n) {
+            return Err(not_count());
+        }
+        let n: usize = n.extract().map_err(|_| not_count())?;
+        let left = bytes.len() - done;
+        if n > left {
+            return Err(os_err(format!(
+                "file_name: the target's write() returned {n}, more than the {left} bytes it \
+                 was given"
+            )));
+        }
         if n == 0 {
             zeros += 1;
             if zeros == ZERO_LIMIT {
-                return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(format!(
+                return Err(os_err(format!(
                     "file_name: the target's write() took none of the bytes {ZERO_LIMIT} times \
                      in a row"
                 )));
@@ -175,7 +208,7 @@ pub fn write_all(write: &Bound<'_, PyAny>, raw: bool, bytes: &[u8]) -> PyResult<
             continue;
         }
         zeros = 0;
-        rest = &rest[n.min(rest.len())..];
+        done += n;
     }
     Ok(())
 }

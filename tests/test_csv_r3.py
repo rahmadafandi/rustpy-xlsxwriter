@@ -102,3 +102,63 @@ def test_producer_interrupts_keep_their_type(exc, kind):
     with pytest.raises(BaseException) as info:
         write_csv(_failing_stream(exc), io.BytesIO())
     assert info.type is kind
+
+
+class _Raw(io.RawIOBase):
+    def __init__(self, reply):
+        self.reply = reply
+        self.buf = bytearray()
+        self.calls = 0
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.calls += 1
+        return self.reply(self, b)
+
+
+ROWS = [{"a": "x" * 100, "b": i} for i in range(3000)]
+
+
+def test_raw_writer_counting_too_many_bytes():
+    def over(w, b):
+        w.buf += bytes(b)
+        return len(b) + 5
+
+    with pytest.raises(OSError, match="more than the"):
+        write_csv(ROWS, _Raw(over))
+
+
+def test_raw_writer_returning_a_bool():
+    with pytest.raises(OSError, match="returned True, which is not a byte count"):
+        write_csv([{"a": "xy"}], _Raw(lambda w, b: True))
+
+
+def test_raw_writer_blocking_reports_bytes_written():
+    def blocks(w, b):
+        if w.calls < 3:
+            w.buf += bytes(b[:10])
+            return 10
+        return None
+
+    with pytest.raises(BlockingIOError) as info:
+        write_csv(ROWS, _Raw(blocks))
+    assert info.value.characters_written == 20
+
+
+def test_raw_writer_short_writes_get_every_byte():
+    def short(w, b):
+        w.buf += bytes(b[:1000])
+        return min(len(b), 1000)
+
+    w = _Raw(short)
+    write_csv(ROWS, w)
+    ref = io.BytesIO()
+    write_csv(ROWS, ref)
+    assert bytes(w.buf) == ref.getvalue()
+
+
+def test_compression_level_refuses_numpy_bool():
+    with pytest.raises(ValueError, match="not the bool True"):
+        write_worksheet([{"a": 1}], io.BytesIO(), compression_level=np.True_)
