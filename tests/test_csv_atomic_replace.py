@@ -96,6 +96,7 @@ def test_a_symlink_is_followed_not_replaced(tmp_path):
     assert real.read_text() == "a,b\n1,2\n"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs FIFOs")
 def test_a_fifo_receives_the_rows(tmp_path):
     fifo = tmp_path / "pipe.csv"
     os.mkfifo(fifo)
@@ -110,6 +111,7 @@ def test_a_fifo_receives_the_rows(tmp_path):
     assert stat.S_ISFIFO(os.stat(fifo).st_mode)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs /dev/stdout")
 def test_dev_stdout_is_written_through(capfd):
     write_csv([{"a": 1}, {"a": 2}], "/dev/stdout")
     assert capfd.readouterr().out.endswith("a\n1\n2\n")
