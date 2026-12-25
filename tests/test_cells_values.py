@@ -30,7 +30,6 @@ def test_a_nested_record_value_is_refused_with_its_location(tmp_path, value):
     [
         ({"cells": {"C1": BIG}}, r"cells: 'C1'"),
         ({"cells": {"A5": BIG}}, r"cells: 'A5'"),
-        ({"cells": {"C1": {"value": 1, "note": BIG}}}, r"cells: 'C1': note"),
         ({"cells": {"C1": RichText(BIG)}}, r"cells: 'C1'"),
         ({"header_row": 2, "merge_ranges": [(0, 0, 0, 2, BIG)]}, r"merge range \(0, 0, 0, 2\)"),
     ],

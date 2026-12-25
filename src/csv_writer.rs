@@ -237,7 +237,7 @@ fn write_cell(
     // Off the cached path, so a column of one type pays for neither. A
     // container has no CSV text, as on the DataFrame paths.
     crate::value_cascade::refuse_nested(value, sink.loc)?;
-    sink.width = numpy_width(value);
+    sink.width = crate::csv_text::numpy_float_width(value);
     classify_and_write(value, sink).map(Some)
 }
 
@@ -537,7 +537,7 @@ fn write_csv_rows(
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     sink.utc = true;
                     sink.width = match widths[i] {
-                        FloatWidth::Double => numpy_width(&item),
+                        FloatWidth::Double => crate::csv_text::numpy_float_width(&item),
                         width => width,
                     };
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
@@ -820,18 +820,6 @@ fn float_width(dtype: &Bound<'_, PyAny>) -> FloatWidth {
     match dtype.str().as_ref().map(|s| s.to_str()) {
         Ok(Ok("Float32")) => FloatWidth::Single,
         Ok(Ok("Float16")) => FloatWidth::Half,
-        _ => FloatWidth::Double,
-    }
-}
-
-/// The width of a numpy `float32` or `float16` scalar, which the cascade
-/// writes through its `f64`. The raw `tp_name` costs no string object.
-fn numpy_width(value: &Bound<'_, PyAny>) -> FloatWidth {
-    match unsafe { std::ffi::CStr::from_ptr((*pyo3::ffi::Py_TYPE(value.as_ptr())).tp_name) }
-        .to_bytes()
-    {
-        b"numpy.float32" => FloatWidth::Single,
-        b"numpy.float16" => FloatWidth::Half,
         _ => FloatWidth::Double,
     }
 }

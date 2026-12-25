@@ -41,12 +41,12 @@ pub struct Notes(Vec<HeaderNote>);
 
 /// Excel's cell text limit, less the room the crate keeps for an author
 /// prefix, in UTF-16 units as the crate counts.
-const MAX_NOTE_LEN: usize = 32_767 - 54;
+pub(crate) const MAX_NOTE_LEN: usize = 32_767 - 54;
 
 /// Refuse a note the crate would reject without saying which one, and tell
 /// whether there is any text at all: an empty note is skipped, as an empty
 /// note column cell is.
-fn has_text(text: &str, at: &str) -> PyResult<bool> {
+pub(crate) fn has_text(text: &str, at: &str) -> PyResult<bool> {
     let len = text.encode_utf16().count();
     if len > MAX_NOTE_LEN {
         return Err(value_err(format!(

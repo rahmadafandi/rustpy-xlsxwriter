@@ -300,6 +300,9 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         _ => {}
     }
     if let Ok(val) = value.extract::<f64>() {
+        // A numpy float32/float16 keeps its short decimal, as a DataFrame
+        // column of that type does.
+        let val = crate::csv_text::shortest(val, crate::csv_text::numpy_float_width(value));
         w.write_float(val)?;
         return Ok(ColType::Float);
     }

@@ -223,7 +223,7 @@ impl Cells {
             let note = match opts.get_item("note")? {
                 Some(n) => {
                     let note: String = extract_as(&n, "note", &what)?;
-                    crate::errors::check_text(&note, format_args!("{what}: note"))?;
+                    crate::notes::has_text(&note, &format!("{what}: note"))?;
                     Some(note)
                 }
                 None => None,

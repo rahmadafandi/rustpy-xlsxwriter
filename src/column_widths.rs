@@ -48,6 +48,7 @@ pub fn apply_column_widths(
     py: Python,
 ) -> PyResult<()> {
     let ncols = headers.len() as u16;
+    let sheet = worksheet.name().to_string();
 
     if let Some(w) = uniform {
         if is_valid_width(w) {
@@ -77,11 +78,11 @@ pub fn apply_column_widths(
                 }
                 Some(_) => warn_py(
                     py,
-                    &format!("column_widths: invalid width {width} for '{name}', skipped"),
+                    &format!("column_widths on sheet '{sheet}': invalid width {width} for '{name}', skipped"),
                 )?,
                 None => warn_py(
                     py,
-                    &format!("column_widths: unknown column '{name}', skipped"),
+                    &format!("column_widths on sheet '{sheet}': unknown column '{name}', skipped"),
                 )?,
             }
         }
@@ -91,7 +92,7 @@ pub fn apply_column_widths(
             if idx >= headers.len() {
                 warn_py(
                     py,
-                    &format!("column_widths: index {idx} out of range ({ncols} columns), skipped"),
+                    &format!("column_widths on sheet '{sheet}': index {idx} out of range ({ncols} columns), skipped"),
                 )?;
                 continue;
             }
@@ -107,7 +108,7 @@ pub fn apply_column_widths(
             } else {
                 warn_py(
                     py,
-                    &format!("column_widths: invalid width {width} at index {idx}, skipped"),
+                    &format!("column_widths on sheet '{sheet}': invalid width {width} at index {idx}, skipped"),
                 )?;
             }
         }

@@ -182,3 +182,15 @@ pub fn write_csv_float(
     };
     output.extend_from_slice(text.as_bytes());
 }
+
+/// The width of a numpy `float32` or `float16` scalar, which the cascade
+/// writes through its `f64`. The raw `tp_name` costs no string object.
+pub fn numpy_float_width(value: &pyo3::Bound<'_, pyo3::PyAny>) -> FloatWidth {
+    match unsafe { std::ffi::CStr::from_ptr((*pyo3::ffi::Py_TYPE(value.as_ptr())).tp_name) }
+        .to_bytes()
+    {
+        b"numpy.float32" => FloatWidth::Single,
+        b"numpy.float16" => FloatWidth::Half,
+        _ => FloatWidth::Double,
+    }
+}

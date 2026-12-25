@@ -73,7 +73,8 @@ def test_writer_warnings_reach_the_user_when_the_write_fails():
             excel.sheet("B", [{"a": 1j}]).save()
 
     caught = _caught(action)
-    assert [str(w.message) for w in caught] == ["column_widths: unknown column 'zz', skipped"]
+    expected = "column_widths on sheet 'A': unknown column 'zz', skipped"
+    assert [str(w.message) for w in caught] == [expected]
     assert caught[0].filename == __file__
 
 
