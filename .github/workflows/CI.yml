@@ -431,7 +431,7 @@ jobs:
         # Type-checks a usage sample against the shipped stubs.
         run: |
           pip install mypy==2.5.0
-          mypy --strict tests/typecheck/usage.py
+          mypy --strict rustpy_xlsxwriter tests/typecheck/usage.py
       - name: Examples
         if: matrix.lint
         # Run every example so one cannot rot against an API change.
