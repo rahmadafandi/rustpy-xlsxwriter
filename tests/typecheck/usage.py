@@ -57,7 +57,7 @@ def main(out: pathlib.Path) -> None:
     rule: ConditionalRule = {"type": "cell", "criteria": ">", "value": 5, "format": bold}
     conditional_formats = {"age": rule}
     validation: DataValidation = {"type": "list", "values": ["North", "South"]}
-    page_setup: PageSetup = {"fit_to_pages": (1, 0), "repeat_rows": 1}
+    page_setup: PageSetup = {"fit_to_pages": (1, 0), "repeat_rows": 1, "print_area": [0, 0, 9, 3]}
     chart: Chart = {"type": "column", "series": ["age"], "categories": "name", "row": 4}
     overview: ChartBase = {"type": "pie", "series": ["q1"], "categories": "name"}
 
@@ -75,8 +75,10 @@ def main(out: pathlib.Path) -> None:
         conditional_formats=conditional_formats,
         data_validations={"region": validation},
         page_setup=page_setup,
-        charts=[chart],
+        charts=(chart,),
         totals_row={"age": "sum"},
+        url_columns=("name",),
+        ignore_errors=("age",),
     )
     write_worksheet(rows(), str(out / "gen.xlsx"), column_widths=positional_widths)
 
@@ -107,3 +109,9 @@ def main(out: pathlib.Path) -> None:
         write_worksheet(ROWS, handle)
     with gzip.open(out / "people.csv.gz", "wb") as compressed:
         write_csv(ROWS, compressed, columns=("name", "age"))
+
+
+def _misspelled_keys_are_caught() -> None:
+    """Never run: the ignore turns unused, failing ``--strict``, if the typo ever type-checks."""
+    typo: PageSetup = {"landscap": True}  # type: ignore[typeddict-unknown-key]
+    write_worksheet(ROWS, io.BytesIO(), page_setup=typo)
