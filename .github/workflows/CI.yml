@@ -24,6 +24,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request supersedes its running checks; pushes to
+# master and tags always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   version:
     # A tag whose name does not match Cargo.toml builds wheels under the old
@@ -241,6 +247,7 @@ jobs:
   windows:
     needs: [version]
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    name: windows (${{ matrix.platform.target }})
     runs-on: ${{ matrix.platform.runner }}
     env:
       INTERPRETERS: ${{ matrix.platform.interpreters }}
@@ -296,6 +303,7 @@ jobs:
   macos:
     needs: [version]
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    name: macos (${{ matrix.platform.target }})
     runs-on: ${{ matrix.platform.runner }}
     env:
       INTERPRETERS: >-
