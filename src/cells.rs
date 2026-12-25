@@ -66,7 +66,9 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         return Ok(Some(Value::Blank));
     }
     if let Ok(s) = v.cast::<PyString>() {
-        return Ok(Some(Value::Text(s.to_str()?.to_owned())));
+        let s = s.to_str()?;
+        crate::errors::check_text(s, at)?;
+        return Ok(Some(Value::Text(s.to_owned())));
     }
     // numpy's bool too, which would otherwise pass as a number.
     if let Ok(b) = v.extract::<bool>() {
@@ -98,6 +100,7 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
     }
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
+        crate::errors::check_text(&r.get().plain(), at)?;
         return Ok(Some(Value::Rich(r.clone().unbind())));
     }
     // A numpy duration passes `__index__` and a complex `float()`, which
@@ -153,7 +156,11 @@ pub fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
 pub fn value_or_text(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
     match known(v, at)? {
         Some(value) => Ok(value),
-        None => Ok(Value::Text(v.str()?.to_str()?.to_owned())),
+        None => {
+            let text = v.str()?.to_str()?.to_owned();
+            crate::errors::check_text(&text, at)?;
+            Ok(Value::Text(text))
+        }
     }
 }
 
@@ -201,7 +208,11 @@ impl Cells {
                         "cells: '{at}' takes 'value' or 'formula', not both"
                     )))
                 }
-                (_, Some(f)) => Value::Formula(extract_as(&f, "formula", &what)?),
+                (_, Some(f)) => {
+                    let f: String = extract_as(&f, "formula", &what)?;
+                    crate::formula::check_formula(&f, &what)?;
+                    Value::Formula(f)
+                }
                 (Some(v), None) => value(&v, &what)?,
                 (None, None) => Value::Blank,
             };
@@ -210,7 +221,11 @@ impl Cells {
                 None => None,
             };
             let note = match opts.get_item("note")? {
-                Some(n) => Some(extract_as(&n, "note", &what)?),
+                Some(n) => {
+                    let note: String = extract_as(&n, "note", &what)?;
+                    crate::errors::check_text(&note, format_args!("{what}: note"))?;
+                    Some(note)
+                }
                 None => None,
             };
             out.push(Cell {
