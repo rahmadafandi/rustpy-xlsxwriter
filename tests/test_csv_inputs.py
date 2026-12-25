@@ -1,4 +1,4 @@
-"""32-bit floats in CSV keep their short text."""
+"""What `write_csv` refuses up front, and 32-bit floats written as such."""
 
 import io
 
@@ -11,6 +11,56 @@ def _csv(data, **kwargs):
     buf = io.BytesIO()
     write_csv(data, buf, **kwargs)
     return buf.getvalue().decode().splitlines()
+
+
+def test_a_dict_is_not_a_list_of_rows():
+    with pytest.raises(TypeError, match=r"^records: a dict is not a list of rows: wrap one row"):
+        write_csv({"a": 1}, io.BytesIO())
+
+
+@pytest.mark.parametrize("data", ["a,b", b"a,b"], ids=["str", "bytes"])
+def test_text_is_not_a_list_of_rows(data):
+    with pytest.raises(TypeError, match=r"^records: a str or bytes is not a list of rows"):
+        write_csv(data, io.BytesIO())
+
+
+def test_a_text_mode_target_is_named(tmp_path):
+    with pytest.raises(TypeError, match=r"^file_name: .*binary mode \('wb'\)"):
+        write_csv([{"a": 1}], io.StringIO())
+    with open(tmp_path / "out.csv", "w") as f, pytest.raises(TypeError, match="binary mode"):
+        write_csv([{"a": 1}], f)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: [{"a": 1}],
+        lambda: pytest.importorskip("pandas").DataFrame({"a": [1]}),
+        lambda: pytest.importorskip("polars").DataFrame({"a": [1]}),
+    ],
+    ids=["records", "pandas", "polars"],
+)
+def test_an_empty_columns_list_is_refused(make):
+    with pytest.raises(ValueError, match=r"^columns: the list is empty"):
+        write_csv(make(), io.BytesIO(), columns=[])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: [{}],
+        lambda: pytest.importorskip("pandas").DataFrame(index=range(3)),
+        lambda: pytest.importorskip("pyarrow").table({"a": [1]}).select([]),
+    ],
+    ids=["records", "pandas", "pyarrow"],
+)
+def test_data_with_no_columns_is_refused(make):
+    with pytest.raises(ValueError, match=r"^the data has no columns"):
+        write_csv(make(), io.BytesIO())
+
+
+def test_an_empty_list_is_still_an_empty_file():
+    assert _csv([]) == []
 
 
 def test_float32_keeps_its_short_text():

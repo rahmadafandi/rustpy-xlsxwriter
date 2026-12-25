@@ -290,6 +290,39 @@ fn not_iterable(_: PyErr) -> PyErr {
     )
 }
 
+/// Refuse a dict, str or bytes given as the data. Each is iterable, so the
+/// records path would read its keys or characters as rows and fail on the
+/// first with a message about the items.
+fn refuse_one_row(data: &Bound<'_, PyAny>) -> PyResult<()> {
+    use pyo3::types::{PyBytes, PyDict, PyString};
+    let what = if data.cast::<PyDict>().is_ok() {
+        "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
+    } else if data.cast::<PyString>().is_ok() || data.cast::<PyBytes>().is_ok() {
+        "a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or an \
+         Arrow table"
+    } else {
+        return Ok(());
+    };
+    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "records: {what}"
+    )))
+}
+
+/// Refuse to write rows of no fields: every line would be blank.
+fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyResult<()> {
+    if !headers.is_empty() {
+        return Ok(());
+    }
+    Err(value_err(
+        if selection.is_some() {
+            "columns: the list is empty, so there is nothing to write"
+        } else {
+            "the data has no columns, so there is nothing to write"
+        }
+        .to_string(),
+    ))
+}
+
 /// Name the key a record carries that the header has no column for.
 ///
 /// Only called once a record is known to have an unmatched key.
@@ -488,6 +521,7 @@ fn write_csv_rows(
             .collect::<PyResult<_>>()?;
         let indices = select_indices(&all_columns, selection, &[])?;
         let columns = apply_selection(all_columns, indices.as_ref());
+        refuse_no_columns(&columns, selection)?;
         if header {
             write_csv_row_strings(output, &columns, delim_byte, sanitize_formulas);
         }
@@ -580,6 +614,7 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
+        refuse_one_row(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;
         for (index, row_res) in rows.enumerate() {
@@ -607,6 +642,7 @@ fn write_csv_rows(
                     keys.clone(),
                     select_indices(&keys, selection, &[])?.as_ref(),
                 );
+                refuse_no_columns(&headers, selection)?;
                 if header {
                     write_csv_row_strings(output, &headers, delim_byte, sanitize_formulas);
                 }
@@ -739,9 +775,10 @@ fn write_csv_via_arrow(
              cannot be rewound to write it column by column",
         ));
     }
+    let headers = apply_selection(headers, indices.as_ref());
+    refuse_no_columns(&headers, columns)?;
     if header {
-        let out = apply_selection(headers, indices.as_ref());
-        write_csv_row_strings(output, &out, delim, sanitize);
+        write_csv_row_strings(output, &headers, delim, sanitize);
     }
 
     // A frame built in one go is often a single batch, so the chunking has
