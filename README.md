@@ -27,8 +27,8 @@ FastExcel("people.xlsx").sheet("People", rows).save()
 pip install rustpy-xlsxwriter
 ```
 
-Prebuilt wheels cover CPython 3.10+ on Linux (glibc and musl), macOS and
-Windows, the free-threaded `python3.14t`, and PyPy on Linux.
+Prebuilt wheels cover CPython 3.10 to 3.15 on Linux (glibc and musl), macOS and
+Windows, the free-threaded 3.14t and 3.15t, and PyPy 3.11 and 3.12 on Linux.
 
 ## Performance
 

@@ -120,8 +120,9 @@ write_csv(generate(), "export.csv")
 ```
 
 A DataFrame that cannot go through Arrow is read 65,536 rows at a time, so it
-stays flat too. A buffer such as `io.BytesIO` gets the whole file in one
-`write()` call, so the output is held in memory first.
+stays flat too. A file object (a buffer such as `io.BytesIO`, or a file opened
+with `"wb"`) gets the output in chunks as well; bytes it has taken cannot be
+taken back, so a failed write may leave some rows in it.
 
 The rows go to a temporary file beside the target, renamed onto it when the
 write finishes. If the write fails part-way, whatever was at the path before

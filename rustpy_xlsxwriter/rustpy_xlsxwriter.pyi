@@ -1080,8 +1080,9 @@ def write_csv(
             file, FIFO or device, and a file in a directory where no new file
             can be created, is written through directly instead; a
             failure there empties a regular file and never unlinks the name. A
-            buffer receives the whole file in a single ``write()`` call, so it
-            is held in memory first.
+            file object (opened in binary mode) receives the output in chunks
+            too; bytes it has taken cannot be taken back, so a failed write may
+            leave some rows in it.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
             A field holding it is quoted. A quote, a line break, a letter, a
             digit, or ``. - + :`` raises ``ValueError``. In a one-column file an empty field
