@@ -13,6 +13,7 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -105,9 +106,6 @@ UrlColumns = Union[List[str], Dict[str, str]]
 
 SheetData = Union[Records, DataFrame]
 """Data accepted per sheet – either `Records` or a `DataFrame`."""
-
-SheetMap = Dict[str, SheetData]
-"""(Legacy alias) Maps a sheet name to its data."""
 
 SheetEntry = Tuple[str, SheetData]
 """A ``(sheet_name, data)`` pair as accepted by [`write_worksheets`][rustpy_xlsxwriter.write_worksheets]."""
@@ -206,7 +204,7 @@ def write_worksheet(
     freeze_col: Optional[int] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
     column_width: Optional[float] = None,
@@ -241,7 +239,7 @@ def write_worksheet(
     buttons: Optional[Buttons] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
@@ -268,11 +266,18 @@ def write_worksheet(
         freeze_row: Freeze panes above this row number.
         freeze_col: Freeze panes to the left of this column number.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
+        index_columns: Column names that should be rendered **bold**. A name
+            no column has warns and is skipped.
         autofit: Automatically adjust column widths (default ``False``).
+            Under constant-memory mode (the default, unless
+            ``dedupe_strings`` or a buffered option opts out) the sizing is
+            approximate.
         column_width: Uniform width applied to every column. A width above
             255, Excel's maximum, is written as 255; so is one in ``column_widths``.
-        column_widths: Per-column width — a dict keyed by header name or a positional list.
+        column_widths: Per-column width — a dict keyed by header name
+            (``{"name": 22}``) or a positional list (``[7, None, 40]``, where
+            ``None`` leaves a column alone). Overrides ``column_width`` for
+            the columns it names.
         dedupe_strings: Store repeated strings once in the shared-string table
             instead of inline. Shrinks files with heavily repeated text, at the
             cost of buffering the sheet in memory (disables constant-memory
@@ -323,7 +328,10 @@ def write_worksheet(
             shows the URL. Values Excel rejects fall back to
             plain text.
         totals_row: ``{column_name: aggregate}`` written as formulas below the
-            data. Valid: sum, average, count, min, max, product, stdev.
+            data. Valid: sum, average, count, min, max, product, stdev. A
+            value starting with ``=`` is used as a formula instead, with
+            ``{col}`` the column letter and ``{first}``/``{last}`` the data
+            range. Skipped when there are no data rows.
         totals_label: Text for the first column of the totals row.
         totals_format: Format applied to the whole totals row.
         formula_columns: ``{header: formula}`` appended after the data, one
@@ -629,13 +637,13 @@ def write_worksheet(
     ...
 
 def write_worksheets(
-    records_with_sheet_name: List[SheetEntry],
+    records_with_sheet_name: Sequence[SheetEntry],
     file_name: FileTarget,
     password: Optional[str] = None,
     freeze_panes: Optional[FreezePanesConfig] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
     column_width: Optional[Dict[str, float]] = None,
@@ -670,7 +678,7 @@ def write_worksheets(
     buttons: Optional[Dict[str, Buttons]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
-    columns: Optional[Dict[str, List[str]]] = None,
+    columns: Optional[Dict[str, Sequence[str]]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
@@ -1052,7 +1060,7 @@ def write_csv(
     delimiter: Optional[str] = None,
     sanitize_formulas: bool = False,
     bom: bool = False,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     header: bool = True,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,

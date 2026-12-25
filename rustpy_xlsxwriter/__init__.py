@@ -25,6 +25,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -215,7 +216,7 @@ class FastExcel:
         autofit: bool = False,
         sanitize_formulas: bool = False,
         bom: bool = False,
-        columns: Optional[List[str]] = None,
+        columns: Optional[Sequence[str]] = None,
         header: bool = True,
         compression_level: Optional[int] = None,
         properties: Optional[DocProperties] = None,
@@ -245,7 +246,8 @@ class FastExcel:
                 sizing is approximate. Excel's own default widths are used
                 when this is off.
             sanitize_formulas: CSV/TSV only. When ``True``, string fields that
-                begin with ``= + - @`` are prefixed with a single quote so
+                begin with ``= + - @``, a tab or a carriage return are
+                prefixed with a single quote so
                 spreadsheet apps open them as text instead of executing them as
                 formulas (CSV-injection mitigation). Off by default to keep
                 output byte-identical. Has no effect on ``.xlsx`` output, where
@@ -308,7 +310,7 @@ class FastExcel:
         self._sheets: List[Tuple[str, Any]] = []
         self._float_format: Optional[str] = None
         self._datetime_format: Optional[str] = None
-        self._index_columns: Optional[List[str]] = None
+        self._index_columns: Optional[Sequence[str]] = None
         self._bold_headers: bool = False
         self._na_rep: Optional[str] = None
         self._inf_value: Optional[str] = None
@@ -356,7 +358,7 @@ class FastExcel:
         *,
         float_format: Optional[str] = None,
         datetime_format: Optional[str] = None,
-        index_columns: Optional[List[str]] = None,
+        index_columns: Optional[Sequence[str]] = None,
         bold_headers: Optional[bool] = None,
         na_rep: Optional[str] = None,
         inf_value: Optional[str] = None,
@@ -367,7 +369,8 @@ class FastExcel:
             float_format: Excel number format for floats (e.g. ``"0.00"``).
             datetime_format: Excel number format for datetimes
                 (default ``"yyyy-mm-ddThh:mm:ss"``).
-            index_columns: Column names to render **bold**.
+            index_columns: Column names to render **bold**. A name that no
+                sheet has warns and is skipped.
             bold_headers: Whether to render header row in **bold**.
             na_rep: Text written for a missing value — ``None``, an Arrow null,
                 or a float ``NaN``, which are deliberately one knob: pandas
@@ -458,7 +461,7 @@ class FastExcel:
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
         table: Union[bool, TableOptions, None] = None,
-        columns: Optional[List[str]] = None,
+        columns: Optional[Sequence[str]] = None,
     ) -> "FastExcel":
         """Add a worksheet with data.
 
@@ -493,9 +496,11 @@ class FastExcel:
             merge_ranges: Merged cells, as
                 ``(first_row, first_col, last_row, last_col, value[, format])``
                 tuples — e.g. ``[(0, 1, 0, 2, "Gender", banner_fmt)]`` for a
-                banner spanning two sub-columns. Ranges must sit strictly above
-                ``header_row``; anything overlapping the header or data raises,
-                because rows already written cannot be merged after the fact.
+                banner spanning two sub-columns. ``value`` takes what a
+                ``cells`` value does; ``None`` leaves the merge blank. Ranges
+                must sit strictly above ``header_row``; anything overlapping
+                the header or data raises, because rows already written cannot
+                be merged after the fact.
             row_heights: ``{row_index: height}`` in points.
             row_formats: ``{row_index: Format}`` applied to the whole row — the
                 way to put a bottom border under the header or a top border
@@ -507,10 +512,12 @@ class FastExcel:
                 rather than per row, so columns with their own number format
                 stay shaded too.
             autofilter: Add Excel's filter dropdowns over the header row and its
-                data. The range is computed from the rows actually written, so
-                it follows ``header_row`` and needs no manual bounds. A dict
-                also filters, by column: a list keeps the rows holding one of
-                its values (``None`` or NaN for blanks), and a condition dict such as
+                data; ``True`` adds the buttons alone. The range is computed
+                from the rows actually written, so it follows ``header_row``
+                and needs no manual bounds. A dict also filters, by column: a
+                list keeps the rows holding one of its values (``None`` or NaN
+                for blanks, and for the ``na_rep`` text when set), and a
+                condition dict such as
                 ``{"criteria": ">", "value": 100}`` keeps the rows it matches,
                 with an optional second condition under ``"and"`` or ``"or"``.
                 Rows that do not match are written hidden, so a sheet with
@@ -654,8 +661,8 @@ class FastExcel:
             notes: Notes on header cells, as ``{column: text}`` — where to say
                 what a column means without widening it or adding a legend
                 sheet. The value may instead be a dict with ``text`` plus any
-                of ``author``, ``width``, ``height``, ``visible`` and
-                ``background_color``. An unknown column warns and is skipped.
+                of ``author``, ``width``, ``height`` (pixels, above 0),
+                ``visible`` and ``background_color``. An unknown column warns and is skipped.
             note_columns: Notes on data cells, one per row, as
                 ``{column: note_column}``: each row's note on ``column`` is the text in
                 ``note_column`` on the same row. A missing, ``None`` or empty value
@@ -693,14 +700,15 @@ class FastExcel:
                                 "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
                     ```
 
-                Also takes ``width`` and ``height`` in pixels, ``font_color``,
-                ``font_size``, ``italic``, ``align`` (``left``, ``center``,
-                ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
-                and ``alt_text``. ``border`` is a colour, or ``False`` for none.
+                Also takes ``width`` and ``height`` (pixels, at least 5),
+                ``font_color``, ``font_size`` (1 to 4000 points), ``italic``,
+                ``align`` (``left``, ``center``, ``right``), ``valign``
+                (``top``, ``middle``, ``bottom``), ``url`` and ``alt_text``.
+                ``border`` is a colour, or ``False`` for none.
             buttons: Buttons that run a macro, as a list of dicts placed by
                 0-based ``row`` and ``col`` like images. Each needs ``macro``, the
                 name of a macro in ``vba_project``, and takes ``caption``,
-                ``width``, ``height`` and ``alt_text``. Without a
+                ``width``, ``height`` (pixels, above 0) and ``alt_text``. Without a
                 ``vba_project`` they warn, having no macro to run.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
