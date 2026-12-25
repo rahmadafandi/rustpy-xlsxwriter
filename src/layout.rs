@@ -327,10 +327,14 @@ impl SheetLayout {
                 crate::table::subtotal_code(f)
             ),
             TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
-            TotalsCell::Formula(t) => t
-                .replace("{col}", &letter)
-                .replace("{first}", &first.to_string())
-                .replace("{last}", &last.to_string()),
+            TotalsCell::Formula(t) => crate::formula::fill_placeholders(
+                t,
+                &[
+                    ("col", &letter),
+                    ("first", &first.to_string()),
+                    ("last", &last.to_string()),
+                ],
+            ),
         }
     }
 
