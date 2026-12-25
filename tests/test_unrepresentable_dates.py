@@ -21,20 +21,13 @@ import datetime as dt
 import io
 
 import pytest
-from conftest import Positional, StubSeries
+from conftest import Positional, StubSeries, csv_lines, pl
 
 from rustpy_xlsxwriter import write_csv, write_worksheet
 
-pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
 np = pytest.importorskip("numpy")
 pytest.importorskip("pyarrow")
-
-
-def _csv(data, **kwargs):
-    buf = io.BytesIO()
-    write_csv(data, buf, **kwargs)
-    return buf.getvalue().decode().splitlines()
 
 
 def _far_timestamp():
@@ -92,7 +85,7 @@ def test_arrow_far_date_left_out_by_columns():
     df = pl.DataFrame({"id": [1]}).with_columns(
         pl.Series("far", [10_500 * 366], dtype=pl.Int32).cast(pl.Date)
     )
-    assert _csv(df, columns=["id"]) == ["id", "1"]
+    assert csv_lines(df, columns=["id"]) == ["id", "1"]
 
 
 # --- object paths ---------------------------------------------------------
@@ -138,21 +131,21 @@ def test_polars_to_list_cannot_produce_a_far_year():
 
 def test_pre_1900_is_still_fine_in_csv():
     old = dt.datetime(1850, 1, 1, 12)
-    assert _csv([{"t": old}]) == ["t", "1850-01-01T12:00:00"]
-    assert _csv(pl.DataFrame({"t": [old]})) == ["t", "1850-01-01T12:00:00"]
-    assert _csv(pl.DataFrame({"d": [dt.date(1850, 3, 4)]})) == ["d", "1850-03-04"]
+    assert csv_lines([{"t": old}]) == ["t", "1850-01-01T12:00:00"]
+    assert csv_lines(pl.DataFrame({"t": [old]})) == ["t", "1850-01-01T12:00:00"]
+    assert csv_lines(pl.DataFrame({"d": [dt.date(1850, 3, 4)]})) == ["d", "1850-03-04"]
 
 
 def test_year_1_is_fine_in_csv():
-    assert _csv([{"d": dt.date(1, 1, 1)}]) == ["d", "0001-01-01"]
-    assert _csv(pl.DataFrame({"d": [dt.date(1, 1, 1)]})) == ["d", "0001-01-01"]
+    assert csv_lines([{"d": dt.date(1, 1, 1)}]) == ["d", "0001-01-01"]
+    assert csv_lines(pl.DataFrame({"d": [dt.date(1, 1, 1)]})) == ["d", "0001-01-01"]
 
 
 def test_in_range_timestamps_are_unchanged():
     ts = pd.Timestamp("2026-01-01 12:00:00.5")
-    assert _csv([{"t": ts}]) == ["t", "2026-01-01T12:00:00.500000"]
+    assert csv_lines([{"t": ts}]) == ["t", "2026-01-01T12:00:00.500000"]
     frame = _NoArrowFrame(pd.DataFrame({"t": [ts]}))
-    assert _csv(frame) == ["t", "2026-01-01T12:00:00.500000"]
+    assert csv_lines(frame) == ["t", "2026-01-01T12:00:00.500000"]
 
 
 # --- xlsx: one sentence, with the location of the value -------------------
@@ -295,8 +288,8 @@ def test_csv_fallback_matches_arrow_where_utc_leaves_the_datetime_range(box, hou
                 write_csv(df, io.BytesIO())
     else:
         want = ["0000-12-31T20:00:00+00:00", "2019-12-31T19:00:00+00:00"]
-        assert [r.split(",")[0] for r in _csv(arrow)[1:]] == want
-        assert [r.split(",")[0] for r in _csv(fallback)[1:]] == want
+        assert [r.split(",")[0] for r in csv_lines(arrow)[1:]] == want
+        assert [r.split(",")[0] for r in csv_lines(fallback)[1:]] == want
 
 
 def test_csv_fallback_shows_a_utc_year_before_0_as_iso_does():
@@ -370,7 +363,7 @@ def test_csv_writes_a_year_0_timestamp_on_every_path(path, tz):
         if path == "records"
         else "0000-05-31T17:54:48+00:00",
     }[tz]
-    assert _csv(_paths(value)[path])[-1].split(",")[-1] == want
+    assert csv_lines(_paths(value)[path])[-1].split(",")[-1] == want
 
 
 @pytest.mark.parametrize("path", ["records", "arrow", "fallback"])
@@ -430,16 +423,10 @@ def test_datetime64_with_a_unit_multiplier_in_an_object_column(unit, output, tmp
     assert want.year == 2024
     df = pd.DataFrame({"x": pd.Series([value], dtype=object)})
     if output == "csv":
-        assert _csv(df)[1] == want.isoformat()
+        assert csv_lines(df)[1] == want.isoformat()
     else:
         write_worksheet(df, str(tmp_path / "o.xlsx"))
         assert openpyxl.load_workbook(tmp_path / "o.xlsx").active["A2"].value == want
-
-
-def _csv(data, **kw):
-    buf = io.BytesIO()
-    write_csv(data, buf, **kw)
-    return buf.getvalue().decode().splitlines()
 
 
 def _csv_fallback(df):
@@ -448,7 +435,7 @@ def _csv_fallback(df):
     import pandas as pd
 
     forced = df.assign(_m=pd.Series([object()] * len(df), dtype=object))
-    return _csv(forced, columns=list(df.columns))
+    return csv_lines(forced, columns=list(df.columns))
 
 
 @pytest.mark.parametrize(
@@ -469,7 +456,7 @@ def _csv_fallback(df):
 def test_csv_mixed_object_column_matches_the_fallback(vals):
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame({"t": pd.Series(vals, dtype=object)})
-    assert _csv(df) == _csv_fallback(df)
+    assert csv_lines(df) == _csv_fallback(df)
 
 
 def test_csv_aware_far_year_is_judged_by_its_utc_year():
@@ -478,11 +465,11 @@ def test_csv_aware_far_year_is_judged_by_its_utc_year():
     utc = pd.Series(np.array(["9999-12-31T20:00"], "M8[s]")).dt.tz_localize("UTC")
     for zone in ("Etc/GMT-7", dt.timezone(dt.timedelta(hours=7))):
         df = pd.DataFrame({"t": utc.dt.tz_convert(zone)})
-        assert _csv(df) == ["t", "9999-12-31T20:00:00+00:00"]
+        assert csv_lines(df) == ["t", "9999-12-31T20:00:00+00:00"]
         assert _csv_fallback(df) == ["t", "9999-12-31T20:00:00+00:00"]
 
 
 def test_csv_offset_with_microseconds_matches_isoformat():
     value = dt.datetime(2020, 1, 1, tzinfo=dt.timezone(dt.timedelta(hours=1, microseconds=5)))
     neg = dt.datetime(2020, 1, 1, tzinfo=dt.timezone(-dt.timedelta(hours=1, microseconds=5)))
-    assert _csv([{"t": value}, {"t": neg}]) == ["t", value.isoformat(), neg.isoformat()]
+    assert csv_lines([{"t": value}, {"t": neg}]) == ["t", value.isoformat(), neg.isoformat()]

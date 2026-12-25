@@ -6,8 +6,8 @@ import io
 
 import openpyxl
 import pandas as pd
-import polars as pl
 import pytest
+from conftest import pl
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
 
@@ -28,11 +28,16 @@ def _sheet(data, **kwargs):
 
 @pytest.mark.parametrize(
     "data",
-    [ROWS, pd.DataFrame(ROWS), pl.DataFrame(ROWS), pd.DataFrame(ROWS).astype(object)],
+    [
+        lambda: ROWS,
+        lambda: pd.DataFrame(ROWS),
+        lambda: pl.DataFrame(ROWS),
+        lambda: pd.DataFrame(ROWS).astype(object),
+    ],
     ids=["records", "pandas", "polars", "pandas-object"],
 )
 def test_each_row_gets_its_note_and_the_note_column_is_not_written(data):
-    sheet = _sheet(data)
+    sheet = _sheet(data())
     assert [c.value for c in sheet[1]] == ["item", "price"]
     notes = [sheet.cell(r, 2).comment for r in range(2, 6)]
     assert [n.text if n else None for n in notes] == ["list price", None, None, "rush order"]
