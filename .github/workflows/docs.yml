@@ -1,5 +1,7 @@
 name: Docs
 
+# Pull requests build the site with --strict so a broken page fails review;
+# only a push to master deploys it.
 on:
   push:
     branches: [master]
@@ -7,7 +9,18 @@ on:
       - "rustpy_xlsxwriter/**"
       - "src/**"
       - "docs/**"
+      - "examples/**"
       - "mkdocs.yml"
+      - "pyproject.toml"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "rustpy_xlsxwriter/**"
+      - "src/**"
+      - "docs/**"
+      - "examples/**"
+      - "mkdocs.yml"
+      - "pyproject.toml"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -15,11 +28,6 @@ permissions:
   contents: read
   pages: write
   id-token: write
-
-# Allow one concurrent deployment; don't cancel an in-progress one.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,7 +37,7 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -38,17 +46,23 @@ jobs:
       # `rustpy_xlsxwriter.pyi`, which is where it lives — the compiled
       # functions carry no `__doc__` of their own.
       - name: Build & install package + docs toolchain
-        run: pip install . mkdocs-material "mkdocstrings[python]" black
+        run: pip install ".[docs]"
 
       - name: Build site
         run: mkdocs build --strict -d site
 
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: site
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
+    # One deployment at a time; never cancel one in progress.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment:
       name: github-pages

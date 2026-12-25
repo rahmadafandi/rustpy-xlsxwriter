@@ -6,16 +6,16 @@ edition = "2021"
 # Verified by the msrv job in CI, not just declared.
 rust-version = "1.88"
 authors = ["Rahmad Afandi <rahmadafandiii@gmail.com>"]
-description = "High-performance Excel and CSV file generation powered by Rust (~7-9x faster)"
+description = "Fast Excel and CSV files from Python, written in Rust"
 license = "MIT"
 keywords = ["excel", "xlsx", "csv", "python", "pyo3"]
 categories = ["api-bindings", "encoding"]
 readme = "README.md"
 homepage = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
 repository = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
+# Shipped as a Python wheel through maturin, never to crates.io.
+publish = false
 
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [lib]
 name = "rustpy_xlsxwriter"
 crate-type = ["cdylib"]
@@ -24,7 +24,7 @@ crate-type = ["cdylib"]
 arrow-array = { version = "60.0.0", features = ["ffi"] }
 arrow-schema = { version = "60.0.0", features = ["ffi"] }
 indexmap = "2.14.0"
-pyo3 = { version = "0.30.1", features = ["extension-module", "indexmap"] }
+pyo3 = { version = "0.30.1", features = ["indexmap"] }
 rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory", "zmij"] }
 ryu = "1.0"
 itoa = "1.0"
@@ -33,6 +33,3 @@ itoa = "1.0"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
-
-[package.metadata.pyo3]
-name = "rustpy_xlsxwriter.rustpy_xlsxwriter"
