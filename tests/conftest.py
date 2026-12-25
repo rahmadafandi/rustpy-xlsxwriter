@@ -1,10 +1,24 @@
 import random
 from typing import Any, Dict, List
 
+import openpyxl
 import pytest
 from faker import Faker
 
 XLSX_MAGIC = b"PK\x03\x04"
+
+
+def load_sheet(target, sheet=None):
+    """A written workbook's sheet (the active one by default), from a path or buffer."""
+    if hasattr(target, "seek"):
+        target.seek(0)
+    wb = openpyxl.load_workbook(target)
+    return wb[sheet] if sheet else wb.active
+
+
+def sheet_values(target, sheet=None):
+    """Every row of a written sheet, as tuples of cell values."""
+    return list(load_sheet(target, sheet).values)
 
 
 class Positional:

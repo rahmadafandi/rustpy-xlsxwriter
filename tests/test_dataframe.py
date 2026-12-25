@@ -3,7 +3,7 @@ import io
 import openpyxl
 import pandas as pd
 import pytest
-from conftest import XLSX_MAGIC
+from conftest import sheet_values
 
 from rustpy_xlsxwriter import FastExcel, write_csv, write_worksheet
 
@@ -57,8 +57,7 @@ class TestDataFrameSingleSheet:
         buf = io.BytesIO()
         df = pd.DataFrame({"X": [10, 20]})
         FastExcel(buf).sheet("Sheet1", df).save()
-        buf.seek(0)
-        assert buf.read(4) == XLSX_MAGIC
+        assert sheet_values(buf) == [("X",), (10,), (20,)]
 
 
 class TestDataFrameMultiSheet:
