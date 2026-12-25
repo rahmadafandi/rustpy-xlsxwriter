@@ -133,6 +133,8 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         return Ok(Some(Value::Text(i.str()?.to_str()?.to_owned())));
     }
     if let Ok(n) = v.extract::<f64>() {
+        // A numpy float32/float16 keeps its short decimal, as in the data.
+        let n = crate::csv_text::shortest(n, crate::csv_text::numpy_float_width(v));
         return Ok(Some(Value::Number(n)));
     }
     Ok(None)
