@@ -71,6 +71,8 @@ orders = [{"id": 1, "total": 120.5}, {"id": 2, "total": 75.0}]
 )
 ```
 
+The examples below reuse `users`, `orders` and the imports above.
+
 Used as a context manager, `FastExcel` saves when the block ends and writes
 nothing if the block raises:
 
@@ -105,7 +107,14 @@ That is how a web handler returns a file without touching the disk. See
 
 ## Functions instead of the builder
 
-The builder calls these underneath, and they take the same options:
+The builder calls these underneath. `write_worksheet` and `write_worksheets`
+take the `.sheet()` and `.format()` options plus the workbook ones (`password`,
+`autofit`, `compression_level`, `properties`, `protection`, `defined_names`,
+`vba_project`) as keywords, freeze panes as `freeze_row`/`freeze_col`
+(`write_worksheet`) or `freeze_panes` (`write_worksheets`), and always write
+xlsx. `output_format`, `bom`, `header` and
+`sanitize_formulas` are `FastExcel` options (`write_csv` takes the last three);
+see the [cheat sheet](cheat-sheet.md) for the full list.
 
 ```python
 from rustpy_xlsxwriter import write_csv, write_worksheet, write_worksheets
