@@ -263,9 +263,26 @@ fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>
         })?;
         finite(v, key)
     };
+    let range = || -> PyResult<(f64, f64)> {
+        let (min, max) = (num("min")?, num("max")?);
+        // As in data validation: no value is between, so the rule would
+        // match nothing or everything.
+        if min > max {
+            return Err(value_err(format!(
+                "conditional_formats: 'min' ({min}) of a 'cell' rule is above 'max' ({max})"
+            )));
+        }
+        Ok((min, max))
+    };
     Ok(match cmp {
-        Cmp::Between => ConditionalFormatCellRule::Between(num("min")?, num("max")?),
-        Cmp::NotBetween => ConditionalFormatCellRule::NotBetween(num("min")?, num("max")?),
+        Cmp::Between => {
+            let (min, max) = range()?;
+            ConditionalFormatCellRule::Between(min, max)
+        }
+        Cmp::NotBetween => {
+            let (min, max) = range()?;
+            ConditionalFormatCellRule::NotBetween(min, max)
+        }
         Cmp::EqualTo => ConditionalFormatCellRule::EqualTo(num("value")?),
         Cmp::NotEqualTo => ConditionalFormatCellRule::NotEqualTo(num("value")?),
         Cmp::GreaterThan => ConditionalFormatCellRule::GreaterThan(num("value")?),
