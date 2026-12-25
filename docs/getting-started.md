@@ -35,11 +35,14 @@ row. Numbers, booleans, dates and `None` keep their types in Excel.
 
 - a list of dicts, or any iterable of them, including a generator, which is
   read lazily so a million rows never sit in memory at once;
-- a pandas or polars `DataFrame`, read through Arrow without copying;
+- a pandas or polars `DataFrame`, read through Arrow (numeric columns in
+  place; a pandas `object` column is converted first, which copies it);
 - a pyarrow `Table` or anything exposing the Arrow C stream interface.
 
 A single dict, a `str` or `bytes` raises `TypeError` rather than being read as
-a sequence of keys or characters: wrap one row as `[row]`.
+a sequence of keys or characters: wrap one row as `[row]`. So does a pyarrow
+`Array` or `ChunkedArray`, which is one column: pass a `Table` or
+`RecordBatch`.
 
 ```python
 import pandas as pd
@@ -118,13 +121,21 @@ That is how a web handler returns a file without touching the disk. See
     - `FastExcel` takes any object with a `write(bytes)` method, not only
       `io.BytesIO` or an open file.
     - A raw file object (`io.RawIOBase`) that takes fewer bytes than offered
-      is handed the rest. Any other writer is called once per chunk and must
+      is handed the rest. One that reports more bytes than it was given, or
+      returns a bool, raises `OSError`; one that returns `None` (it would
+      block) raises `BlockingIOError` with `characters_written` set. Any other
+      writer is called once per chunk and must
       take all of it, as `io.BufferedIOBase` requires.
     - A file opened in text mode (`"w"`), or an `io.StringIO`, raises
       `TypeError` for xlsx and CSV alike: open it with `"wb"`.
-    - A CSV save into a buffer that failed part-way cannot be retried into the
-      same buffer, which already holds part of the file: `save()` raises
-      `RuntimeError`. Build a new `FastExcel`, or save to a fresh buffer.
+    - A second `save()` into the same buffer raises `RuntimeError`, after a
+      successful save as well and for xlsx too, since it would append a second
+      copy. Build a new `FastExcel`, or save to a fresh buffer.
+    - A CSV save into a buffer that failed part-way cannot be retried. A failed
+      xlsx save can, after a data error, say, since nothing reached the
+      buffer. One where the buffer's own `write()` raised `OSError` cannot,
+      as the buffer may hold part of the file, and neither can one whose data
+      was a generator or Arrow stream, since it has been read.
 
 ## Functions instead of the builder
 
@@ -189,11 +200,13 @@ write_worksheet(users, "out.xlsx", page_setup={"landscap": True})
 At run time the same typo raises `ValueError`, since an unknown key is never
 silently ignored. So does a value of the wrong type, including `True` or
 `False` (or a numpy `bool_`) where a number goes, as in
-`page_setup={"scale": True}`: a bool is not a number. That holds for every
-dict option and for `header_row`, `freeze_row`/`freeze_col`, `freeze_panes`,
-`column_width(s)`, `row_heights`, `row_formats` keys, merge coordinates and
-`compression_level`. A positional `column_widths` list and the numeric
-`Format` setters, such as `set_font_size(True)`, raise `TypeError` instead.
+`page_setup={"scale": True}`: a bool is not a number, and the message says
+so (`'scale' has the wrong type: expected a number, not True`). That holds for
+every dict option and for `header_row`, `freeze_row`/`freeze_col`,
+`freeze_panes`, `column_width(s)`, `row_heights`, `row_formats` keys, merge
+coordinates and `compression_level`. The numeric `Format` setters, such as
+`set_font_size(True)`, raise `TypeError` instead. Where a flag goes, a numpy
+`bool_` is accepted: `table=np.True_`.
 
 The stubs accept any mapping or sequence for an option. At run time a
 dict-valued option must be a `dict`, and a positional one a `list` or `tuple`.

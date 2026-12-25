@@ -95,7 +95,7 @@ impl CsvSink {
         // created by this write.
         let created = std::fs::metadata(path).is_err();
         Ok(OpenFile::Direct {
-            file: std::fs::File::create(path).map_err(io_err)?,
+            file: std::fs::File::create(path).map_err(|e| crate::atomic_file::path_err(e, path))?,
             created,
         })
     }
@@ -103,6 +103,9 @@ impl CsvSink {
     /// Pass `output` on. Needs no GIL: a file object's `write` takes it for
     /// the call only.
     fn send(&mut self, output: &[u8]) -> PyResult<()> {
+        // Once a chunk, so Ctrl-C stops a long write; the temporary goes
+        // with the error and the old file stays.
+        Python::attach(|py| py.check_signals())?;
         match self {
             CsvSink::Path { path, open } => {
                 let f = match open {
@@ -184,7 +187,9 @@ impl CsvSink {
         self.write_out(output)?;
         if let CsvSink::Path { path, open } = self {
             match open.take() {
-                Some(OpenFile::Temp(temp)) => temp.place(path).map_err(io_err)?,
+                Some(OpenFile::Temp(temp)) => temp
+                    .place(path)
+                    .map_err(|e| crate::atomic_file::path_err(e, path))?,
                 other => *open = other,
             }
         }
@@ -270,7 +275,7 @@ fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyR
 fn unknown_column(row: &Bound<'_, pyo3::types::PyDict>, headers: &[String], index: usize) -> PyErr {
     for key in row.keys().iter() {
         let Ok(name) = key.extract::<String>() else {
-            return PyErr::new::<pyo3::exceptions::PyTypeError, _>("Record keys must be strings");
+            return crate::errors::key_not_str(index, &key);
         };
         if !headers.contains(&name) {
             return value_err(format!(
@@ -320,11 +325,12 @@ pub fn write_csv(
     delimiter: Option<String>,
     sanitize_formulas: bool,
     bom: bool,
-    columns: Option<Vec<String>>,
+    columns: Option<Bound<'_, PyAny>>,
     header: bool,
     na_rep: Option<String>,
     inf_value: Option<String>,
 ) -> PyResult<()> {
+    let columns = crate::columns::extract_names(columns.as_ref(), "columns")?;
     let delim = delimiter.unwrap_or_else(|| ",".to_string());
     let delim_bytes = delim.as_bytes();
     if delim_bytes.len() != 1 {
@@ -556,25 +562,22 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
+        crate::arrow_ffi::refuse_arrow_array(bound)?;
         crate::data_types::refuse_non_rows(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;
         for (index, row_res) in rows.enumerate() {
             let row_obj = row_res?;
-            let row_dict = row_obj.cast::<pyo3::types::PyDict>().map_err(|_| {
-                PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                    "Items in records must be dictionaries",
-                )
-            })?;
+            let row_dict = row_obj
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|_| crate::errors::not_a_dict(index, &row_obj))?;
 
             if !headers_written {
                 let mut keys: Vec<String> = Vec::new();
                 for key in row_dict.keys().iter() {
-                    let key = key.cast_into::<pyo3::types::PyString>().map_err(|_| {
-                        PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                            "Record keys must be strings",
-                        )
-                    })?;
+                    let key = key
+                        .cast_into::<pyo3::types::PyString>()
+                        .map_err(|e| crate::errors::key_not_str(index, &e.into_inner()))?;
                     keys.push(key.to_str()?.to_owned());
                     header_keys.push(key.unbind());
                 }
@@ -598,7 +601,8 @@ fn write_csv_rows(
             let row_start = output.len();
             let fast = selection.is_none() && row_dict.len() == headers.len() && {
                 let mut ok = true;
-                for (col, (key, value)) in row_dict.iter().enumerate() {
+                let mut items = crate::value_cascade::RecordItems::new(row_dict, index);
+                while let Some((col, key, value)) = items.next()? {
                     if !header_keys.get(col).is_some_and(|k| k.is(&key)) {
                         ok = false;
                         break;

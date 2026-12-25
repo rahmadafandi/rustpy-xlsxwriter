@@ -8,7 +8,7 @@
 //! handler has: a logo already in memory with no file to point at.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict, PyList};
+use pyo3::types::{PyAnyMethods, PyDict, PyList, PyTuple};
 use rust_xlsxwriter::{Image, Worksheet};
 
 use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
@@ -271,14 +271,19 @@ impl Cell<'_, '_> {
         // As `apply_column_widths` reads them: a per-column width over the
         // uniform one, and an invalid width skipped.
         let valid = |w: &f64| w.is_finite() && *w >= 0.0;
+        // `apply_column_widths` has run already and refused a bad type.
         let given = match self.column_widths {
-            Some(spec) => match spec.cast::<PyDict>() {
-                Ok(dict) => dict.get_item(name)?,
-                Err(_) => spec.cast::<PyList>().ok().and_then(|l| l.get_item(i).ok()),
-            },
-            None => None,
+            Some(spec) if spec.cast::<PyDict>().is_ok() => spec.get_item(name).ok(),
+            Some(spec) if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() => {
+                spec.get_item(i).ok()
+            }
+            _ => None,
         };
-        let given = given.map(|w| w.extract::<f64>()).transpose()?.filter(valid);
+        let given = given
+            .filter(|w| !w.is_none())
+            .map(|w| w.extract::<f64>())
+            .transpose()?
+            .filter(valid);
         let given = given.or(self.column_width.filter(valid));
         Ok(
             match given.map(|w| w.min(crate::column_widths::MAX_COLUMN_WIDTH)) {

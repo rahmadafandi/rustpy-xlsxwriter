@@ -217,29 +217,46 @@ def test_autofilter_over_table_with_buttons_off_says_to_drop_autofilter():
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"notes": {1: "x"}},
-        {"notes": {"a": {"text": "x", "visible": "y"}}},
-        {"note_columns": {1: "a"}},
-        {"sparklines": {1: {"from": "a", "to": "b"}}},
-        {"sparklines": {"a": {"from": "a", "to": "b", "markers": "y"}}},
-        {"charts": [{"type": "line", "series": ["a"], "title": 5}]},
-        {"textboxes": [{"text": 5}]},
-        {"images": [{"data": b"x", "alt_text": 5}]},
-        {"images": {"path": "p.png"}},
-        {"table": {"name": 5}},
-        {"header_row": -1},
-        {"freeze_row": 2_000_000},
-        {"conditional_formats": {"a": {"type": "formula", "value": "=SUM(A1"}}},
-        {"conditional_formats": {"a": {"type": "icon_set", "icons": "3_arrows", "thresholds": 5}}},
-        {"data_validations": {"a": {"type": "custom", "formula": "=LEN(A2"}}},
+        ({"notes": {1: "x"}}, "notes: keys must be strings"),
+        ({"notes": {"a": {"text": "x", "visible": "y"}}}, r"notes\['a'\]: 'visible'"),
+        ({"note_columns": {1: "a"}}, "note_columns: keys must be strings"),
+        ({"sparklines": {1: {"from": "a", "to": "b"}}}, "sparklines: keys must be strings"),
+        (
+            {"sparklines": {"a": {"from": "a", "to": "b", "markers": "y"}}},
+            r"sparklines\['a'\]: 'markers'",
+        ),
+        ({"charts": [{"type": "line", "series": ["a"], "title": 5}]}, r"charts\[0\]: 'title'"),
+        ({"textboxes": [{"text": 5}]}, r"textboxes\[0\]: 'text'"),
+        (
+            {"images": [{"data": PNG, "row": 1, "col": 0, "alt_text": 5}]},
+            r"images\[0\]: 'alt_text'",
+        ),
+        ({"images": {"path": "p.png"}}, "images must be a list"),
+        ({"table": {"name": 5}}, "table: 'name'"),
+        ({"header_row": -1}, "'header_row' is out of range"),
+        ({"freeze_row": 2_000_000}, "past Excel's last row"),
+        (
+            {"conditional_formats": {"a": {"type": "formula", "value": "=SUM(A1"}}},
+            "conditional_formats: the formula looks malformed",
+        ),
+        (
+            {
+                "conditional_formats": {
+                    "a": {"type": "icon_set", "icons": "3_arrows", "thresholds": 5}
+                }
+            },
+            "conditional_formats: 'thresholds'",
+        ),
+        (
+            {"data_validations": {"a": {"type": "custom", "formula": "=LEN(A2"}}},
+            "data_validations: the formula looks malformed",
+        ),
     ],
 )
-def test_round8_bad_options_raise_value_error(kwargs):
-    import io
-
-    with pytest.raises(ValueError):
+def test_round8_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
 
 
@@ -266,18 +283,18 @@ def test_an_aware_property_past_the_calendar_raises_value_error():
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"charts": [{"type": "line", "series": {"values": "a"}}]},
-        {"charts": [{"type": "line", "series": ["a"], "style": 300}]},
-        {"images": [{"path": b"x.png"}]},
-        {"table": {"name": "A1"}},
-        {"table": {"name": ""}},
-        {"conditional_formats": {"a": {"type": "top", "value": 0}}},
+        ({"charts": [{"type": "line", "series": {"values": "a"}}]}, "'series' must be a list"),
+        ({"charts": [{"type": "line", "series": ["a"], "style": 300}]}, "'style' must be 1 to 48"),
+        ({"images": [{"path": b"x.png"}]}, "'path' must be a str or os.PathLike"),
+        ({"table": {"name": "A1"}}, "table: 'name' \"A1\" is invalid"),
+        ({"table": {"name": ""}}, "table: 'name' is empty"),
+        ({"conditional_formats": {"a": {"type": "top", "value": 0}}}, "value must be 1 to 1000"),
     ],
 )
-def test_round9_bad_options_raise_value_error(kwargs):
-    with pytest.raises(ValueError):
+def test_round9_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1}], io.BytesIO(), **kwargs)
 
 
@@ -331,21 +348,23 @@ def test_a_polars_datetime_past_chrono_raises_value_error():
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "kwargs, match",
     [
-        {"compression_level": 2**70},
-        {
-            "conditional_formats": {
-                "a": {"type": "text", "criteria": "contains", "value": "z" * 300}
-            }
-        },
-        {"sheet_view": {"tab_color": "nope"}},
-        {"freeze_row": 2_000_000},
-        {"totals_row": {"a": "sum"}, "totals_label": "Total"},
+        ({"compression_level": 2**70}, "compression_level must be between 1 and 9"),
+        (
+            {
+                "conditional_formats": {
+                    "a": {"type": "text", "criteria": "contains", "value": "z" * 300}
+                }
+            },
+            "past the 255 Excel allows",
+        ),
+        ({"sheet_view": {"tab_color": "nope"}}, "sheet_view: 'tab_color'"),
+        ({"totals_row": {"a": "sum"}, "totals_label": "Total"}, "totals_label would overwrite"),
     ],
 )
-def test_round10_bad_options_raise_value_error(kwargs):
-    with pytest.raises(ValueError):
+def test_round10_bad_options_raise_value_error(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         write_worksheet([{"a": 1, "b": 2}], io.BytesIO(), **kwargs)
 
 

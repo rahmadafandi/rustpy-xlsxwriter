@@ -68,7 +68,8 @@ handled for you: the "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
 
 ??? note "What is validated"
 
-    Unbalanced parentheses or quotes and an empty formula raise at write time,
+    Unbalanced parentheses, quotes or braces, an unclosed `[` and an empty
+    formula raise at write time,
     naming the column and echoing the formula. Function names are not
     checked: `LAMBDA` and `LET` bind their own, workbooks carry user-defined
     functions, and Excel keeps adding to the list, so a whitelist would reject
@@ -80,7 +81,9 @@ handled for you: the "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
     formula option: `formula_columns`, the conditional format formulas
     (`icon_set` formula thresholds included) and the data validation formulas
     take `{row}` and `{first}`, and `totals_row` takes `{col}`, `{first}` and
-    `{last}`. A placeholder or brace inside a double-quoted string such as
+    `{last}`. A [`cells`](formatting.md#single-cells) formula and a defined
+    name take none, so a `{row}` there raises too rather than reaching the
+    file as written. A placeholder or brace inside a double-quoted string such as
     `"{row}"`, a single-quoted sheet name such as `'{row} data'!A1`, a
     structured reference such as `Table1[{col}]`, or an array constant such
     as `{1,2,3}` is left as written.
@@ -115,6 +118,9 @@ actually written:
 - A value starting with `=` is a raw formula, with `{col}` the column letter
   and `{first}`/`{last}` the data range:
   `{"price": "=ROUND(AVERAGE({col}{first}:{col}{last}),2)"}`.
+- On a date column, `min`, `max`, `sum` and `average` keep the date format;
+  `count`, `product` and `stdev` are shown as General, since a count of dates
+  is not a date.
 - `totals_format` styles the row. `row_formats` cannot reach it, since its
   index depends on how much data there was.
 - The row is skipped when there are no data rows, since the range would be
@@ -155,7 +161,9 @@ A name stands in for a range or a formula anywhere a formula can use one, so
 sheet; `"Sheet!name"` scopes it to that sheet. A name Excel would refuse, such
 as one starting with a digit or holding a space, raises `ValueError` before
 the file is written, as do an empty or unbalanced formula and a
-`"Sheet!name"` whose sheet the workbook does not have. Defined names are workbook-wide, so with the builder they
+`"Sheet!name"` whose sheet the workbook does not have. Excel matches names
+ignoring case, so `"Foo"` and `"FOO"` in one scope raise too, as does a
+defined name that is also a [table name](tables.md). Defined names are workbook-wide, so with the builder they
 go to the `FastExcel(...)` constructor.
 
 ## Hyperlinks
@@ -182,7 +190,7 @@ write_worksheet(rows, "links.xlsx", url_columns={"link": "item"})  # shows "Lapt
 
 ??? note "Display text edge cases"
 
-    An unknown display column warns and falls back to showing the URL, so a
+    An unknown display column warns, naming the sheet, and falls back to showing the URL, so a
     typo costs a label rather than the export. Only a text value is a label:
     a missing one (`None`, `NaN`, `pd.NA`) or a number shows the URL, the same
     for a list of dicts and a DataFrame.

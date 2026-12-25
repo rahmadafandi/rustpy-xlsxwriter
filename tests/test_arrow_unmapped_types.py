@@ -413,10 +413,11 @@ def test_a_datetime64_far_past_9999_is_refused_not_wrapped(tmp_path, unit):
     """Year 586578 overflows the cast to microseconds and used to wrap round
     to a date in 2023."""
     far = np.datetime64(586578 - 1970, "Y").astype(f"datetime64[{unit}]")
-    for write in (write_worksheet, write_csv):
-        with pytest.raises(ValueError, match="outside the years 1 to 9999"):
-            write([{"a": far}], io.BytesIO())
-    with pytest.raises(ValueError, match="outside Excel's date range"):
+    with pytest.raises(ValueError, match="outside Excel's calendar"):
+        write_worksheet([{"a": far}], io.BytesIO())
+    with pytest.raises(ValueError, match="outside the years 1 to 9999"):
+        write_csv([{"a": far}], io.BytesIO())
+    with pytest.raises(ValueError, match="outside Excel's calendar"):
         write_worksheet([{"a": 1}], str(tmp_path / "c.xlsx"), cells={"C1": far})
 
 

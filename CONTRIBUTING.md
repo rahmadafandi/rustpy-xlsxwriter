@@ -13,7 +13,7 @@ git clone https://github.com/rahmadafandi/rustpy-xlsxwriter.git
 cd rustpy-xlsxwriter
 python -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"   # builds the extension, plus test, lint and docs tools
+pip install -e ".[dev]"   # builds the extension, plus test, lint (ruff, mypy) and docs tools
 ```
 
 After changing Rust code, rebuild the extension with `make develop` (debug,
@@ -25,17 +25,16 @@ anything).
 | Command | What it runs |
 |---|---|
 | `make test` | `pytest tests/` |
-| `make lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`, `cargo clippy -D warnings` |
-| `make format` | the same tools, fixing what they can |
+| `make lint` | `ruff check`, `ruff format --check`, `mypy --strict` on the package and `tests/typecheck/usage.py`, `cargo fmt --check`, `cargo clippy -D warnings` |
+| `make format` | ruff and rustfmt, fixing what they can |
 | `make docs` | `mkdocs serve`, the docs site on `localhost:8000` |
 | `make bench` | the regression benchmarks in `benchmarks/test_benchmark.py` |
 | `make bench-save` / `make bench-compare` | save a baseline, then compare against it; fails on a 10% slower median |
 | `make bench-xlsxwriter` | `benchmarks/benchmark.py`, the rustpy vs xlsxwriter numbers in the README |
 
-CI runs `make test` (on Linux, Windows and free-threaded 3.14t), the linters,
-`mypy --strict` on the package and `tests/typecheck/usage.py`, and every script
-in `examples/` on each pull request, and builds the docs with
-`mkdocs build --strict`, so run them before you push. The tests in
+CI runs `make test` (on Linux, Windows and free-threaded 3.15t), everything
+in `make lint`, and every script in `examples/` on each pull request, and
+builds the docs with `mkdocs build --strict`, so run them before you push. The tests in
 `test_formula_recalc.py` need LibreOffice (`soffice`); CI installs it, locally
 they are skipped without it.
 
@@ -95,8 +94,10 @@ docs/                   mkdocs site
 2. Merge a "Release x.y.z" pull request.
 3. Tag the merge commit `x.y.z` and push the tag. CI builds every wheel and
    publishes to PyPI once all of them pass, then creates the GitHub release
-   with notes generated from the merged pull requests. Label pull requests
-   (`feature`, `fix`, `performance`, `documentation`) so the notes group them.
+   with notes generated from the merged pull requests, grouped by label
+   (`.github/release.yml`). Give each pull request one label before merging:
+   `feature`, `fix`, `performance` or `documentation`; an unlabelled one is
+   listed under Maintenance.
 4. If the release run partly fails, use **Re-run failed jobs**, never
    **Re-run all jobs**. Re-running only the failed jobs keeps the wheels
    already built, so a retried publish skips the files PyPI already has. A

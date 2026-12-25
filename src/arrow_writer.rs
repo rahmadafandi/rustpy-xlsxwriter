@@ -1089,16 +1089,8 @@ pub fn set_datetime_column_formats(
     plain: &crate::format::RowPalette,
 ) -> PyResult<()> {
     for (col_idx, field) in batch.schema().fields().iter().enumerate() {
-        // A dictionary column (a pandas categorical of dates) is written
-        // as its values, so its format follows the value type too.
-        let dt = match field.data_type() {
-            DataType::Dictionary(_, value) => value.as_ref(),
-            dt => dt,
-        };
-        if matches!(
-            dt,
-            DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _)
-        ) {
+        // The same test the date guard uses, so the two cannot drift.
+        if crate::worksheet::is_date_type(field.data_type()) {
             // Bold for an `index_columns` column, so a totals cell keeps both.
             worksheet
                 .set_column_format(col_idx as u16, &plain.for_col(col_idx).datetime)

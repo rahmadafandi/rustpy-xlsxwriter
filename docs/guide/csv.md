@@ -18,7 +18,7 @@ The examples below reuse `rows` and the imports above.
 
 The same inputs as for Excel work here: records, generators, DataFrames and
 Arrow tables; DataFrames go through Arrow. A CSV or TSV file holds a single
-sheet, so a second `.sheet()` call raises `ValueError`.
+sheet, so a second sheet raises `ValueError` at `save()`.
 
 ## Choosing the format
 
@@ -118,9 +118,11 @@ target is ignored, and the builder says so.
       rather than `0.10000000149011612`. In xlsx it is stored as that short
       decimal too, from a DataFrame column or a numpy scalar in a record.
     - An Arrow `date64` value that falls on a whole day is written as a date.
-    - `columns=[]`, or data that has no columns, raises `ValueError`, since
-      there would be nothing to write, for xlsx as well. An empty list of
-      records writes an empty file, or just the header with `columns=[...]`.
+    - Data that has no columns, such as an empty `DataFrame`, raises
+      `ValueError`, since there would be nothing to write; in xlsx it writes
+      an empty sheet. `columns=[]` raises `ValueError` in both formats. An
+      empty list of records writes an empty file, or just the header with
+      `columns=[...]`.
 
 ## Large files
 
@@ -147,9 +149,11 @@ through Arrow runs with the GIL released, so several exports in threads run
 in parallel.
 
 The rows go to a temporary file beside the target, flushed to disk and renamed
-onto it when the write finishes. If the write fails part-way, whatever was at
-the path before is still there, and a reader never sees half a file. The
-target keeps its permissions.
+onto it when the write finishes, and the directory is synced too. If the write
+fails part-way, or is stopped with Ctrl-C, whatever was at the path before is
+still there, and a reader never sees half a file. The target keeps its
+permissions, and a symlink to a regular file stays a link: the file it points
+to is replaced, beside itself.
 
 ??? note "Targets written in place"
 
@@ -158,7 +162,6 @@ target keeps its permissions.
 
     | Target | Why not renamed |
     |---|---|
-    | a symlink | a rename would overwrite it instead of following it |
     | a hard-linked file | the other links would keep the old content |
     | a file you may not write | it should raise rather than be replaced |
     | a file owned by another user or group | it would become yours |
@@ -168,5 +171,5 @@ target keeps its permissions.
     For these, a failure part-way empties a regular file, since a truncated
     CSV reads as a complete export with fewer rows, and leaves a FIFO or
     device alone: the error is raised, and rows already sent are not sent a
-    second time. The name itself is never removed, so a symlink stays a
-    symlink and another user's file stays theirs.
+    second time. The name itself is never removed, so another user's file
+    stays theirs.

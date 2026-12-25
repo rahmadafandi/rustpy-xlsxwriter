@@ -6,19 +6,14 @@ downgrade, or a regression upstream, shows up here first.
 
 import io
 import re
-import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import Format, write_worksheet
 
 ROWS = [{"a": "x"}, {"a": "total"}]
-
-
-def _xml(buf, part="xl/worksheets/sheet1.xml"):
-    buf.seek(0)
-    return zipfile.ZipFile(buf).read(part).decode()
 
 
 @pytest.mark.parametrize(
@@ -31,7 +26,7 @@ def test_options_on_the_last_row_write_it_once(option):
     options, and Excel reports two rows with one number as a corrupt file."""
     buf = io.BytesIO()
     write_worksheet(ROWS, buf, **option)
-    assert len(re.findall(r'<row r="3"[ >/]', _xml(buf))) == 1
+    assert len(re.findall(r'<row r="3"[ >/]', sheet_xml(buf))) == 1
 
 
 @pytest.mark.parametrize("dedupe", [False, True], ids=["inline", "shared"])
@@ -49,7 +44,7 @@ def test_text_that_looks_like_rich_string_xml_is_kept_as_text(dedupe):
 def test_two_digit_text_year_uses_the_schema_attribute_name():
     buf = io.BytesIO()
     write_worksheet([{"y": "99"}], buf, ignore_errors={"y": "two_digit_text_year"})
-    xml = _xml(buf)
+    xml = sheet_xml(buf)
     assert 'twoDigitTextYear="1"' in xml
     assert "TwoDigitTextYear" not in xml
 
@@ -65,6 +60,6 @@ def test_reverse_and_icons_only_reach_the_newer_icon_sets(icons):
             "s": {"type": "icon_set", "icons": icons, "reverse": True, "icons_only": True}
         },
     )
-    tag = re.search(r"<x14:iconSet [^>]*>", _xml(buf)).group(0)
+    tag = re.search(r"<x14:iconSet [^>]*>", sheet_xml(buf)).group(0)
     assert 'showValue="0"' in tag
     assert 'reverse="1"' in tag

@@ -357,8 +357,9 @@ jobs:
     needs: [version]
     # Every other job only proves the extension compiles. This one is the only
     # place the tests, the linters and the examples actually run. The tests
-    # run on the oldest and newest supported Python, on Windows and on the
-    # free-threaded build; the rest runs once, on the `lint` leg.
+    # run on the oldest (3.10) and newest (3.15) supported Python, on Windows
+    # and on the newest free-threaded build; the rest runs once, on the
+    # `lint` leg.
     name: test (${{ matrix.python }}${{ matrix.os == 'windows-latest' && ', windows' || '' }})
     strategy:
       fail-fast: false
@@ -367,12 +368,12 @@ jobs:
           - os: ubuntu-latest
             python: '3.10'
           - os: ubuntu-latest
-            python: '3.14'
+            python: '3.15'
             lint: true
           - os: windows-latest
-            python: '3.14'
+            python: '3.15'
           - os: ubuntu-latest
-            python: '3.14t'
+            python: '3.15t'
             freethreaded: true
     runs-on: ${{ matrix.os }}
     steps:
@@ -388,8 +389,9 @@ jobs:
       - name: Install
         if: ${{ !matrix.freethreaded }}
         # Builds the extension through the maturin backend and pulls the
-        # DataFrame backends the Arrow paths are exercised against.
-        run: pip install -e ".[tests]"
+        # DataFrame backends the Arrow paths are exercised against. The lint
+        # leg adds ruff and mypy, so the in-suite mypy test runs there.
+        run: pip install -e ".[tests${{ matrix.lint && ',lint' || '' }}]"
       - name: Install (free-threaded)
         if: matrix.freethreaded
         # Polars has no free-threaded wheel yet; if it still fails to install,
@@ -429,15 +431,8 @@ jobs:
       - name: Ruff
         if: matrix.lint
         run: |
-          pip install ruff==0.17.8
           ruff check .
           ruff format --check .
-      - name: Mypy
-        if: matrix.lint
-        # Type-checks a usage sample against the shipped stubs.
-        run: |
-          pip install mypy==2.5.0
-          mypy --strict rustpy_xlsxwriter tests/typecheck/usage.py
       - name: Examples
         if: matrix.lint
         # Run every example so one cannot rot against an API change.
@@ -553,7 +548,8 @@ jobs:
       - name: Publish to PyPI
         # Trusted Publishing can replace the token once it is configured on
         # PyPI for this workflow (the job already has id-token: write).
-        run: uv publish 'wheels-*/*'
+        # --check-url skips files PyPI already has, so a rerun can finish.
+        run: uv publish --check-url https://pypi.org/simple/ 'wheels-*/*'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
       - name: Create GitHub release

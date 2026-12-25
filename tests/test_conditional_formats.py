@@ -12,10 +12,10 @@ in the file.
 """
 
 import io
-import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
 
@@ -476,11 +476,6 @@ def _more_rules(buf):
     return [(str(rng.sqref), rule) for rng in ws.conditional_formatting for rule in rng.rules]
 
 
-def _xml(buf):
-    buf.seek(0)
-    return zipfile.ZipFile(buf).read("xl/worksheets/sheet1.xml").decode()
-
-
 # --- icon sets --------------------------------------------------------------
 
 
@@ -621,7 +616,7 @@ def test_an_unknown_date_criteria_is_refused():
 
 
 def test_data_bar_styling():
-    xml = _xml(
+    xml = sheet_xml(
         _write(
             {
                 "score": {
@@ -648,9 +643,9 @@ def test_data_bar_styling():
 
 
 def test_data_bar_border_off_and_classic():
-    xml = _xml(_write({"score": {"type": "data_bar", "border": False}}))
+    xml = sheet_xml(_write({"score": {"type": "data_bar", "border": False}}))
     assert 'border="1"' not in xml
-    classic = _xml(_write({"score": {"type": "data_bar", "classic": True}}))
+    classic = sheet_xml(_write({"score": {"type": "data_bar", "classic": True}}))
     assert "x14:dataBar" not in classic
 
 

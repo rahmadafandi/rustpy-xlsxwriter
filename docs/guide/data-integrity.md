@@ -47,6 +47,12 @@ FastExcel("out.xlsx").sheet("S", [{"a": 1}, {"a": 2, "b": 3}]).save()
 Normalise the records first, or hand over a DataFrame, which carries its own
 schema.
 
+An item that is not a dict raises `TypeError` naming it, for CSV and xlsx
+alike (`record 1: items in records must be dictionaries, not int`), and a
+record that changes size while it is written raises `RuntimeError`. In
+`write_worksheets` a value error also names the sheet:
+`sheet 'S2', record 0, key 'b': ...`.
+
 ## Missing values, NaN and infinity
 
 Excel has no cell type for NaN or infinity, so both are written as an empty
@@ -69,6 +75,9 @@ write_csv(data, "missing.csv", na_rep="N/A", inf_value="INF")
 - `inf_value` is separate, since infinity is a value, not a missing one.
   `-inf` takes the same text with a leading `-`, matching Excel's own
   `INF`/`-INF`.
+- In xlsx, an `na_rep` or `inf_value` longer than a cell holds (32,767
+  characters, counting the `-` of `-inf`) raises `ValueError` before anything
+  is written.
 
 ## Whole numbers above 2^53
 
@@ -194,19 +203,22 @@ An Arrow stream that is not a polars or pandas DataFrame, such as a pyarrow
 
 **Dates before 1900** cannot be stored in xlsx: Excel's calendar runs from
 1900-01-01 to 9999-12-31, and a date outside it raises `ValueError` naming the
-value and where it came from. Write such a column as text to keep it. CSV has
-no calendar floor and writes them as they are.
+value and where it came from (`... is outside Excel's calendar (1900-01-01 to
+9999-12-31)`). Write such a column as text to keep it. CSV has no calendar
+floor and writes them as they are; its own limit is the years 0 to 9999, and
+the error says so (`... is outside the years 0 to 9999`). A numpy
+`datetime64` inside a record goes through a Python `datetime`, so there the
+limit is the years 1 to 9999.
 
 ??? note "Fractions of a second"
 
     Excel stores a datetime as a day count with the time as the fraction,
     which holds about a microsecond; its number formats show at most
     milliseconds, so ask for them with `hh:mm:ss.000`. CSV writes `.ffffff`,
-    the way `isoformat()` does, and nanoseconds from an Arrow column as
-    `.fffffffff`. A frame written column by column instead (pyarrow is not
-    installed, or an `object` column mixes types) passes through Python
-    `datetime`s, which hold microseconds, so `.123456789` becomes `.123456`
-    there.
+    the way `isoformat()` does, and nanoseconds as `.fffffffff`: from an
+    Arrow column, from a pandas `Timestamp` (also on the column-by-column
+    path), and from a numpy `datetime64[ns]` in a record when pandas is
+    installed. A plain Python `datetime` holds microseconds only.
 
 ??? note "Years outside 0 to 9999, `Timestamp` and `datetime64`"
 

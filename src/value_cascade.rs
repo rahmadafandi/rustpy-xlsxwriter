@@ -40,6 +40,17 @@ pub trait CellWriter {
     fn loc(&self) -> Loc<'_> {
         Loc::Unknown
     }
+    /// The error for a numpy `datetime64` past what a Python `datetime`
+    /// holds, `value` as text. A sheet names Excel's calendar instead.
+    #[cold]
+    #[inline(never)]
+    fn date_range_err(&self, value: &str) -> PyErr {
+        crate::options::value_err(format!(
+            "{}: {value} is outside the years 1 to 9999 a record's date can hold, so it \
+             cannot be written. Convert the column to text to keep it.",
+            self.loc()
+        ))
+    }
 }
 
 /// `pd.NaT` passes as a `datetime` but has no date to write. It is built as
@@ -86,12 +97,11 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
         }
         "timedelta64" => Err(refuse(w, "a duration", DURATION_ADVICE)),
         "datetime64" => match datetime64_item(value)? {
-            Some(item) => classify_and_write(&item, w).map(Some),
-            None => Err(crate::options::value_err(format!(
-                "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
-                 Convert the column to text to keep it.",
-                w.loc()
-            ))),
+            Some(item) => {
+                let item = nanosecond_timestamp(value).unwrap_or(item);
+                classify_and_write(&item, w).map(Some)
+            }
+            None => Err(w.date_range_err(&value.to_string())),
         },
         // Before the `str()` fallback, which would write its repr.
         _ => {
@@ -99,6 +109,33 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
             Ok(None)
         }
     }
+}
+
+/// A `datetime64[ns]` with nanoseconds past the microsecond, as a pandas
+/// `Timestamp`, which keeps them where a `datetime` cannot; `None` when there
+/// are none, or pandas is not installed, and the `datetime` is exact enough.
+#[cold]
+#[inline(never)]
+fn nanosecond_timestamp<'py>(value: &Bound<'py, PyAny>) -> Option<Bound<'py, PyAny>> {
+    let py = value.py();
+    let dtype = value.getattr(pyo3::intern!(py, "dtype")).ok()?.str().ok()?;
+    if dtype.to_str().ok()? != "datetime64[ns]" {
+        return None;
+    }
+    let ns: i64 = value
+        .call_method1("astype", ("int64",))
+        .ok()?
+        .extract()
+        .ok()?;
+    if ns.rem_euclid(1_000) == 0 {
+        return None;
+    }
+    py.import("pandas")
+        .ok()?
+        .getattr("Timestamp")
+        .ok()?
+        .call1((value,))
+        .ok()
 }
 
 /// A numpy `datetime64` scalar as a `datetime`, or `None` (the Python value)
@@ -109,6 +146,8 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
 /// wraps back into range. Coarsening to years never overflows, except that
 /// numpy has no years-to-unit factor for `ps`, `fs` and `as`; those units
 /// reach only days around 1970, so they skip the check.
+#[cold]
+#[inline(never)]
 pub fn datetime64_item<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
     match value.call_method1("astype", ("datetime64[Y]",)) {
         Ok(year) => {
@@ -425,4 +464,81 @@ pub enum ColType {
 pub fn is_pandas_missing(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     let ty = value.get_type();
     Ok(matches!(&*ty.name()?.to_cow()?, "NAType" | "NaTType"))
+}
+
+/// A position, key and value from [`RecordItems`].
+pub type RecordItem<'py> = (usize, Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+/// A record's items in order with their positions, as
+/// `dict.iter().enumerate()` gives them, but a dict that changes while its
+/// row is written (a value's `__str__` or `__float__` can do that) is a
+/// `RuntimeError`, as Python raises, rather than a panic.
+pub struct RecordItems<'py> {
+    dict: Bound<'py, pyo3::types::PyDict>,
+    record: usize,
+    pos: pyo3::ffi::Py_ssize_t,
+    len: pyo3::ffi::Py_ssize_t,
+    left: pyo3::ffi::Py_ssize_t,
+}
+
+impl<'py> RecordItems<'py> {
+    pub fn new(dict: &Bound<'py, pyo3::types::PyDict>, record: usize) -> Self {
+        let len = dict.len() as pyo3::ffi::Py_ssize_t;
+        RecordItems {
+            dict: dict.clone(),
+            record,
+            pos: 0,
+            len,
+            left: len,
+        }
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> PyResult<Option<RecordItem<'py>>> {
+        let py = self.dict.py();
+        let dict = self.dict.as_ptr();
+        let (pos, len, left) = (&mut self.pos, self.len, self.left);
+        // `PyDict_Next` stays memory-safe on a dict that changes, so the
+        // size is compared once, at the end, not on every cell: that check
+        // cost the records path about 4% of a CSV write.
+        let step = pyo3::sync::critical_section::with_critical_section(self.dict.as_any(), || {
+            let (mut key, mut value) = (std::ptr::null_mut(), std::ptr::null_mut());
+            if unsafe { pyo3::ffi::PyDict_Next(dict, pos, &mut key, &mut value) } == 0 {
+                if unsafe { pyo3::ffi::PyDict_Size(dict) } != len {
+                    return Err("size");
+                }
+                return Ok(None);
+            }
+            // More items than it had: one was added, or, at the same size,
+            // a key was swapped.
+            if left == 0 {
+                let grown = unsafe { pyo3::ffi::PyDict_Size(dict) } != len;
+                return Err(if grown { "size" } else { "keys" });
+            }
+            // Owned before the lock is let go: another thread could drop them.
+            Ok(Some(unsafe {
+                (
+                    Bound::from_borrowed_ptr(py, key),
+                    Bound::from_borrowed_ptr(py, value),
+                )
+            }))
+        });
+        match step {
+            Ok(Some((key, value))) => {
+                self.left -= 1;
+                Ok(Some(((self.len - self.left - 1) as usize, key, value)))
+            }
+            Ok(None) if self.left == 0 => Ok(None),
+            Ok(None) | Err("keys") => Err(self.changed("keys changed")),
+            Err(_) => Err(self.changed("changed size")),
+        }
+    }
+
+    #[cold]
+    fn changed(&self, how: &str) -> PyErr {
+        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+            "record {}: the dict {how} while it was written",
+            self.record
+        ))
+    }
 }

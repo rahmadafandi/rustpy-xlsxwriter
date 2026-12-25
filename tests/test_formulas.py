@@ -11,17 +11,13 @@ import zipfile
 
 import openpyxl
 import pytest
+from conftest import load_sheet
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
 
 
 def _rows(n=3):
     return [{"qty": i, "price": i * 2.0} for i in range(1, n + 1)]
-
-
-def _sheet(path, name=None):
-    wb = openpyxl.load_workbook(path)
-    return wb[name] if name else wb.active
 
 
 def _formula_xml(path, cell):
@@ -38,7 +34,7 @@ def test_appends_a_computed_column(tmp_path):
     path = tmp_path / "calc.xlsx"
     write_worksheet(_rows(3), str(path), formula_columns={"total": "=A{row}*B{row}"})
 
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert [c.value for c in ws[1]] == ["qty", "price", "total"]
     assert ws["C2"].value == "=A2*B2"
     assert ws["C3"].value == "=A3*B3"
@@ -52,7 +48,7 @@ def test_multiple_columns_keep_their_order(tmp_path):
         str(path),
         formula_columns={"total": "=A{row}*B{row}", "half": "=C{row}/2"},
     )
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert [c.value for c in ws[1]] == ["qty", "price", "total", "half"]
     assert ws["C2"].value == "=A2*B2"
     assert ws["D2"].value == "=C2/2"
@@ -61,7 +57,7 @@ def test_multiple_columns_keep_their_order(tmp_path):
 def test_first_placeholder(tmp_path):
     path = tmp_path / "first.xlsx"
     write_worksheet(_rows(3), str(path), formula_columns={"cum": "=SUM(B${first}:B{row})"})
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert ws["C2"].value == "=SUM(B$2:B2)"
     assert ws["C4"].value == "=SUM(B$2:B4)"
 
@@ -95,7 +91,7 @@ def test_formula_columns_shift_with_header_row(tmp_path):
         merge_ranges=[(0, 0, 0, 1, "Banner")],
         formula_columns={"total": "=A{row}*B{row}"},
     )
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert ws["C2"].value == "total"
     assert ws["C3"].value == "=A3*B3"
 
@@ -109,7 +105,7 @@ def test_autofilter_and_totals_cover_the_computed_column(tmp_path):
         autofilter=True,
         totals_row={"total": "sum"},
     )
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert ws.auto_filter.ref == "A1:C4"
     assert ws["C5"].value == "=SUBTOTAL(109,C2:C4)"
 
@@ -133,7 +129,7 @@ def test_autofilter_and_totals_cover_the_computed_column(tmp_path):
 def test_classic_formulas_pass_through_verbatim(tmp_path, formula):
     path = tmp_path / "classic.xlsx"
     write_worksheet(_rows(3), str(path), formula_columns={"f": formula})
-    assert _sheet(path)["C2"].value == formula.replace("{row}", "2")
+    assert load_sheet(path)["C2"].value == formula.replace("{row}", "2")
 
 
 @pytest.mark.parametrize(
@@ -186,7 +182,7 @@ def test_special_characters_are_xml_escaped(tmp_path):
     raw = _formula_xml(path, "C2")
     assert "&lt;" in raw and "&gt;" in raw and "&amp;" in raw
     # openpyxl unescapes it back to the original text.
-    assert _sheet(path)["C2"].value == '=IF(A2<2,"a&b",">c")'
+    assert load_sheet(path)["C2"].value == '=IF(A2<2,"a&b",">c")'
 
 
 def test_unknown_function_is_written_unchanged(tmp_path):
@@ -199,7 +195,7 @@ def test_unknown_function_is_written_unchanged(tmp_path):
     """
     path = tmp_path / "invalid.xlsx"
     write_worksheet(_rows(2), str(path), formula_columns={"f": "=NOTAFUNC(A{row})"})
-    assert _sheet(path)["C2"].value == "=NOTAFUNC(A2)"
+    assert load_sheet(path)["C2"].value == "=NOTAFUNC(A2)"
 
 
 # --- free-form totals -----------------------------------------------------
@@ -212,13 +208,13 @@ def test_totals_row_accepts_a_raw_formula(tmp_path):
         str(path),
         totals_row={"price": "=MAX({col}{first}:{col}{last})"},
     )
-    assert _sheet(path)["B5"].value == "=MAX(B2:B4)"
+    assert load_sheet(path)["B5"].value == "=MAX(B2:B4)"
 
 
 def test_totals_formula_with_leading_spaces_is_stored_trimmed(tmp_path):
     path = tmp_path / "totals.xlsx"
     write_worksheet(_rows(3), str(path), totals_row={"price": "  =MAX({col}{first}:{col}{last})"})
-    assert _sheet(path)["B5"].value == "=MAX(B2:B4)"
+    assert load_sheet(path)["B5"].value == "=MAX(B2:B4)"
 
 
 def test_totals_formula_and_aggregate_mix(tmp_path):
@@ -231,7 +227,7 @@ def test_totals_formula_and_aggregate_mix(tmp_path):
             "price": "=ROUND(AVERAGE({col}{first}:{col}{last}),2)",
         },
     )
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert ws["A5"].value == "=SUM(A2:A4)"
     assert ws["B5"].value == "=ROUND(AVERAGE(B2:B4),2)"
 
@@ -252,7 +248,7 @@ def test_dataframe_paths(tmp_path, frame):
     path = tmp_path / f"{frame}.xlsx"
     write_worksheet(df, str(path), formula_columns={"total": "=A{row}*B{row}"})
 
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert [c.value for c in ws[1]] == ["qty", "price", "total"]
     assert ws["C2"].value == "=A2*B2"
     assert ws["C4"].value == "=A4*B4"
@@ -265,7 +261,7 @@ def test_dataframe_fallback_path(tmp_path):
     path = tmp_path / "fallback.xlsx"
     write_worksheet(df, str(path), formula_columns={"total": "=A{row}*B{row}"})
 
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert [c.value for c in ws[1]] == ["qty", "price", "total"]
     assert ws["C3"].value == "=A3*B3"
 
@@ -274,7 +270,7 @@ def test_generator_input(tmp_path):
     """Streaming input is the reason {last} is unavailable — check it works."""
     path = tmp_path / "gen.xlsx"
     write_worksheet((r for r in _rows(4)), str(path), formula_columns={"total": "=A{row}*B{row}"})
-    ws = _sheet(path)
+    ws = load_sheet(path)
     assert ws["C5"].value == "=A5*B5"
 
 
@@ -302,7 +298,7 @@ def test_fastexcel_builder(tmp_path):
         )
         .save()
     )
-    ws = _sheet(path, "S")
+    ws = load_sheet(path, "S")
     assert ws["C1"].value == "total"
     assert ws["C1"].font.bold
     assert ws["C2"].value == "=A2*B2"

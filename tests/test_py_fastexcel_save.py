@@ -23,8 +23,8 @@ def test_a_failed_csv_save_into_a_buffer_cannot_be_retried():
         excel.save()
 
 
-def test_a_failed_xlsx_save_into_a_buffer_can_be_retried():
-    """An xlsx reaches the buffer only once complete, so a failure leaves it empty."""
+def test_an_xlsx_save_refused_by_validation_can_be_retried():
+    """A bad value fails before the xlsx reaches the buffer, so the buffer is still empty."""
     rows = [{"a": 1j}]
     buf = io.BytesIO()
     excel = FastExcel(buf).sheet("S", rows)

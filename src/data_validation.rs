@@ -14,8 +14,6 @@ use rust_xlsxwriter::{
 use crate::errors::xlsx_err;
 use crate::options::{column_index, comparison, reject_unknown_keys, value_err, Cmp, COMPARISONS};
 
-// Still the path other modules reach it by.
-
 const TYPES: [&str; 6] = [
     "list",
     "whole_number",

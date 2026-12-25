@@ -774,7 +774,7 @@ impl Spec {
         let category_col = self.categories.as_ref().map(find).transpose()?;
         let (sheet, header_row) = (source.sheet, source.header_row);
         let first = header_row + 1;
-        let last = header_row + source.data_rows.max(1);
+        let last = header_row + source.data_rows;
 
         let mut chart = Chart::new(self.kind);
         // A line has no fill, so its colour goes on the line itself.
@@ -907,7 +907,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
     let mut out = Vec::with_capacity(map.len());
     for (key, value) in map.iter() {
         let name = key_str(&key, "chartsheets")?;
-        let at = format!("chartsheets['{name}']");
+        let at = format!("chartsheet '{name}'");
         let chart = value
             .cast::<PyDict>()
             .map_err(|_| value_err(format!("{at}: must be a chart dict")))?
@@ -957,13 +957,13 @@ impl Chartsheet {
     pub fn chart(&self, source: &Source) -> PyResult<Chart> {
         if source.data_rows == 0 {
             return Err(value_err(format!(
-                "chartsheets['{}']: sheet '{}' has no data rows to chart",
+                "chartsheet '{}': sheet '{}' has no data rows to chart",
                 self.name, self.source
             )));
         }
         self.spec.build(source).map_err(|column| {
             value_err(format!(
-                "chartsheets['{}']: no column '{column}' in sheet '{}'",
+                "chartsheet '{}': no column '{column}' in sheet '{}'",
                 self.name, self.source
             ))
         })

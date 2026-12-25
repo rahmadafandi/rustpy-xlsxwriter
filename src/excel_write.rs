@@ -43,6 +43,24 @@ pub struct NumReps<'a> {
 }
 
 impl<'a> NumReps<'a> {
+    /// Refuse `na_rep` or `inf_value` past Excel's cell limit before any row
+    /// is written; `inf_value` counts the `-` negative infinity adds.
+    pub fn check(self) -> PyResult<()> {
+        if let Some(na) = self.na {
+            crate::errors::check_text(na, "na_rep")?;
+        }
+        if let Some(inf) = self.inf {
+            let n = inf.chars().count();
+            if n >= 32_767 {
+                return Err(crate::options::value_err(format!(
+                    "inf_value: a string of {n} characters is past Excel's limit of 32,767 \
+                     per cell once negative infinity adds its '-'. Shorten it."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Text for a missing value, or `""` when none was set.
     ///
     /// Takes `self` by value — the struct is `Copy`, and the borrow must be of
@@ -226,6 +244,7 @@ pub struct UrlCol {
 pub fn resolve_url_columns(
     url_columns: Option<&Bound<'_, PyAny>>,
     headers: &[String],
+    sheet: &str,
     py: Python,
 ) -> PyResult<Vec<UrlCol>> {
     let mut cols = vec![UrlCol::default(); headers.len()];
@@ -242,7 +261,8 @@ pub fn resolve_url_columns(
             })
             .collect::<PyResult<_>>()?
     } else {
-        spec.extract::<Vec<String>>()?
+        crate::columns::extract_names(Some(spec), "url_columns")?
+            .unwrap_or_default()
             .into_iter()
             .map(|name| (name, None))
             .collect()
@@ -250,7 +270,9 @@ pub fn resolve_url_columns(
 
     for (name, text_name) in pairs {
         let Some(idx) = headers.iter().position(|h| h == &name) else {
-            warn(format!("url_columns: unknown column '{name}', skipped"))?;
+            warn(format!(
+                "url_columns on sheet '{sheet}': unknown column '{name}', skipped"
+            ))?;
             continue;
         };
         let text_col = match text_name {
@@ -258,7 +280,8 @@ pub fn resolve_url_columns(
                 Some(ti) => Some(ti),
                 None => {
                     warn(format!(
-                        "url_columns: unknown display-text column '{t}' for '{name}', \
+                        "url_columns on sheet '{sheet}': unknown display-text column '{t}' \
+                         for '{name}', \
                          showing the URL instead"
                     ))?;
                     None

@@ -136,7 +136,8 @@ reads. `chart` must be a dict (typed `ChartBase`); anything else raises
 `TypeError`. `write_worksheets` takes the same as
 `chartsheets={"Overview": {"source": "Sales", "position": 0, ...}}`, where a
 missing `position` puts the tab after the data sheets. A column the source
-lacks, or a source with no data rows, raises `ValueError`.
+lacks, or a source with no data rows, raises `ValueError`, and so does a
+workbook of chartsheets alone, from `save()` or the end of a `with` block.
 
 ## Sparklines
 

@@ -41,7 +41,7 @@ striped rows, and a name formulas can refer to. A dict sets the details:
 
 | Key | Meaning |
 |---|---|
-| `name` | Table name, for formulas such as `=SUM(Sales[amount])` |
+| `name` | Table name, for formulas such as `=SUM(Sales[amount])`; unique in the workbook (ignoring case) and not also a defined name, or `ValueError` before anything is written |
 | `style` | `"medium2"`, `"Medium 2"` and `"Table Style Medium 2"` are the same; `"none"` drops the styling |
 | `banded_rows`, `banded_columns` | Stripes |
 | `first_column`, `last_column` | Highlight the first or last column |
@@ -208,6 +208,8 @@ A `data_bar` takes:
       `min` on a colour scale, `threshold_type` without `thresholds`, a `min`
       or `max` on a `cell` rule whose criteria is not `between` or
       `not_between`, or a `value` on one that is.
+    - A `between` or `not_between` rule whose `min` is above its `max`
+      raises, as in data validation.
     - A NaN or infinite value, or a bool where a number goes, raises.
 
 ## Data validation

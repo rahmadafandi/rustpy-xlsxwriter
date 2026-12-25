@@ -37,9 +37,12 @@ jobs:
 
       # griffe reads the API prose from `rustpy_xlsxwriter.pyi`, where it
       # lives (the compiled functions carry no `__doc__`), so the site builds
-      # without compiling the extension. Keep in step with the `docs` extra.
+      # without compiling the extension, so only the `docs` extra's
+      # requirements are installed, not the package.
       - name: Install the docs toolchain
-        run: pip install "mkdocs>=1.6,<2" mkdocs-material "mkdocstrings[python]" ruff
+        run: |
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['docs']))" > "$RUNNER_TEMP/docs.txt"
+          pip install -r "$RUNNER_TEMP/docs.txt"
 
       - name: Build site
         run: mkdocs build --strict -d site

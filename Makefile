@@ -12,6 +12,7 @@ test:
 lint:
 	ruff check .
 	ruff format --check .
+	mypy --strict rustpy_xlsxwriter tests/typecheck/usage.py
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
 
@@ -36,4 +37,4 @@ bench-xlsxwriter:
 	python benchmarks/benchmark.py
 
 clean:
-	rm -rf target site examples/output .pytest_cache .ruff_cache
+	rm -rf target site dist prof cov.profdata lcov.info examples/output .pytest_cache .ruff_cache .mypy_cache
