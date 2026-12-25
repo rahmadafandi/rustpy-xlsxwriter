@@ -794,9 +794,14 @@ fn write_worksheet_content(
                     .as_ref()
                     .map(|row| {
                         row.cast::<pyo3::types::PyDict>().map_err(|_| {
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                                "Items in records must be dictionaries",
-                            )
+                            let name = row
+                                .get_type()
+                                .name()
+                                .map_or_else(|_| "?".into(), |n| n.to_string());
+                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+                                "record {row_idx}: items in records must be dictionaries, \
+                                 not {name}"
+                            ))
                         })
                     })
                     .transpose()?;
@@ -806,10 +811,13 @@ fn write_worksheet_content(
                     match row_dict {
                         Some(row_dict) => {
                             for key in row_dict.keys().iter() {
-                                let key = key.cast_into::<PyString>().map_err(|_| {
-                                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                                        "Record keys must be strings",
-                                    )
+                                let key = key.cast_into::<PyString>().map_err(|e| {
+                                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+                                        "record {row_idx}: keys must be strings, not {}",
+                                        e.into_inner()
+                                            .repr()
+                                            .map_or_else(|_| "?".into(), |r| r.to_string())
+                                    ))
                                 })?;
                                 keys.push(key.to_str()?.to_owned());
                                 header_keys.push(key.unbind());
@@ -947,9 +955,10 @@ fn write_worksheet_content(
                         pos_to_col[pos]
                     } else {
                         let name = key.cast::<PyString>().map_err(|_| {
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                                "Record keys must be strings",
-                            )
+                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+                                "record {row_idx}: keys must be strings, not {}",
+                                key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
+                            ))
                         })?;
                         let name = name.to_str()?;
                         match header_index.get(name) {
