@@ -43,6 +43,24 @@ pub struct NumReps<'a> {
 }
 
 impl<'a> NumReps<'a> {
+    /// Refuse `na_rep` or `inf_value` past Excel's cell limit before any row
+    /// is written; `inf_value` counts the `-` negative infinity adds.
+    pub fn check(self) -> PyResult<()> {
+        if let Some(na) = self.na {
+            crate::errors::check_text(na, "na_rep")?;
+        }
+        if let Some(inf) = self.inf {
+            let n = inf.chars().count();
+            if n >= 32_767 {
+                return Err(crate::options::value_err(format!(
+                    "inf_value: a string of {n} characters is past Excel's limit of 32,767 \
+                     per cell once negative infinity adds its '-'. Shorten it."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Text for a missing value, or `""` when none was set.
     ///
     /// Takes `self` by value — the struct is `Copy`, and the borrow must be of

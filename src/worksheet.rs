@@ -11,7 +11,7 @@ use crate::errors::{
     aware_column_err, check_column_count, row_limit_err, xlsx_err, LAST_COL, LAST_ROW,
 };
 use crate::errors::{string_err, Loc};
-use crate::excel_write::{write_all_headers, write_num, write_opt, write_url_or_text};
+use crate::excel_write::{write_all_headers, write_num, write_opt, write_url_or_text, NumReps};
 use crate::value_cascade::ColType;
 use crate::value_cascade::{classify_and_write, try_cached, CellWriter};
 use crate::workbook_io::save_workbook;
@@ -1200,6 +1200,43 @@ fn write_worksheet_content(
     Ok((final_headers, data_rows))
 }
 
+/// A list of column names. A str is a sequence of str to a type checker,
+/// so it is refused by name rather than as an unextractable `Vec`.
+fn column_names(v: Option<Bound<'_, PyAny>>, what: &str) -> PyResult<Option<Vec<String>>> {
+    let Some(v) = v.filter(|v| !v.is_none()) else {
+        return Ok(None);
+    };
+    if v.is_instance_of::<PyString>() {
+        return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+            "{what}: a list of column names, not a str"
+        )));
+    }
+    Ok(Some(v.extract()?))
+}
+
+/// Name the sheet in an error about a data value, which names only the
+/// record or column it came from: with several sheets that is not enough to
+/// find it.
+fn in_sheet(py: Python, e: PyErr, sheet: &str) -> PyErr {
+    use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+    let ty = e.get_type(py);
+    // Exact types only: a subclass may not take a message alone.
+    let rebuild = [
+        py.get_type::<PyValueError>(),
+        py.get_type::<PyTypeError>(),
+        py.get_type::<PyRuntimeError>(),
+    ]
+    .iter()
+    .any(|t| t.is(&ty));
+    let msg = crate::options::message(&e);
+    if !rebuild || !(msg.starts_with("record ") || msg.starts_with("column '")) {
+        return e;
+    }
+    let out = PyErr::from_type(ty, format!("sheet '{sheet}', {msg}"));
+    out.set_cause(py, e.cause(py));
+    out
+}
+
 /// Warn about each `index_columns` name that no sheet has, as
 /// `column_formats` warns about its unknown names. The option is
 /// workbook-wide, so a name only one sheet has is not unknown.
@@ -1496,7 +1533,7 @@ pub fn write_worksheets(
     freeze_panes: Option<FreezePanesConfig>,
     float_format: Option<String>,
     datetime_format: Option<String>,
-    index_columns: Option<Vec<String>>,
+    index_columns: Option<Bound<'_, PyAny>>,
     autofit: bool,
     bold_headers: bool,
     column_width: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -1540,6 +1577,12 @@ pub fn write_worksheets(
     chartsheets: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
+    let index_columns = column_names(index_columns, "index_columns")?;
+    NumReps {
+        na: na_rep.as_deref(),
+        inf: inf_value.as_deref(),
+    }
+    .check()?;
     warn_csv_path(py, "write_worksheets", &file_name)?;
     check_xlsm(py, &file_name, vba_project.is_some())?;
     let mut workbook = crate::workbook_io::new_workbook();
@@ -1700,7 +1743,17 @@ pub fn write_worksheets(
 
         let sheet_urls = keyed_get(url_columns.as_ref(), &sheet_name)?;
 
-        let sheet_columns = keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name, "columns")?;
+        let sheet_columns = match keyed_get(columns.as_ref(), &sheet_name)? {
+            Some(v) if v.is_instance_of::<PyString>() => {
+                column_names(Some(v), &format!("columns on sheet '{sheet_name}'"))?
+            }
+            Some(v) => Some(crate::options::extract_as::<Vec<String>>(
+                &v,
+                "columns",
+                &format!("sheet '{sheet_name}'"),
+            )?),
+            None => None,
+        };
         if sheet_columns.as_ref().is_some_and(Vec::is_empty) {
             return Err(crate::options::value_err(format!(
                 "columns on sheet '{sheet_name}': the list is empty, so there is nothing to write"
@@ -1727,7 +1780,8 @@ pub fn write_worksheets(
             sheet_columns.as_ref(),
             buffered,
             py,
-        )?;
+        )
+        .map_err(|e| in_sheet(py, e, &sheet_name))?;
         crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
         if layout.view.is_selected() {
             selected.push(sheet_name.clone());
@@ -1800,7 +1854,7 @@ pub fn write_worksheet(
     freeze_col: Option<Bound<'_, PyAny>>,
     float_format: Option<String>,
     datetime_format: Option<String>,
-    index_columns: Option<Vec<String>>,
+    index_columns: Option<Bound<'_, PyAny>>,
     autofit: bool,
     bold_headers: bool,
     column_width: Option<Bound<'_, PyAny>>,
@@ -1835,7 +1889,7 @@ pub fn write_worksheet(
     buttons: Option<Bound<'_, PyAny>>,
     sparklines: Option<Bound<'_, PyAny>>,
     charts: Option<Bound<'_, PyAny>>,
-    columns: Option<Vec<String>>,
+    columns: Option<Bound<'_, PyAny>>,
     compression_level: Option<Bound<'_, PyAny>>,
     properties: Option<Bound<'_, pyo3::types::PyDict>>,
     protection: Option<Bound<'_, pyo3::types::PyDict>>,
@@ -1843,6 +1897,8 @@ pub fn write_worksheet(
     table: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
+    let index_columns = column_names(index_columns, "index_columns")?;
+    let columns = column_names(columns, "columns")?;
     // Wider than the cell types, so a negative value is a ValueError that
     // names the argument, as `freeze_panes` gives, not a bare OverflowError.
     let freeze_row: Option<u32> = freeze_row
@@ -1860,6 +1916,11 @@ pub fn write_worksheet(
         .transpose()?
         .unwrap_or(0);
     check_header_row(header_row, "header_row")?;
+    NumReps {
+        na: na_rep.as_deref(),
+        inf: inf_value.as_deref(),
+    }
+    .check()?;
     let layout = crate::layout::resolve_layout(
         header_row,
         merge_ranges.as_ref(),
