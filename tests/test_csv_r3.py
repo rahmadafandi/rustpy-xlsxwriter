@@ -162,3 +162,8 @@ def test_raw_writer_short_writes_get_every_byte():
 def test_compression_level_refuses_numpy_bool():
     with pytest.raises(ValueError, match="not the bool True"):
         write_worksheet([{"a": 1}], io.BytesIO(), compression_level=np.True_)
+
+
+def test_columns_as_str_is_refused():
+    with pytest.raises(TypeError, match="^columns: a list of column names, not a str$"):
+        write_csv([{"a": 1}], io.BytesIO(), columns="a")
