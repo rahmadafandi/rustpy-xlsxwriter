@@ -57,3 +57,34 @@ def test_a_nul_in_a_sheet_name_is_named_not_echoed():
     with pytest.raises(ValueError, match="NUL character") as info:
         write_worksheet([{"a": 1}], io.BytesIO(), sheet_name="a\0b")
     assert "\0" not in str(info.value) and "a\\0b" in str(info.value)
+
+
+class TestNamesCheckedUpFront:
+    """Every name is checked before any sheet is written."""
+
+    @staticmethod
+    def _rows(log):
+        log.append("read")
+        yield {"x": 1}
+
+    def test_bad_later_sheet_name(self):
+        log = []
+        with pytest.raises(ValueError, match="Invalid sheet name 'B\\[1\\]'"):
+            write_worksheets([("A", self._rows(log)), ("B[1]", [{"x": 1}])], io.BytesIO())
+        assert log == []
+
+    def test_bad_chartsheet_name(self):
+        log = []
+        with pytest.raises(ValueError, match="Invalid sheet name 'C:1'"):
+            write_worksheets(
+                [("A", self._rows(log))],
+                io.BytesIO(),
+                chartsheets={"C:1": {"type": "column", "series": ["x"], "source": "A"}},
+            )
+        assert log == []
+
+    def test_duplicate_ignoring_case(self):
+        log = []
+        with pytest.raises(RuntimeError, match="'a' has already been used"):
+            write_worksheets([("A", self._rows(log)), ("a", [{"x": 1}])], io.BytesIO())
+        assert log == []

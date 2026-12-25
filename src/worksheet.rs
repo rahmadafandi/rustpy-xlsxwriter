@@ -996,6 +996,65 @@ fn write_worksheet_content(
     Ok((final_headers, data_rows))
 }
 
+/// Warn about each `index_columns` name that no sheet has, as
+/// `column_formats` warns about its unknown names. The option is
+/// workbook-wide, so a name only one sheet has is not unknown.
+fn warn_unknown_index_columns(
+    py: Python,
+    index_columns: Option<&Vec<String>>,
+    sheets: &[&[String]],
+    workbook: bool,
+) -> PyResult<()> {
+    for name in index_columns.into_iter().flatten() {
+        if sheets.iter().any(|headers| headers.contains(name)) {
+            continue;
+        }
+        let what = if workbook {
+            "no sheet has a column"
+        } else {
+            "unknown column"
+        };
+        crate::errors::warn_py(py, &format!("index_columns: {what} '{name}', skipped"))?;
+    }
+    Ok(())
+}
+
+/// Warn when a path target ends in `.csv` or `.tsv`: these functions write a
+/// workbook whatever the extension says.
+fn warn_csv_path(py: Python, function: &str, target: &Py<PyAny>) -> PyResult<()> {
+    let Ok(path) = target.extract::<std::path::PathBuf>(py) else {
+        return Ok(());
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if let Some(ext @ ("csv" | "tsv")) = ext.as_deref() {
+        crate::errors::warn_py(
+            py,
+            &format!(
+                "{function}: '{}' ends in .{ext}, but {function} always writes an xlsx \
+                 workbook; use write_csv, or FastExcel, which picks the format from the \
+                 extension",
+                path.display()
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Refuse a header row past Excel's last row before anything is written; the
+/// crate would only refuse it once a cell landed there, and not at all for
+/// an empty sheet.
+fn check_header_row(row: u32, at: &str) -> PyResult<()> {
+    if row > LAST_ROW {
+        return Err(crate::options::value_err(format!(
+            "{at}: {row} is past Excel's last row ({LAST_ROW}, counted from 0)"
+        )));
+    }
+    Ok(())
+}
+
 /// [`keyed_get`] plus extraction, treating an explicit `None` as absent.
 /// Callers that want a Rust value rather than the raw object use this so the
 /// `filter`/`map`/`transpose` dance is written once.
@@ -1197,6 +1256,7 @@ pub fn write_worksheets(
     chartsheets: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
+    warn_csv_path(py, "write_worksheets", &file_name)?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(
         py,
@@ -1208,6 +1268,14 @@ pub fn write_worksheets(
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     let mut chartsheets = crate::charts::parse_chartsheets(chartsheets.as_ref())?;
+    // Every name up front, so a bad one late in the list costs no sheet's
+    // work, and a reused one is found before anything is written.
+    let mut taken = HashMap::new();
+    let names = records_with_sheet_name.iter().map(|(n, _)| n);
+    for name in names.chain(chartsheets.iter().map(|c| &c.name)) {
+        ensure_valid_sheet_name(name)?;
+        claim_sheet_name(&mut taken, name)?;
+    }
     // Each data sheet's headers, header row and row count, for the charts.
     let mut written: HashMap<String, (Vec<String>, u32, u32)> = HashMap::new();
     let mut hidden = Vec::new();
@@ -1265,16 +1333,13 @@ pub fn write_worksheets(
             ],
         )?;
     }
-    let mut taken = HashMap::new();
     for (sheet_name, records) in records_with_sheet_name {
-        ensure_valid_sheet_name(&sheet_name)?;
-        claim_sheet_name(&mut taken, &sheet_name)?;
-
         let dedupe = keyed_extract::<bool>(dedupe_strings.as_ref(), &sheet_name, "dedupe_strings")?
             .unwrap_or(false);
 
         let sheet_header_row =
             keyed_extract::<u32>(header_row.as_ref(), &sheet_name, "header_row")?.unwrap_or(0);
+        check_header_row(sheet_header_row, &format!("header_row['{sheet_name}']"))?;
         let sheet_band = keyed_extract::<String>(banded_rows.as_ref(), &sheet_name, "banded_rows")?;
         let layout = crate::layout::resolve_layout(
             sheet_header_row,
@@ -1364,11 +1429,12 @@ pub fn write_worksheets(
         written.insert(sheet_name, (headers, layout.header_row, rows));
     }
 
+    let all_headers: Vec<&[String]> = written.values().map(|(h, _, _)| h.as_slice()).collect();
+    warn_unknown_index_columns(py, index_columns.as_ref(), &all_headers, true)?;
+
     // In position order, so each insert lands where it was asked to.
     chartsheets.sort_by_key(|c| c.position.unwrap_or(usize::MAX));
     for sheet in &chartsheets {
-        ensure_valid_sheet_name(&sheet.name)?;
-        claim_sheet_name(&mut taken, &sheet.name)?;
         let (headers, header_row, data_rows) = written.get(&sheet.source).ok_or_else(|| {
             crate::options::value_err(format!(
                 "chartsheets['{}']: no data sheet named '{}'",
@@ -1481,6 +1547,7 @@ pub fn write_worksheet(
         .map(|v| crate::options::extract_as(&v, "header_row", "write_worksheet"))
         .transpose()?
         .unwrap_or(0);
+    check_header_row(header_row, "header_row")?;
     let layout = crate::layout::resolve_layout(
         header_row,
         merge_ranges.as_ref(),
@@ -1509,6 +1576,7 @@ pub fn write_worksheet(
         charts.as_ref(),
         table.as_ref(),
     )?;
+    warn_csv_path(py, "write_worksheet", &file_name)?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
@@ -1533,7 +1601,7 @@ pub fn write_worksheet(
     let hdr_borrow = header_format.as_ref().map(|h| h.borrow());
     let hdr_ref = hdr_borrow.as_deref();
 
-    write_worksheet_content(
+    let (headers, _) = write_worksheet_content(
         worksheet,
         &records,
         password.as_ref(),
@@ -1554,6 +1622,7 @@ pub fn write_worksheet(
         columns.as_ref(),
         py,
     )?;
+    warn_unknown_index_columns(py, index_columns.as_ref(), &[&headers], false)?;
     crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
     let hidden: Vec<_> = layout
         .view
