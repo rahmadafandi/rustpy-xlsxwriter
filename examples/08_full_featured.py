@@ -1,8 +1,12 @@
-"""Full-featured example combining all options."""
+"""Several options together: formats, freeze panes, a password and a context manager."""
 
 from datetime import datetime
+from pathlib import Path
 
 from rustpy_xlsxwriter import FastExcel
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 employees = [
     {
@@ -35,7 +39,7 @@ departments = [
 ]
 
 # Using context manager for auto-save
-with FastExcel("output_full.xlsx", password="admin123") as f:
+with FastExcel(OUT / "full.xlsx", password="admin123") as f:
     f.format(
         float_format="0.00",
         datetime_format="dd/mm/yyyy",
@@ -47,7 +51,7 @@ with FastExcel("output_full.xlsx", password="admin123") as f:
     f.sheet("Employees", employees)
     f.sheet("Departments", departments)
 
-print("✅ output_full.xlsx created")
+print("✅ output/full.xlsx created")
 print("   - 2 sheets: Employees, Departments")
 print("   - Password protected")
 print("   - Float format: 0.00")

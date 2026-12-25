@@ -1,6 +1,11 @@
-"""Protect an Excel file with a password."""
+"""Lock every sheet with a password. This is sheet protection: the file still opens without it."""
+
+from pathlib import Path
 
 from rustpy_xlsxwriter import FastExcel
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 records = [
     {"Account": "Savings", "Balance": 12500.50},
@@ -8,10 +13,10 @@ records = [
 ]
 
 (
-    FastExcel("output_protected.xlsx", password="s3cret!")
+    FastExcel(OUT / "protected.xlsx", password="s3cret!")
     .format(float_format="0.00")
     .freeze(row=1)
     .sheet("Accounts", records)
     .save()
 )
-print("✅ output_protected.xlsx created (password protected)")
+print("✅ output/protected.xlsx created (password protected)")

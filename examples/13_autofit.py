@@ -4,7 +4,12 @@ Columns keep Excel's default width unless you ask for auto-fit.
 Leave it off for large datasets; sizing scans every cell.
 """
 
+from pathlib import Path
+
 from rustpy_xlsxwriter import FastExcel
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 
 def generate_rows(n: int):
@@ -13,9 +18,9 @@ def generate_rows(n: int):
 
 
 # Opt in: columns adjust to content width
-FastExcel("output_autofit_on.xlsx", autofit=True).sheet("Data", generate_rows(100)).save()
-print("output_autofit_on.xlsx (autofit enabled, columns fit content)")
+FastExcel(OUT / "autofit_on.xlsx", autofit=True).sheet("Data", generate_rows(100)).save()
+print("output/autofit_on.xlsx (autofit enabled, columns fit content)")
 
 # Default: Excel's own widths, and nothing scans the data
-FastExcel("output_autofit_off.xlsx").sheet("Data", generate_rows(100_000)).save()
-print("output_autofit_off.xlsx (default, faster for large data)")
+FastExcel(OUT / "autofit_off.xlsx").sheet("Data", generate_rows(100_000)).save()
+print("output/autofit_off.xlsx (default, faster for large data)")

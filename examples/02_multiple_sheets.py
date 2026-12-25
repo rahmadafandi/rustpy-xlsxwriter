@@ -1,6 +1,11 @@
 """Write multiple sheets in a single file."""
 
+from pathlib import Path
+
 from rustpy_xlsxwriter import FastExcel
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 employees = [
     {"Name": "Alice", "Age": 30, "Department": "Engineering"},
@@ -13,5 +18,5 @@ inventory = [
     {"Product": "Tablet", "Price": 450.00, "Stock": 80},
 ]
 
-(FastExcel("output_multi.xlsx").sheet("Employees", employees).sheet("Inventory", inventory).save())
-print("✅ output_multi.xlsx created with 2 sheets")
+(FastExcel(OUT / "multi.xlsx").sheet("Employees", employees).sheet("Inventory", inventory).save())
+print("✅ output/multi.xlsx created with 2 sheets")

@@ -1,6 +1,11 @@
-"""Per-column and uniform column widths (issue #17)."""
+"""Per-column and uniform column widths."""
+
+from pathlib import Path
 
 from rustpy_xlsxwriter import FastExcel, write_worksheets
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 meta = [
     {"row": 1, "var": "age", "label": "Age in years", "type": "int", "format": "0"},
@@ -10,7 +15,7 @@ raw = [{"a": 1, "b": 2, "c": 3}, {"a": 4, "b": 5, "c": 6}]
 
 # Builder: uniform on one sheet, per-column (by name) on another.
 (
-    FastExcel("output_15_column_widths.xlsx", autofit=False)
+    FastExcel(OUT / "15_column_widths.xlsx", autofit=False)
     .sheet("RawData", raw, column_width=15)
     .sheet(
         "Meta",
@@ -23,10 +28,10 @@ raw = [{"a": 1, "b": 2, "c": 3}, {"a": 4, "b": 5, "c": 6}]
 # Functional multi-sheet form, keyed by sheet name with a "general" fallback.
 write_worksheets(
     [("RawData", raw), ("Meta", meta)],
-    "output_15_column_widths_functional.xlsx",
+    OUT / "15_column_widths_functional.xlsx",
     autofit=False,
     column_width={"general": 15},
     column_widths={"Meta": [7, 22, 91, 14, 12]},
 )
 
-print("Wrote output_15_column_widths*.xlsx")
+print("Wrote output/15_column_widths*.xlsx")
