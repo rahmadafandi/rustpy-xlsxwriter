@@ -10,7 +10,7 @@ use pyo3::types::{
 };
 use pyo3::Py;
 
-use crate::atomic_file::io_err;
+use crate::atomic_file::{io_err, TempFile};
 use crate::columns::{apply_selection, select_indices};
 use crate::csv_text::{end_csv_row, write_csv_escaped_guarded, FloatWidth};
 use crate::datetime::located;
@@ -38,24 +38,30 @@ enum CsvSink {
     },
     Writer {
         write: Py<PyAny>,
-        /// A raw file object (unbuffered, a non-blocking pipe) may take fewer
-        /// bytes than given; it returns the count, or None when it would
-        /// block. Any other writer takes everything or raises.
+        /// A raw file object (unbuffered, a non-blocking pipe); see
+        /// [`crate::workbook_io::write_all`].
         raw: bool,
         /// Bytes have been handed to `write`, which cannot take them back.
         flushed: bool,
     },
 }
 
-/// The file bytes are going into, and where it has to end up.
-struct OpenFile {
-    file: std::fs::File,
-    /// A sibling temporary file to rename onto the target when the write
-    /// finishes, or `None` when writing straight to the target.
-    temp: Option<std::path::PathBuf>,
-    /// Written in place to a path where nothing was before, so a failure
-    /// may remove it again.
-    created: bool,
+/// The file bytes are going into.
+enum OpenFile {
+    /// A sibling temporary, renamed onto the target when the write finishes.
+    Temp(TempFile),
+    /// The target itself. `created`: nothing was at the path before, so a
+    /// failure may remove it again.
+    Direct { file: std::fs::File, created: bool },
+}
+
+impl OpenFile {
+    fn file(&mut self) -> &mut std::fs::File {
+        match self {
+            OpenFile::Temp(temp) => temp.writer(),
+            OpenFile::Direct { file, .. } => file,
+        }
+    }
 }
 
 impl CsvSink {
@@ -64,11 +70,9 @@ impl CsvSink {
             return Ok(CsvSink::Path { path, open: None });
         }
         if let Ok(write) = target.getattr(py, "write") {
-            let raw_io = py.import("io")?.getattr("RawIOBase")?;
-            let raw = target.bind(py).is_instance(&raw_io)?;
             return Ok(CsvSink::Writer {
                 write,
-                raw,
+                raw: crate::workbook_io::is_raw(target.bind(py))?,
                 flushed: false,
             });
         }
@@ -84,37 +88,28 @@ impl CsvSink {
     /// target alone and no reader ever sees half a file. Falls back to
     /// writing in place when a temporary cannot stand in for the target.
     fn open_target(path: &std::path::Path) -> PyResult<OpenFile> {
-        if let Some((file, temp)) = crate::atomic_file::create_beside(path) {
-            return Ok(OpenFile {
-                file,
-                temp: Some(temp),
-                created: false,
-            });
+        if let Some(temp) = TempFile::beside(path) {
+            return Ok(OpenFile::Temp(temp));
         }
         // Followed through a symlink: a dangling one gets its destination
         // created by this write.
         let created = std::fs::metadata(path).is_err();
-        Ok(OpenFile {
+        Ok(OpenFile::Direct {
             file: std::fs::File::create(path).map_err(io_err)?,
-            temp: None,
             created,
         })
     }
 
-    fn write_out(&mut self, output: &[u8]) -> PyResult<()> {
+    /// Pass `output` on. Needs no GIL: a file object's `write` takes it for
+    /// the call only.
+    fn send(&mut self, output: &[u8]) -> PyResult<()> {
         match self {
             CsvSink::Path { path, open } => {
-                // Without the GIL: a FIFO blocks until it is read, and its
-                // reader may be a thread of this process.
-                Python::attach(|py| {
-                    py.detach(|| {
-                        let f = match open {
-                            Some(f) => f,
-                            None => open.insert(Self::open_target(path)?),
-                        };
-                        f.file.write_all(output).map_err(io_err)
-                    })
-                })
+                let f = match open {
+                    Some(f) => f,
+                    None => open.insert(Self::open_target(path)?),
+                };
+                f.file().write_all(output).map_err(io_err)
             }
             CsvSink::Writer {
                 write,
@@ -124,11 +119,21 @@ impl CsvSink {
                 if output.is_empty() {
                     return Ok(());
                 }
-                Python::attach(|py| write_to_python(py, write, *raw, output))?;
+                Python::attach(|py| crate::workbook_io::write_all(write.bind(py), *raw, output))?;
                 *flushed = true;
                 Ok(())
             }
         }
+    }
+
+    /// [`Self::send`] from code holding the GIL. A file is written without
+    /// it: a FIFO blocks until it is read, and its reader may be a thread of
+    /// this process.
+    fn write_out(&mut self, output: &[u8]) -> PyResult<()> {
+        if matches!(self, CsvSink::Path { .. }) {
+            return Python::attach(|py| py.detach(|| self.send(output)));
+        }
+        self.send(output)
     }
 
     /// Write `output` out once it passes a chunk. Callers call this only
@@ -149,9 +154,10 @@ impl CsvSink {
     fn can_restart(&self) -> bool {
         match self {
             CsvSink::Path {
-                open: Some(open), ..
-            } => open.temp.is_some() || open.file.metadata().is_ok_and(|m| m.is_file()),
-            CsvSink::Path { open: None, .. } => true,
+                open: Some(OpenFile::Direct { file, .. }),
+                ..
+            } => file.metadata().is_ok_and(|m| m.is_file()),
+            CsvSink::Path { .. } => true,
             CsvSink::Writer { flushed, .. } => !flushed,
         }
     }
@@ -163,8 +169,9 @@ impl CsvSink {
             open: Some(open), ..
         } = self
         {
-            open.file.set_len(0).map_err(io_err)?;
-            open.file.seek(SeekFrom::Start(0)).map_err(io_err)?;
+            let file = open.file();
+            file.set_len(0).map_err(io_err)?;
+            file.seek(SeekFrom::Start(0)).map_err(io_err)?;
         }
         Ok(())
     }
@@ -175,17 +182,10 @@ impl CsvSink {
     /// sees either the old file or the whole new one.
     fn finish(&mut self, output: &[u8]) -> PyResult<()> {
         self.write_out(output)?;
-        if let CsvSink::Path {
-            path,
-            open: Some(open),
-        } = self
-        {
-            if let Some(temp) = open.temp.take() {
-                open.file.flush().map_err(io_err)?;
-                std::fs::rename(&temp, &*path).map_err(|e| {
-                    let _ = std::fs::remove_file(&temp);
-                    io_err(e)
-                })?;
+        if let CsvSink::Path { path, open } = self {
+            match open.take() {
+                Some(OpenFile::Temp(temp)) => temp.place(path).map_err(io_err)?,
+                other => *open = other,
             }
         }
         Ok(())
@@ -194,76 +194,31 @@ impl CsvSink {
     /// After an error, leave nothing half-written behind.
     ///
     /// With a temporary file the target is never touched, so only the
-    /// temporary goes. Written in place, the target is a symlink, a hard link,
-    /// someone else's file or a FIFO, so unlinking the name would destroy more
-    /// than this write made. A regular file is emptied through the handle
-    /// instead, because a truncated CSV reads as a complete one with fewer
-    /// rows; a FIFO or device is left alone.
+    /// temporary goes, which dropping it does. Written in place, the target
+    /// is a symlink, a hard link, someone else's file or a FIFO, so unlinking
+    /// the name would destroy more than this write made. A regular file is
+    /// emptied through the handle instead, because a truncated CSV reads as
+    /// a complete one with fewer rows; a FIFO or device is left alone.
     fn abandon(self) {
-        if let CsvSink::Path {
+        let CsvSink::Path {
             path,
-            open: Some(open),
+            open: Some(OpenFile::Direct { file, created }),
         } = self
-        {
-            match open.temp {
-                Some(temp) => {
-                    drop(open.file);
-                    let _ = std::fs::remove_file(temp);
-                }
-                // A file this write created is its own to remove: an empty
-                // one left behind would read as a valid, empty export.
-                None if open.created => {
-                    drop(open.file);
-                    // Unresolvable now means the destination was moved or
-                    // removed meanwhile; removing `path` itself would take a
-                    // symlink the user made.
-                    if let Ok(real) = std::fs::canonicalize(&path) {
-                        let _ = std::fs::remove_file(real);
-                    }
-                }
-                None => {
-                    if open.file.metadata().is_ok_and(|m| m.is_file()) {
-                        let _ = open.file.set_len(0);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Hand `bytes` to a file object's `write`, all of them.
-fn write_to_python(py: Python, write: &Py<PyAny>, raw: bool, bytes: &[u8]) -> PyResult<()> {
-    let mut rest = bytes;
-    loop {
-        let n = write
-            .call1(py, (pyo3::types::PyBytes::new(py, rest),))
-            .map_err(|e| {
-                if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
-                    return e;
-                }
-                let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                    "file_name: the target's write() does not take bytes. Open the file in \
-                     binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
-                );
-                err.set_cause(py, Some(e));
-                err
-            })?;
-        if !raw {
-            return Ok(());
-        }
-        let Ok(n) = n.extract::<usize>(py) else {
-            return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
-                "the target's write() could not take the CSV without blocking",
-            ));
+        else {
+            return;
         };
-        if n == 0 {
-            return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
-                "the target's write() took none of the CSV",
-            ));
-        }
-        rest = &rest[n.min(rest.len())..];
-        if rest.is_empty() {
-            return Ok(());
+        // A file this write created is its own to remove: an empty one left
+        // behind would read as a valid, empty export.
+        if created {
+            drop(file);
+            // Unresolvable now means the destination was moved or removed
+            // meanwhile; removing `path` itself would take a symlink the
+            // user made.
+            if let Ok(real) = std::fs::canonicalize(&path) {
+                let _ = std::fs::remove_file(real);
+            }
+        } else if file.metadata().is_ok_and(|m| m.is_file()) {
+            let _ = file.set_len(0);
         }
     }
 }

@@ -126,3 +126,32 @@ def test_numpy_float32_and_float16_scalars_keep_their_short_text():
     mixed = pd.DataFrame({"o": pd.Series([np.float32(0.1), np.float16(0.2), "x"], dtype=object)})
     assert _csv(mixed) == ["o", "0.1", "0.2", "x"]
 
+
+class _Short:
+    """Takes half of each write and says so, without being a raw file."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def write(self, data):
+        taken = bytes(data[: max(1, len(data) // 2)])
+        self.buf += taken
+        return len(taken)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda rows: rows,
+        lambda rows: pytest.importorskip("pandas").DataFrame(rows),
+        lambda rows: pytest.importorskip("polars").DataFrame(rows),
+    ],
+    ids=["records", "pandas", "polars"],
+)
+def test_a_writer_that_takes_part_of_each_write_gets_all_of_it(make):
+    rows = [{"a": i, "s": "x" * 10} for i in range(20000)]
+    target = _Short()
+    write_csv(make(rows), target)
+    expected = _csv(rows)
+    assert bytes(target.buf).decode().splitlines() == expected
+
