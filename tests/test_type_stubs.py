@@ -107,5 +107,6 @@ def test_column_formats_list_may_skip_a_column_with_none():
         if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "ColumnFormats"
     )
     assert "List[Optional['Format']]" in ast.unparse(alias.value)
-    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"])
-    assert "List[Optional[" in hint.replace("typing.", "")
+    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"]).replace("typing.", "")
+    # Python 3.14 prints Optional[X] as X | None.
+    assert "List[Optional[" in hint or "List[Format | None]" in hint

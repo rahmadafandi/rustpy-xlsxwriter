@@ -127,7 +127,9 @@ def test_polars_to_list_cannot_produce_a_far_year():
     """The polars non-Arrow path goes through `to_list`, which refuses such
     a date itself, so it cannot reach the writer silently."""
     far = pl.Series("far", [10_500 * 366], dtype=pl.Int32).cast(pl.Date)
-    with pytest.raises(ValueError, match="out of range"):
+    # The message is CPython's: "year 12491 is out of range" before 3.14,
+    # "year must be in 1..9999, not 12491" from 3.14.
+    with pytest.raises(ValueError, match=r"out of range|must be in 1\.\.9999"):
         far.to_list()
 
 
