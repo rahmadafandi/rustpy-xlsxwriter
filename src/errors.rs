@@ -8,8 +8,9 @@ use rust_xlsxwriter::XlsxError;
 /// `IoError` and `TempFileError` are filesystem problems, so `OSError`.
 /// `NameReused` is a table or defined name the caller gave twice, so
 /// `ValueError`; it only surfaces at save, when every name is known. So is a
-/// string, merge, sparkline, outline level or cell position past what Excel
-/// allows. Anything else Excel refuses is a `RuntimeError`.
+/// string, merge, outline level or cell position past what Excel allows,
+/// without the "Excel write error" prefix, since nothing failed to write.
+/// Anything else Excel refuses is a `RuntimeError`.
 pub fn xlsx_err(e: XlsxError) -> PyErr {
     let mut message = format!("Excel write error: {e}");
     // An unnamed table is named Table1, Table2, ... in workbook order, which
@@ -42,14 +43,14 @@ pub fn xlsx_err(e: XlsxError) -> PyErr {
         | XlsxError::UnknownImageType
         | XlsxError::ImageDimensionError
         | XlsxError::ParameterError(_)
-        // A cell, merge, sparkline or outline level the caller asked for
-        // that Excel cannot hold.
-        | XlsxError::MaxStringLengthExceeded
+        | XlsxError::SparklineError(_) => crate::options::value_err(message),
+        // A cell, merge or outline level the caller asked for that Excel
+        // cannot hold: the data's limit, not a failed write.
+        XlsxError::MaxStringLengthExceeded
         | XlsxError::MergeRangeSingleCell
         | XlsxError::MergeRangeOverlaps(..)
-        | XlsxError::SparklineError(_)
         | XlsxError::RowColumnLimitError
-        | XlsxError::MaxGroupLevelExceeded => crate::options::value_err(message),
+        | XlsxError::MaxGroupLevelExceeded => crate::options::value_err(e.to_string()),
         _ => PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(message),
     }
 }
@@ -69,8 +70,8 @@ pub(crate) fn row_limit_err(
     // Counted from 0, as every other error naming a record is: it is the
     // record's index in the list.
     let record = row.saturating_sub(first_data_row);
-    PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-        "Excel write error: sheet '{}': record {record} would go on row {}, past Excel's \
+    crate::options::value_err(format!(
+        "sheet '{}': record {record} would go on row {}, past Excel's \
          last row ({}). This sheet has room for {} records below its header; split the \
          data across sheets.",
         worksheet.name(),
@@ -86,8 +87,8 @@ pub(crate) fn check_column_count(
     headers: &[String],
 ) -> PyResult<()> {
     if headers.len() > LAST_COL + 1 {
-        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-            "Excel write error: sheet '{}' has {} columns, past Excel's limit of {}.",
+        return Err(crate::options::value_err(format!(
+            "sheet '{}' has {} columns, past Excel's limit of {}.",
             worksheet.name(),
             headers.len(),
             LAST_COL + 1,
