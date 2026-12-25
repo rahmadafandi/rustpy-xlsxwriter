@@ -228,7 +228,7 @@ jobs:
         # DataFrame backends the Arrow paths are exercised against.
         run: pip install -e ".[tests]"
       - name: Test
-        run: pytest tests/ -m "not benchmark" -ra
+        run: pytest tests/ -ra
       - name: Clippy
         # 3.5k lines of FFI and parsing that CodeQL's Python analysis cannot see.
         run: cargo clippy --all-targets -- -D warnings
@@ -283,7 +283,7 @@ jobs:
           RUSTFLAGS: "-Cinstrument-coverage"
           LLVM_PROFILE_FILE: "${{ github.workspace }}/prof/%p-%m.profraw"
       - name: Run the suite under instrumentation
-        run: pytest tests/ -m "not benchmark" -q
+        run: pytest tests/ -q
         env:
           LLVM_PROFILE_FILE: "${{ github.workspace }}/prof/%p-%m.profraw"
       - name: Report

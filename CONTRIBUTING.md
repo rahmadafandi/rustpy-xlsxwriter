@@ -1,109 +1,89 @@
 # Contributing to RustPy-XlsxWriter
 
-Thanks for your interest in contributing! Here's how to get started.
+Thanks for your interest in contributing. Bug reports, fixes, docs and examples
+are all welcome.
 
-## Development Setup
+## Setup
 
-### Prerequisites
-
-- Python 3.9+
-- Rust (latest stable)
-- [maturin](https://github.com/PyO3/maturin)
-
-### Setup
+You need Python 3.9+ and a Rust toolchain at least as new as the
+`rust-version` in `Cargo.toml`.
 
 ```bash
 git clone https://github.com/rahmadafandi/rustpy-xlsxwriter.git
 cd rustpy-xlsxwriter
 python -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"   # tests + maturin + formatters
+pip install -e ".[dev]"   # builds the extension, plus test, lint and docs tools
 ```
 
-### Build
+After changing Rust code, rebuild the extension with `make develop` (debug,
+fast to compile) or `make release` (optimised, needed for timing anything).
 
-```bash
-# Development (fast compile, no optimizations)
-maturin develop
+## Everyday commands
 
-# Release (optimized, LTO — slower compile)
-maturin develop --release
-```
+| Command | What it runs |
+|---|---|
+| `make test` | `pytest tests/` |
+| `make lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`, `cargo clippy -D warnings` |
+| `make format` | the same tools, fixing what they can |
+| `make docs` | `mkdocs serve`, the docs site on `localhost:8000` |
+| `make bench` | `benchmarks/benchmark.py`, the numbers in the README |
 
-### Run Tests
+CI runs `make test`, the linters and every script in `examples/` on each pull
+request, and builds the docs with `mkdocs build --strict`, so run them before
+you push. The tests in `test_formula_recalc.py` need LibreOffice (`soffice`) and
+are skipped without it.
 
-```bash
-# Unit tests only (~1 second)
-pytest tests/ -m "not benchmark"
-
-# All tests including benchmarks
-pytest tests/
-
-# Benchmark
-python benchmark.py
-```
-
-## Project Structure
+## Layout
 
 ```
-src/                          # Rust source
-├── lib.rs                   # PyO3 module entry point
-├── worksheet.rs             # Core write logic
-├── arrow_ffi.rs             # Arrow C Data Interface bridge
-├── arrow_writer.rs          # Arrow RecordBatch writer
-├── data_types.rs            # Input type detection
-├── metadata.rs              # Package metadata
-└── utils.rs                 # Validation utilities
-
-rustpy_xlsxwriter/           # Python package
-├── __init__.py              # FastExcel class
-└── rustpy_xlsxwriter.pyi    # Type stubs
-
-tests/                       # Test suite (86 tests)
-examples/                    # 13 runnable examples
+src/                    Rust extension (PyO3 + rust_xlsxwriter)
+  lib.rs                module entry point: the Python-visible functions
+  worksheet.rs          the write path for one sheet, Excel side
+  arrow_*.rs            DataFrames through the Arrow C Data Interface
+  csv_writer.rs         CSV and TSV
+  cell.rs, format.rs    per-value type cascade, cell formats
+  <option>.rs           one file per sheet option: charts.rs, table.rs, ...
+rustpy_xlsxwriter/      Python package
+  __init__.py           FastExcel builder and the public API
+  rustpy_xlsxwriter.pyi type stubs for the extension
+tests/                  pytest suite, one file per feature
+benchmarks/             benchmark.py and the pytest-codspeed benchmarks
+examples/               runnable scripts, see examples/README.md
+docs/                   mkdocs site
 ```
 
-## How to Contribute
+## Guidelines
 
-### Reporting Bugs
+**Rust**
+- Propagate errors with `.map_err(xlsx_err)?`; never drop a `Result` with `let _ =`.
+- Check `PyBool` before `PyInt`, because a Python `bool` is an `int`.
+- Count string length with `chars().count()`, not `len()`.
 
-- Open an [issue](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.md)
-- Include Python version, OS, and a minimal reproduction
+**Python**
+- `ruff` decides the formatting.
+- Update `rustpy_xlsxwriter.pyi` and the docstrings in `__init__.py` when the
+  API changes; the API reference page is generated from them.
 
-### Suggesting Features
+**Tests**
+- Read the written file back with `openpyxl` and assert on cell values and
+  formats, not just that a file exists.
+- Use the `tmp_path` fixture for output files.
 
-- Open an [issue](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.md)
-- Describe the use case and expected behavior
+## Issues and pull requests
 
-### Pull Requests
+- Open a [bug report](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.md)
+  with your Python version, OS and a minimal reproduction, or a
+  [feature request](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.md)
+  describing the use case.
+- For a pull request, branch from `master`, add tests for the change, and
+  describe what it does and why in the PR body.
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Make your changes
-4. Add tests for new functionality
-5. Run `pytest tests/ -m "not benchmark"` and ensure all tests pass
-6. Run `cargo check` to ensure no Rust warnings
-7. Commit with a descriptive message
-8. Push and open a Pull Request
+## Releasing (maintainers)
 
-### Coding Guidelines
-
-**Rust:**
-- Propagate errors with `.map_err(xlsx_err)?` — never use `let _ =`
-- Check `PyBool` before `PyInt` (Python bool is subclass of int)
-- Keep `write_py_any_bound` and `write_py_any_bound_detect` in sync
-- Use `chars().count()` for Unicode string length
-
-**Python:**
-- Follow PEP 8
-- Update `.pyi` type stubs when changing the Python API
-
-**Tests:**
-- Verify actual cell content via `openpyxl`, not just file existence
-- Use `tmp_path` fixture for temporary files
-
-### Version Bumping
-
-Update in both files:
-1. `Cargo.toml` — `version = "x.y.z"`
-2. `rustpy_xlsxwriter/rustpy_xlsxwriter.pyi` — `get_version()` docstring
+1. Bump `version` in `Cargo.toml` (the package version is read from it) and
+   run `cargo check` so `Cargo.lock` follows.
+2. Merge a "Release x.y.z" pull request.
+3. Tag the merge commit `x.y.z` and push the tag. CI builds every wheel and
+   publishes to PyPI once all of them pass.
+4. Publish the GitHub release for the tag.
