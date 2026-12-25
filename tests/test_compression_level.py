@@ -51,7 +51,16 @@ def test_the_default_is_unchanged(tmp_path):
     without, explicit = tmp_path / "default.xlsx", tmp_path / "six.xlsx"
     write_worksheet(ROWS, str(without))
     write_worksheet(ROWS, str(explicit), compression_level=6)
-    assert without.stat().st_size == explicit.stat().st_size
+
+    # docProps/core.xml holds the creation time, whose digits compress
+    # differently from one second to the next; every other part must match.
+    def sizes(path):
+        with zipfile.ZipFile(path) as z:
+            return {
+                i.filename: i.compress_size for i in z.infolist() if "core.xml" not in i.filename
+            }
+
+    assert sizes(without) == sizes(explicit)
 
 
 @pytest.mark.parametrize("level", [0, -1, 10, 255, 1000])
