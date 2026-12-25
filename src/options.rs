@@ -46,7 +46,7 @@ where
             if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(map.py()) {
                 value_err(format!("'{key}' is out of range: {v}"))
             } else {
-                let e = message(&e);
+                let e = wrong_type(&e, &v);
                 value_err(format!("'{key}' has the wrong type: {e}"))
             }
         })?)),
@@ -66,10 +66,32 @@ where
         if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(v.py()) {
             value_err(format!("{what}: '{key}' is out of range: {v}"))
         } else {
-            let e = message(&e);
+            let e = wrong_type(&e, v);
             value_err(format!("{what}: '{key}' has the wrong type: {e}"))
         }
     })
+}
+
+/// PyO3's extraction error as `expected ..., not <type>`, where it is one of
+/// the usual ones; any other as it is.
+fn wrong_type(e: &PyErr, v: &Bound<'_, PyAny>) -> String {
+    let msg = message(e);
+    let expected = if msg.ends_with("cannot be interpreted as an integer") {
+        "an integer".to_string()
+    } else if msg.starts_with("must be real number") {
+        "a number".to_string()
+    } else if let Some((_, ty)) = msg.rsplit_once("is not an instance of '") {
+        let ty = ty.trim_end_matches('\'');
+        format!("{} {ty}", article(ty))
+    } else {
+        return msg;
+    };
+    let name = v
+        .get_type()
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    format!("expected {expected}, not {name}")
 }
 
 /// A Python or numpy bool, both of which convert to a number without
