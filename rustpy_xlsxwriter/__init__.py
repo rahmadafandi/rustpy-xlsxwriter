@@ -16,6 +16,7 @@ import os as _os
 import sys as _sys
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
+from contextlib import nullcontext as _nullcontext
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
@@ -150,11 +151,16 @@ _FORMATS = {"xlsx": None, "csv": ",", "tsv": "\t"}
 def _detect_format(target: Any) -> str:
     """Output format implied by *target*'s file extension.
 
-    A buffer has no extension, so it falls back to ``xlsx`` — pass
-    ``output_format`` explicitly to write CSV or TSV into one.
+    A file object's extension is that of its ``name``. A buffer has none, so
+    it falls back to ``xlsx`` — pass ``output_format`` explicitly to write CSV
+    or TSV into one.
     """
-    # A bytes path is left to the writer, which refuses it.
-    name = _os.fspath(target) if isinstance(target, (str, _os.PathLike)) else None
+    # A bytes path is left to the writer, which refuses it. A file object
+    # opened from a path carries it as ``name``.
+    if isinstance(target, (str, _os.PathLike)):
+        name = _os.fspath(target)
+    else:
+        name = getattr(target, "name", None)
     if isinstance(name, str):
         name = name.lower()
         if name.endswith(".csv"):
@@ -253,6 +259,8 @@ class FastExcel:
                 unknown name raises ``ValueError``. Applies to ``.xlsx`` and
                 CSV/TSV output alike.
             header: CSV/TSV only. Write the header row (default ``True``).
+                ``header``, ``bom`` and ``sanitize_formulas`` warn when set
+                on an ``.xlsx`` save, which ignores them.
             compression_level: ``.xlsx`` only. Zip deflate level, 1 to 9,
                 default 6. Saving compresses every sheet's XML and that is
                 most of a multi-sheet write, so this is the one knob that
@@ -933,6 +941,15 @@ class FastExcel:
         ]
         return names
 
+    def _csv_only_options(self) -> List[str]:
+        """Names of set options that only apply to CSV/TSV output."""
+        given = {
+            "header": not self._header,
+            "bom": self._bom,
+            "sanitize_formulas": self._sanitize_formulas,
+        }
+        return [name for name, value in given.items() if value]
+
     def _one_shot(self) -> bool:
         """Whether a sheet's data is an iterator or stream that a save consumes."""
         return any(_consumable(data) for _, data in self._sheets)
@@ -1043,27 +1060,40 @@ class FastExcel:
                 name: {"row": 0, "col": 0, **workbook_wide, **self._freeze_panes.get(name, {})}
                 for name in names
             }
+        ignored = self._csv_only_options()
+        if ignored:
+            _warnings.warn(
+                f"Excel output ignores CSV-only options: {', '.join(ignored)}. Write to a "
+                "'.csv' or '.tsv' target, or pass output_format, if you need them.",
+                stacklevel=2,
+            )
         self._consumed = self._one_shot()
-        write_worksheets(
-            self._sheets,
-            self._target,
-            password=self._password,
-            freeze_panes=freeze_panes,
-            float_format=self._float_format,
-            datetime_format=self._datetime_format,
-            index_columns=self._index_columns,
-            autofit=self._autofit,
-            bold_headers=self._bold_headers,
-            na_rep=self._na_rep,
-            inf_value=self._inf_value,
-            compression_level=self._compression_level,
-            properties=self._properties,
-            protection=self._protection,
-            defined_names=self._defined_names,
-            chartsheets=self._chartsheets or None,
-            vba_project=self._vba_project,
-            **per_sheet,
-        )
+        # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
+        # so the writer's warning about it would only repeat the request.
+        overruled = _detect_format(self._target) != "xlsx"
+        with _warnings.catch_warnings() if overruled else _nullcontext():
+            if overruled:
+                _warnings.filterwarnings("ignore", "write_worksheets: .* always writes an xlsx")
+            write_worksheets(
+                self._sheets,
+                self._target,
+                password=self._password,
+                freeze_panes=freeze_panes,
+                float_format=self._float_format,
+                datetime_format=self._datetime_format,
+                index_columns=self._index_columns,
+                autofit=self._autofit,
+                bold_headers=self._bold_headers,
+                na_rep=self._na_rep,
+                inf_value=self._inf_value,
+                compression_level=self._compression_level,
+                properties=self._properties,
+                protection=self._protection,
+                defined_names=self._defined_names,
+                chartsheets=self._chartsheets or None,
+                vba_project=self._vba_project,
+                **per_sheet,
+            )
         self._saved = True
         self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
 
