@@ -28,11 +28,13 @@ def test_last_inside_string_literal_is_not_refused(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "formula",
-    ["='{x} data'!A{row}", "=[@[{x}]]&A{row}"],
+    "formula, written",
+    [("='{x} data'!A{row}", "'{x} data'!A2"), ("=[@[{x}]]&A{row}", "[@[{x}]]&amp;A2")],
 )
-def test_braces_in_sheet_names_and_structured_refs_are_text(tmp_path, formula):
-    write_worksheet(ROWS, str(tmp_path / "o.xlsx"), formula_columns={"c": formula})
+def test_braces_in_sheet_names_and_structured_refs_are_text(tmp_path, formula, written):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(ROWS, str(p), formula_columns={"c": formula})
+    assert re.findall(r"<f>([^<]*)</f>", sheet_xml(p))[0] == written
 
 
 def test_double_quote_inside_sheet_name_does_not_hide_placeholder(tmp_path):
