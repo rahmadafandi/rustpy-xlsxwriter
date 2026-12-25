@@ -105,9 +105,6 @@ impl IgnoreErrors {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
-            return Ok(());
-        }
         let first = header_row + 1;
         let last = header_row + data_rows;
 
@@ -115,6 +112,10 @@ impl IgnoreErrors {
             let Some(idx) = column_index(headers, column, "ignore_errors", py)? else {
                 continue;
             };
+            // Checked above for an unknown column, but there is no range.
+            if data_rows == 0 {
+                continue;
+            }
             let col = idx as u16;
             worksheet
                 .ignore_error_range(first, col, last, col, *error)

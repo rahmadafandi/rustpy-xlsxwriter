@@ -22,7 +22,7 @@ use rust_xlsxwriter::{
 };
 
 use crate::format::parse_color;
-use crate::options::{column_index, reject_unknown_keys, value_err};
+use crate::options::{column_index, comparison, reject_unknown_keys, value_err, Cmp, COMPARISONS};
 
 /// Every key a rule may carry, across every type: the union of
 /// [`type_keys`], checked first so a misspelled key gets the full list.
@@ -129,8 +129,20 @@ pub enum Rule {
     IconSet(ConditionalFormatIconSet),
     Blank(ConditionalFormatBlank),
     Error(ConditionalFormatError),
-    Formula(ConditionalFormatFormula),
+    /// The formula's text and format: its `{row}` is only known once the
+    /// header row is.
+    Formula(String, Option<XlsxFormat>),
     Date(ConditionalFormatDate),
+}
+
+/// The placeholders a rule formula takes, both the first data row: Excel
+/// reads the formula as written for the range's top-left cell.
+pub const ROW_PLACEHOLDERS: &[&str] = &["row", "first"];
+
+/// Fill [`ROW_PLACEHOLDERS`] with `first`, the 0-based first data row.
+pub fn fill_rows(formula: &str, first: u32) -> String {
+    let row = (first + 1).to_string();
+    formula.replace("{row}", &row).replace("{first}", &row)
 }
 
 /// Rules for one column, by header name.
@@ -143,7 +155,16 @@ where
     T: for<'a> FromPyObject<'a, 'py>,
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
-    crate::data_validation::typed(map, key, "conditional_formats")
+    crate::options::opt_at(map, key, "conditional_formats")
+}
+
+/// [`get`] for a number, refusing a bool.
+fn get_num<'py, T>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    crate::options::opt_num_at(map, key, "conditional_formats")
 }
 
 fn need<'py, T>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<T>
@@ -179,7 +200,7 @@ fn color_of(map: &Bound<'_, PyDict>, key: &str) -> PyResult<Option<rust_xlsxwrit
         Some(s) => Ok(Some(parse_color(&s).map_err(|e| {
             value_err(format!(
                 "conditional_formats: '{key}': {}",
-                crate::data_validation::message(&e)
+                crate::options::message(&e)
             ))
         })?)),
         None => Ok(None),
@@ -226,40 +247,29 @@ fn type_keys(kind: &str) -> &'static [&'static str] {
 /// which has its own Excel rule rather than a string shoved through this one.
 fn cell_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatCellRule<f64>> {
     let criteria: String = need(map, "criteria", "cell")?;
-    for key in ["value", "min", "max"] {
-        crate::data_validation::not_bool(map, key, "conditional_formats")?;
-    }
-    match criteria.as_str() {
-        "between" | "not_between" => {
-            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
-            let min = finite(need(map, "min", "cell")?, "min")?;
-            let max = finite(need(map, "max", "cell")?, "max")?;
-            Ok(if criteria == "between" {
-                ConditionalFormatCellRule::Between(min, max)
-            } else {
-                ConditionalFormatCellRule::NotBetween(min, max)
-            })
-        }
-        _ => {
-            let v = finite(need(map, "value", "cell")?, "value")?;
-            let rule = match criteria.as_str() {
-                "==" | "equal_to" => ConditionalFormatCellRule::EqualTo(v),
-                "!=" | "not_equal_to" => ConditionalFormatCellRule::NotEqualTo(v),
-                ">" | "greater_than" => ConditionalFormatCellRule::GreaterThan(v),
-                ">=" => ConditionalFormatCellRule::GreaterThanOrEqualTo(v),
-                "<" | "less_than" => ConditionalFormatCellRule::LessThan(v),
-                "<=" => ConditionalFormatCellRule::LessThanOrEqualTo(v),
-                other => {
-                    return Err(value_err(format!(
-                        "conditional_formats: unknown criteria '{other}' for a 'cell' rule \
-                         (expected ==, !=, >, >=, <, <=, between, not_between)"
-                    )))
-                }
-            };
-            crate::data_validation::unused(map, &criteria, "conditional_formats")?;
-            Ok(rule)
-        }
-    }
+    let cmp = comparison(&criteria).ok_or_else(|| {
+        value_err(format!(
+            "conditional_formats: unknown criteria '{criteria}' for a 'cell' rule \
+             (expected {COMPARISONS})"
+        ))
+    })?;
+    crate::options::unused(map, cmp, &criteria, "conditional_formats")?;
+    let num = |key: &str| -> PyResult<f64> {
+        let v = get_num(map, key)?.ok_or_else(|| {
+            value_err(format!("conditional_formats: a 'cell' rule needs '{key}'"))
+        })?;
+        finite(v, key)
+    };
+    Ok(match cmp {
+        Cmp::Between => ConditionalFormatCellRule::Between(num("min")?, num("max")?),
+        Cmp::NotBetween => ConditionalFormatCellRule::NotBetween(num("min")?, num("max")?),
+        Cmp::EqualTo => ConditionalFormatCellRule::EqualTo(num("value")?),
+        Cmp::NotEqualTo => ConditionalFormatCellRule::NotEqualTo(num("value")?),
+        Cmp::GreaterThan => ConditionalFormatCellRule::GreaterThan(num("value")?),
+        Cmp::GreaterThanOrEqualTo => ConditionalFormatCellRule::GreaterThanOrEqualTo(num("value")?),
+        Cmp::LessThan => ConditionalFormatCellRule::LessThan(num("value")?),
+        Cmp::LessThanOrEqualTo => ConditionalFormatCellRule::LessThanOrEqualTo(num("value")?),
+    })
 }
 
 fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
@@ -289,8 +299,7 @@ fn text_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTextRule> {
 
 fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
     let criteria = get(map, "criteria")?.unwrap_or_else(|| "top".to_string());
-    crate::data_validation::not_bool(map, "value", "conditional_formats")?;
-    let n: u16 = get(map, "value")?.unwrap_or(10);
+    let n: u16 = get_num(map, "value")?.unwrap_or(10);
     if !matches!(
         criteria.as_str(),
         "top" | "bottom" | "top_percent" | "bottom_percent"
@@ -315,13 +324,7 @@ fn top_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatTopRule> {
         "top" => ConditionalFormatTopRule::Top(n),
         "bottom" => ConditionalFormatTopRule::Bottom(n),
         "top_percent" => ConditionalFormatTopRule::TopPercent(n),
-        "bottom_percent" => ConditionalFormatTopRule::BottomPercent(n),
-        other => {
-            return Err(value_err(format!(
-                "conditional_formats: unknown criteria '{other}' for a 'top' rule \
-                 (expected top, bottom, top_percent, bottom_percent)"
-            )))
-        }
+        _ => ConditionalFormatTopRule::BottomPercent(n),
     })
 }
 
@@ -386,7 +389,7 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
         let wrong_type = |e: PyErr| {
             value_err(format!(
                 "conditional_formats: 'thresholds' has the wrong type: {}",
-                crate::data_validation::message(&e)
+                crate::options::message(&e)
             ))
         };
         let value_type = match kind_name.as_str() {
@@ -422,12 +425,10 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
                 crate::formula::check_formula(&text, "conditional_formats")?;
                 ConditionalFormatCustomIcon::new().set_rule(value_type, Formula::new(text))
             } else {
-                if value.extract::<bool>().is_ok() {
-                    return Err(value_err(format!(
-                        "conditional_formats: 'thresholds' must be numbers, not {value}"
-                    )));
-                }
-                let n = finite(value.extract().map_err(wrong_type)?, "thresholds")?;
+                let n = finite(
+                    crate::options::num_as(value, "thresholds", "conditional_formats")?,
+                    "thresholds",
+                )?;
                 let bounded = matches!(
                     value_type,
                     ConditionalFormatType::Percent | ConditionalFormatType::Percentile
@@ -585,11 +586,8 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
         "formula" => {
             let formula: String = need(map, "value", "formula")?;
             crate::formula::check_formula(&formula, "conditional_formats")?;
-            let mut r = ConditionalFormatFormula::new().set_rule(formula.as_str());
-            if let Some(f) = fmt {
-                r = r.set_format(f);
-            }
-            Rule::Formula(r)
+            crate::formula::check_placeholders(&formula, ROW_PLACEHOLDERS, "conditional_formats")?;
+            Rule::Formula(formula, fmt)
         }
         "date" => {
             let mut r = ConditionalFormatDate::new().set_rule(date_rule(map)?);
@@ -674,7 +672,7 @@ impl ConditionalFormats {
         for (key, value) in map.iter() {
             let column = crate::options::key_str(&key, "conditional_formats")?;
             let parse_rule = |rule: &Bound<'_, PyDict>| {
-                parse_rule(rule).map_err(|e| crate::data_validation::in_column(e, &column))
+                parse_rule(rule).map_err(|e| crate::options::in_column(e, &column))
             };
             // One rule, or several stacked on the same column.
             let rules = match value.cast::<PyDict>() {
@@ -716,9 +714,6 @@ impl ConditionalFormats {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
-            return Ok(());
-        }
         let first = header_row + 1;
         let last = header_row + data_rows;
 
@@ -726,6 +721,10 @@ impl ConditionalFormats {
             let Some(idx) = column_index(headers, column, "conditional_formats", py)? else {
                 continue;
             };
+            // Checked above for an unknown column, but there is no range.
+            if data_rows == 0 {
+                continue;
+            }
             let col = idx as u16;
             match rule {
                 Rule::Cell(r) => worksheet.add_conditional_format(first, col, last, col, r),
@@ -739,7 +738,14 @@ impl ConditionalFormats {
                 Rule::IconSet(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Blank(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Error(r) => worksheet.add_conditional_format(first, col, last, col, r),
-                Rule::Formula(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::Formula(formula, fmt) => {
+                    let mut r = ConditionalFormatFormula::new()
+                        .set_rule(fill_rows(formula, first).as_str());
+                    if let Some(f) = fmt {
+                        r = r.set_format(f.clone());
+                    }
+                    worksheet.add_conditional_format(first, col, last, col, &r)
+                }
                 Rule::Date(r) => worksheet.add_conditional_format(first, col, last, col, r),
             }
             .map_err(|e| {

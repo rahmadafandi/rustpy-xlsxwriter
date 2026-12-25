@@ -246,7 +246,9 @@ def test_autofit_fits_the_column_after_a_collapsed_group(tmp_path, buffered):
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
-    with pytest.warns(UserWarning, match="unknown column in group 'nope'..'q2'"):
+    with pytest.warns(
+        UserWarning, match="outline: group 'nope'..'q2': unknown column 'nope', skipped"
+    ):
         path = _write(tmp_path, {"columns": [{"from": "nope", "to": "q2"}]})
     assert _cols(path) == []
 
@@ -275,7 +277,7 @@ def test_unknown_key_raises(tmp_path):
 
 
 def test_unknown_key_inside_a_group_raises(tmp_path):
-    with pytest.raises(ValueError, match="unknown key 'start' in a 'rows' group"):
+    with pytest.raises(ValueError, match="outline: a 'rows' group: unknown key 'start'"):
         _write(tmp_path, {"rows": [{"start": 1, "to": 2}]})
 
 

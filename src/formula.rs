@@ -126,11 +126,64 @@ pub fn formula_problem(formula: &str) -> Option<String> {
     }
     if depth > 0 {
         return Some(format!(
-            "{depth} parenthesis{} left unclosed",
-            if depth == 1 { " is" } else { "es are" }
+            "{depth} {} left unclosed",
+            if depth == 1 {
+                "parenthesis is"
+            } else {
+                "parentheses are"
+            }
         ));
     }
     None
+}
+
+/// The first `{name}` placeholder in `formula` that is not in `allowed`.
+///
+/// Only identifier-shaped tokens outside a string literal count, so an array
+/// constant (`{1,2}`, `{TRUE}`) or braces in quoted text are left alone.
+pub fn unknown_placeholder(formula: &str, allowed: &[&str]) -> Option<String> {
+    let mut in_double = false;
+    let mut rest = formula;
+    while let Some(i) = rest.find(['"', '{']) {
+        // Both delimiters are one byte.
+        let quote = rest.as_bytes()[i] == b'"';
+        rest = &rest[i + 1..];
+        if quote {
+            // A doubled quote inside a string toggles twice, which is a no-op.
+            in_double = !in_double;
+            continue;
+        }
+        if in_double {
+            continue;
+        }
+        let Some(end) = rest.find('}') else { break };
+        let name = &rest[..end];
+        let ident = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let constant = name.eq_ignore_ascii_case("true") || name.eq_ignore_ascii_case("false");
+        if ident && !constant && !allowed.contains(&name) {
+            return Some(format!("{{{name}}}"));
+        }
+    }
+    None
+}
+
+/// [`unknown_placeholder`] as the `ValueError` for option `what`.
+pub fn check_placeholders(formula: &str, allowed: &[&str], what: &str) -> PyResult<()> {
+    match unknown_placeholder(formula, allowed) {
+        Some(token) => {
+            let supported = allowed
+                .iter()
+                .map(|a| format!("{{{a}}}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(value_err(format!(
+                "{what}: unknown placeholder '{token}' (supported here: {supported}). \
+                 Formula: {formula}"
+            )))
+        }
+        None => Ok(()),
+    }
 }
 
 /// Read `formula_columns` — an ordered `{header: formula}` mapping.
@@ -168,6 +221,11 @@ known while rows are still streaming. Use totals_row for a whole-column formula,
 or {{row}} for a per-row one."
             )));
         }
+        check_placeholders(
+            &template,
+            &["row", "first"],
+            &format!("formula_columns['{header}']"),
+        )?;
         out.push(FormulaColumn { header, template });
     }
     Ok(out)

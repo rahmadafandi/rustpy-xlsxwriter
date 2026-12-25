@@ -93,14 +93,14 @@ def test_a_custom_integer_past_32_bits_is_refused():
 
 
 def test_an_unsupported_custom_value_is_refused():
-    with pytest.raises(TypeError, match="'Tags'"):
+    with pytest.raises(ValueError, match="'Tags'"):
         _write(properties={"custom": {"Tags": ["a", "b"]}})
 
 
 @pytest.mark.parametrize("missing", ["NaT", "NA"])
 def test_a_missing_custom_value_is_refused_by_name(missing):
     pd = pytest.importorskip("pandas")
-    with pytest.raises(TypeError, match="'Cutoff'"):
+    with pytest.raises(ValueError, match="'Cutoff'"):
         _write(properties={"custom": {"Cutoff": getattr(pd, missing)}})
 
 

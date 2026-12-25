@@ -436,8 +436,8 @@ def test_wrong_value_type_names_the_key_and_column(tmp_path):
             {"type": "cell", "criteria": "between", "min": 1, "max": 5, "value": 3},
             "'value' is not used",
         ),
-        ({"type": "cell", "criteria": ">", "value": True}, "must be a number"),
-        ({"type": "top", "value": True}, "must be a number"),
+        ({"type": "cell", "criteria": ">", "value": True}, "has the wrong type: expected a number"),
+        ({"type": "top", "value": True}, "has the wrong type: expected a number"),
     ],
 )
 def test_a_key_the_criteria_ignores_or_a_bool_number_raises(tmp_path, rule, match):
@@ -540,7 +540,9 @@ def test_the_wrong_number_of_thresholds_is_refused():
 
 
 def test_a_bool_threshold_is_refused():
-    with pytest.raises(ValueError, match="'thresholds' must be numbers, not True"):
+    with pytest.raises(
+        ValueError, match="'thresholds' has the wrong type: expected a number, not True"
+    ):
         _write(
             {
                 "score": {

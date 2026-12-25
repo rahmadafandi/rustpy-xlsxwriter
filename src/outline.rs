@@ -12,9 +12,10 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Worksheet, XlsxError};
 
 use crate::errors::xlsx_err;
-use crate::options::{extract_as, value_err};
+use crate::options::{column_index, extract_as, num_as, reject_unknown_keys, value_err};
 
 const KEYS: [&str; 4] = ["rows", "columns", "symbols_above", "symbols_to_left"];
+const GROUP_KEYS: [&str; 3] = ["from", "to", "collapsed"];
 
 /// The crate's default column width in pixels, for the default format this
 /// crate always uses.
@@ -45,15 +46,7 @@ fn group_parts<'py>(
             "outline: every '{what}' group must be a dict with 'from' and 'to'"
         ))
     })?;
-    for key in map.keys().iter() {
-        let name = crate::options::key_str(&key, "outline")?;
-        if !["from", "to", "collapsed"].contains(&name.as_str()) {
-            return Err(value_err(format!(
-                "outline: unknown key '{name}' in a '{what}' group \
-                 (expected from, to, collapsed)"
-            )));
-        }
-    }
+    reject_unknown_keys(map, &format!("outline: a '{what}' group"), &GROUP_KEYS)?;
     let first = map
         .get_item("from")?
         .ok_or_else(|| value_err(format!("outline: a '{what}' group needs 'from'")))?;
@@ -113,8 +106,8 @@ impl Outline {
                     for item in groups(&value, "rows")? {
                         let (first, last, collapsed) = group_parts(&item?, "rows")?;
                         outline.rows.push((
-                            extract_as(&first, "from", "outline")?,
-                            extract_as(&last, "to", "outline")?,
+                            num_as(&first, "from", "outline")?,
+                            num_as(&last, "to", "outline")?,
                             collapsed,
                         ));
                     }
@@ -202,18 +195,12 @@ impl Outline {
         if self.columns.is_empty() {
             return Ok(());
         }
-        let warnings = py.import("warnings")?;
         for (from, to, collapsed) in &self.columns {
+            let what = format!("outline: group '{from}'..'{to}'");
             let (Some(first), Some(last)) = (
-                headers.iter().position(|h| h == from),
-                headers.iter().position(|h| h == to),
+                column_index(headers, from, &what, py)?,
+                column_index(headers, to, &what, py)?,
             ) else {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
-                        "outline: unknown column in group '{from}'..'{to}', skipped"
-                    ),),
-                )?;
                 continue;
             };
             if first > last {

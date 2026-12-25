@@ -66,6 +66,10 @@ impl Buttons {
             reject_unknown_keys(map, &at, &KEYS)?;
             let name: String = opt_at(map, "macro", &at)?
                 .ok_or_else(|| value_err(format!("{at}: needs 'macro', the macro it runs")))?;
+            // Excel writes the button with no macro to run, and clicking it errors.
+            if name.trim().is_empty() {
+                return Err(value_err(format!("{at}: 'macro' is empty")));
+            }
             let mut button = Button::new().set_macro(name);
             if let Some(caption) = opt_at::<String>(map, "caption", &at)? {
                 button = button.set_caption(caption);
@@ -82,8 +86,8 @@ impl Buttons {
                 button = button.set_alt_text(alt);
             }
             let (row, col) = (
-                crate::options::opt_at(map, "row", &at)?.unwrap_or(0),
-                crate::options::opt_at(map, "col", &at)?.unwrap_or(0),
+                crate::options::opt_num_at(map, "row", &at)?.unwrap_or(0),
+                crate::options::opt_num_at(map, "col", &at)?.unwrap_or(0),
             );
             crate::charts::check_extent(
                 &at,

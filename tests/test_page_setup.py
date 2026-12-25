@@ -170,7 +170,7 @@ def test_all_margins(tmp_path):
 
 
 def test_unknown_margin_raises(tmp_path):
-    with pytest.raises(ValueError, match="unknown margin 'middle'"):
+    with pytest.raises(ValueError, match=r"page_setup\['margins'\]: unknown key 'middle'"):
         _sheet(tmp_path, margins={"middle": 1.0})
 
 

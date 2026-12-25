@@ -61,15 +61,7 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
         ))
     })?;
     let at = format!("notes['{column}']");
-    for key in map.keys().iter() {
-        let name = key_str(&key, &at)?;
-        if !KEYS.contains(&name.as_str()) {
-            return Err(value_err(format!(
-                "notes: unknown key '{name}' for '{column}' (expected one of {})",
-                KEYS.join(", ")
-            )));
-        }
-    }
+    crate::options::reject_unknown_keys(map, &at, &KEYS)?;
     let text: String = map
         .get_item("text")?
         .ok_or_else(|| value_err(format!("notes: '{column}' needs 'text'")))

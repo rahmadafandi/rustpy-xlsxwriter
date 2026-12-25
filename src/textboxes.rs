@@ -84,7 +84,7 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
     if let Some(c) = color("font_color")? {
         font = font.set_color(c);
     }
-    if let Some(size) = opt_at::<f64>(map, "font_size", &at)? {
+    if let Some(size) = crate::options::opt_num_at::<f64>(map, "font_size", &at)? {
         // Excel's range. The crate writes any other size, and the file opens
         // as damaged.
         if !(1.0..=4000.0).contains(&size) {
@@ -138,8 +138,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<(u32, u16, Shape)> {
         shape = shape.set_alt_text(alt);
     }
     let (row, col) = (
-        crate::options::opt_at(map, "row", &at)?.unwrap_or(0),
-        crate::options::opt_at(map, "col", &at)?.unwrap_or(0),
+        crate::options::opt_num_at(map, "row", &at)?.unwrap_or(0),
+        crate::options::opt_num_at(map, "col", &at)?.unwrap_or(0),
     );
     crate::charts::check_extent(
         &at,

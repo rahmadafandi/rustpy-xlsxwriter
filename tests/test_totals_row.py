@@ -139,7 +139,8 @@ def test_autofilter_range_excludes_the_totals_row(tmp_path):
     )
     ws = _sheet(path)
     assert ws.auto_filter.ref == "A1:C5"
-    assert ws["B6"].value == "=SUM(B2:B5)"
+    # SUBTOTAL, so the total follows the filter instead of counting hidden rows.
+    assert ws["B6"].value == "=SUBTOTAL(109,B2:B5)"
 
 
 def test_uncomputed_result_reads_as_none_not_zero(tmp_path):
