@@ -299,8 +299,8 @@ impl Cells {
         Ok(())
     }
 
-    /// Rewrite each cell with no format, on a row with none, with `guard`'s
-    /// format for its column; see [`crate::worksheet::DateGuard`].
+    /// Rewrite each cell with no format with `guard`'s format for its
+    /// column, under its row's format; see [`crate::worksheet::DateGuard`].
     pub fn keep_general<'f>(
         &self,
         worksheet: &mut Worksheet,
@@ -308,8 +308,9 @@ impl Cells {
         layout: &crate::layout::SheetLayout,
     ) -> PyResult<()> {
         for c in self.0.iter().filter(|c| c.format.is_none()) {
-            if let (None, Some(g)) = (layout.row_format(c.row), guard(usize::from(c.col))) {
-                keep_general(worksheet, c.row, c.col, &c.value, g, layout.reps())?;
+            if let Some(g) = guard(usize::from(c.col)) {
+                let row_fmt = layout.row_format(c.row);
+                keep_general(worksheet, c.row, c.col, &c.value, g, row_fmt, layout.reps())?;
             }
         }
         Ok(())
@@ -336,19 +337,31 @@ impl Cells {
 }
 
 /// Write `value` again with `general`, unless it carries a format anyway (a
-/// datetime) or is no cell at all (a blank).
+/// datetime) or is no cell at all (a blank). On a `row_formats` row the
+/// row's format goes on top: a cell without one would combine it with the
+/// column's datetime format. A number format of the row's wins over General.
 pub fn keep_general(
     worksheet: &mut Worksheet,
     row: u32,
     col: u16,
     value: &Value,
     general: &Format,
+    row_fmt: Option<&Format>,
     reps: NumReps<'_>,
 ) -> PyResult<()> {
     if matches!(value, Value::DateTime(..) | Value::Blank) {
         return Ok(());
     }
-    write(worksheet, row, col, value, Some(general), None, reps)
+    let merged = row_fmt.map(|r| r.merge(general));
+    write(
+        worksheet,
+        row,
+        col,
+        value,
+        Some(merged.as_ref().unwrap_or(general)),
+        None,
+        reps,
+    )
 }
 
 /// Write one value, as a cell in `cells` or the value of a merged range.

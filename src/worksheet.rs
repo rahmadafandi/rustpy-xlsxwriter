@@ -185,8 +185,17 @@ impl DateGuard {
             .keep_general(worksheet, |col| self.fmt(col), layout)?;
         for (row, col, _, _, value, fmt) in &layout.merges {
             let guard = self.fmt(usize::from(*col));
-            if let (None, None, Some(g)) = (fmt, layout.row_format(*row), guard) {
-                crate::cells::keep_general(worksheet, *row, *col, value, g, layout.reps())?;
+            if let (None, Some(g)) = (fmt, guard) {
+                let row_fmt = layout.row_format(*row);
+                crate::cells::keep_general(
+                    worksheet,
+                    *row,
+                    *col,
+                    value,
+                    g,
+                    row_fmt,
+                    layout.reps(),
+                )?;
             }
         }
         Ok(())
