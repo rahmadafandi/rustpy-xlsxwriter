@@ -210,3 +210,36 @@ def test_sparkline_missing_column_warns_once(tmp_path):
         sparklines={"zz": {"from": "zz", "to": "b"}},
     )
     assert len([m for m in msgs if "unknown column 'zz'" in m]) == 1, msgs
+
+
+# --- page setup --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["&L&G", "&C&[Picture]"])
+def test_header_picture_code_is_refused(tmp_path, text):
+    with pytest.raises(ValueError, match="page_setup: 'footer' has a picture code"):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), page_setup={"footer": text})
+
+
+def test_escaped_ampersand_before_g_is_text(tmp_path):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(ROWS, str(p), page_setup={"header": "&LR&&G"})
+    assert "R&amp;&amp;G" in _xml(p)
+
+
+def test_first_page_number_zero_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="'first_page_number' must be 1 or more"):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), page_setup={"first_page_number": 0})
+
+
+def test_page_setup_accepts_lists(tmp_path):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(
+        ROWS,
+        str(p),
+        page_setup={"print_area": [0, 0, 5, 1], "repeat_rows": [0, 1], "repeat_columns": [0, 1]},
+    )
+    wb = _xml(p, "xl/workbook.xml")
+    assert "Sheet1!$A$1:$B$6" in wb and "Sheet1!$1:$2" in wb and "Sheet1!$A:$B" in wb
+    write_worksheet(ROWS, str(p), page_setup={"fit_to_pages": [1, 0]})
+    assert '<pageSetup fitToHeight="0"' in _xml(p)
