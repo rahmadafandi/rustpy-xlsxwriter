@@ -512,6 +512,12 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build a wheel from the sdist
+        # Proves the sdist excludes leave everything the build needs.
+        run: pip wheel --no-deps dist/*.tar.gz -w "$RUNNER_TEMP/sdist-wheel"
       - name: Upload sdist
         uses: actions/upload-artifact@v7
         with:
