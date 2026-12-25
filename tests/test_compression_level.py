@@ -93,3 +93,9 @@ def test_csv_output_warns_that_it_is_ignored(tmp_path):
     what the warning for every other Excel-only option exists to prevent."""
     with pytest.warns(UserWarning, match=r"compression_level"):
         FastExcel(str(tmp_path / "out.csv"), compression_level=1).sheet("S", ROWS).save()
+
+
+@pytest.mark.parametrize("level", [True, False])
+def test_a_bool_is_not_a_level(tmp_path, level):
+    with pytest.raises(ValueError, match=r"^compression_level must be an int from 1 to 9, not the"):
+        write_worksheet(ROWS, str(tmp_path / "bad.xlsx"), compression_level=level)

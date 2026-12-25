@@ -44,6 +44,11 @@ pub fn apply_compression_level(
     let Some(given) = level.filter(|v| !v.is_none()) else {
         return Ok(());
     };
+    if given.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(crate::options::value_err(format!(
+            "compression_level must be an int from 1 to 9, not the bool {given}"
+        )));
+    }
     // Wider than i64 is out of range too, not an OverflowError.
     let level = match given.extract::<i64>() {
         Ok(l) => Some(l),
