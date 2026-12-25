@@ -284,6 +284,22 @@ impl Cells {
         Ok(())
     }
 
+    /// Rewrite each cell with no format, on a row with none, with `guard`'s
+    /// format for its column; see [`crate::worksheet::DateGuard`].
+    pub fn keep_general<'f>(
+        &self,
+        worksheet: &mut Worksheet,
+        guard: impl Fn(usize) -> Option<&'f Format>,
+        layout: &crate::layout::SheetLayout,
+    ) -> PyResult<()> {
+        for c in self.0.iter().filter(|c| c.format.is_none()) {
+            if let (None, Some(g)) = (layout.row_format(c.row), guard(usize::from(c.col))) {
+                keep_general(worksheet, c.row, c.col, &c.value, g, layout.reps())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse a cell inside a merged range, the top-left one included: the
     /// merge covers it, so it would be written where nobody can see it.
     pub fn check_merges(&self, merges: &[(u32, u16, u32, u16)]) -> PyResult<()> {
@@ -302,6 +318,22 @@ impl Cells {
         }
         Ok(())
     }
+}
+
+/// Write `value` again with `general`, unless it carries a format anyway (a
+/// datetime) or is no cell at all (a blank).
+pub fn keep_general(
+    worksheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    value: &Value,
+    general: &Format,
+    reps: NumReps<'_>,
+) -> PyResult<()> {
+    if matches!(value, Value::DateTime(..) | Value::Blank) {
+        return Ok(());
+    }
+    write(worksheet, row, col, value, Some(general), None, reps)
 }
 
 /// Write one value, as a cell in `cells` or the value of a merged range.

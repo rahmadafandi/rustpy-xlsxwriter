@@ -105,6 +105,108 @@ pub(crate) enum DateCol {
     Dates,
 }
 
+/// General for what the sheet writes outside the data in a column that took
+/// a datetime column format: the header, `cells` and merge values. A cell
+/// with no format of its own inherits the column's, so a number among them
+/// would show as a date. Bold in an `index_columns` column, as the column is.
+pub(crate) struct DateGuard {
+    /// The columns whose datetime format is the sheet's own, not one from
+    /// `column_formats`, which they are meant to inherit.
+    dates: Vec<bool>,
+    index: Vec<bool>,
+    general: Format,
+    bold: Format,
+}
+
+impl DateGuard {
+    pub(crate) fn new(
+        dates: Vec<bool>,
+        index_columns: Option<&Vec<String>>,
+        headers: &[String],
+    ) -> Self {
+        let general = Format::new().set_num_format("General");
+        DateGuard {
+            dates,
+            index: headers
+                .iter()
+                .map(|h| index_columns.is_some_and(|names| names.contains(h)))
+                .collect(),
+            bold: general.clone().set_bold(),
+            general,
+        }
+    }
+
+    /// The format for an unformatted cell of column `col`, or `None` when it
+    /// can inherit the column's.
+    pub(crate) fn fmt(&self, col: usize) -> Option<&Format> {
+        if !self.dates.get(col).copied().unwrap_or(false) {
+            return None;
+        }
+        Some(if self.index.get(col).copied().unwrap_or(false) {
+            &self.bold
+        } else {
+            &self.general
+        })
+    }
+
+    /// Rewrite the header cells of the guarded columns, when the header
+    /// carries no format: neither its own nor bold nor its row's.
+    pub(crate) fn headers(
+        &self,
+        worksheet: &mut rust_xlsxwriter::Worksheet,
+        layout: &crate::layout::SheetLayout,
+        headers: &[String],
+        bold_headers: bool,
+        header_format: Option<&crate::format::Format>,
+    ) -> PyResult<()> {
+        let row = layout.header_row;
+        if bold_headers || header_format.is_some() || layout.row_format(row).is_some() {
+            return Ok(());
+        }
+        for (col, header) in headers.iter().enumerate() {
+            if let Some(fmt) = self.fmt(col) {
+                write_opt(worksheet, row, col as u16, header.as_str(), Some(fmt))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Rewrite the guarded `cells` and merge values. Only on a buffered
+    /// sheet: in constant-memory mode those rows went out before any
+    /// datetime column format was set, and `cells` below the header make
+    /// the sheet buffered.
+    pub(crate) fn cells(
+        &self,
+        worksheet: &mut rust_xlsxwriter::Worksheet,
+        layout: &crate::layout::SheetLayout,
+    ) -> PyResult<()> {
+        layout
+            .cells
+            .keep_general(worksheet, |col| self.fmt(col), layout)?;
+        for (row, col, _, _, value, fmt) in &layout.merges {
+            let guard = self.fmt(usize::from(*col));
+            if let (None, None, Some(g)) = (fmt, layout.row_format(*row), guard) {
+                crate::cells::keep_general(worksheet, *row, *col, value, g, layout.reps())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The Arrow types `arrow_writer::set_datetime_column_formats` gives the
+/// datetime column format, a dictionary of them included.
+fn is_date_type(dt: &arrow_schema::DataType) -> bool {
+    use arrow_schema::DataType;
+    let dt = match dt {
+        DataType::Dictionary(_, value) => value.as_ref(),
+        dt => dt,
+    };
+    matches!(
+        dt,
+        DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _)
+    )
+}
+
 /// Which of `headers` are `index_columns`, paired with the bold format their
 /// cells take; `None` when there are none.
 pub(crate) fn index_mask<'f>(
@@ -145,21 +247,27 @@ impl<'a> ExcelCell<'a> {
         self.unfilterable.mark(self.col);
         let fmt = self.col_override.unwrap_or(self.datetime_fmt);
         let state = &mut self.date_cols[self.col as usize];
-        if *state == DateCol::Fresh {
+        let first = *state == DateCol::Fresh;
+        if first {
             *state = DateCol::Dates;
-            self.worksheet
-                .set_column_format(self.col, self.column_datetime)
-                .map_err(xlsx_err)?;
         }
         if self.per_cell_datetime || self.row_fmt.is_some() || *state == DateCol::Numbers {
             self.worksheet
                 .write_datetime_with_format(self.row, self.col, excel_dt, fmt)
                 .map_err(xlsx_err)?;
-            return Ok(());
+        } else {
+            self.worksheet
+                .write_datetime(self.row, self.col, excel_dt)
+                .map_err(xlsx_err)?;
         }
-        self.worksheet
-            .write_datetime(self.row, self.col, excel_dt)
-            .map_err(xlsx_err)?;
+        // After the write: in constant-memory mode that flushes the header
+        // row, which would otherwise take the column's date format too. The
+        // cell's own row is still open, so it takes the format.
+        if first {
+            self.worksheet
+                .set_column_format(self.col, self.column_datetime)
+                .map_err(xlsx_err)?;
+        }
         Ok(())
     }
 
@@ -328,6 +436,7 @@ fn write_worksheet_content(
     url_columns: Option<&Bound<'_, PyAny>>,
     formula_columns: Option<&Bound<'_, PyAny>>,
     columns: Option<&Vec<String>>,
+    buffered: bool,
     py: Python,
 ) -> PyResult<(Vec<String>, u32)> {
     let float_fmt = float_format.map(|s| Format::new().set_num_format(s));
@@ -349,6 +458,9 @@ fn write_worksheet_content(
     let mut final_headers: Vec<String> = Vec::new();
     // Number of data rows written, needed for the autofilter range.
     let mut data_rows: u32 = 0;
+    // The columns that took the sheet's datetime column format; see
+    // [`DateGuard`].
+    let mut date_mask: Vec<bool> = Vec::new();
 
     // Merges, row heights and row formats must all land before the first data
     // cell — constant-memory mode cannot revisit a flushed row.
@@ -368,13 +480,15 @@ fn write_worksheet_content(
                     df: &Py<PyAny>,
                     polars: bool,
                     final_headers: &mut Vec<String>,
-                    data_rows: &mut u32| {
+                    data_rows: &mut u32,
+                    date_mask: &mut Vec<bool>| {
         write_dataframe(
             worksheet,
             py,
             df,
             final_headers,
             data_rows,
+            date_mask,
             column_formats,
             float_fmt.as_ref(),
             &datetime_fmt,
@@ -557,6 +671,23 @@ fn write_worksheet_content(
                             )?;
                             // …then explicit column_formats override them (and any other cols).
                             crate::format::apply_column_formats(worksheet, &plain)?;
+                            date_mask = batch
+                                .schema()
+                                .fields()
+                                .iter()
+                                .enumerate()
+                                .map(|(c, f)| is_date_type(f.data_type()) && plain.col(c).is_none())
+                                .collect();
+                            // The header row is still open in constant-memory
+                            // mode, so it would take the date format too.
+                            DateGuard::new(date_mask.clone(), index_columns, &final_headers)
+                                .headers(
+                                    worksheet,
+                                    layout,
+                                    &final_headers,
+                                    bold_headers,
+                                    header_format,
+                                )?;
                             formats_set = true;
                         }
 
@@ -605,6 +736,7 @@ fn write_worksheet_content(
                     polars,
                     &mut final_headers,
                     &mut data_rows,
+                    &mut date_mask,
                 )?;
             }
         }
@@ -892,6 +1024,13 @@ fn write_worksheet_content(
                 }
                 data_rows = row_idx as u32 + 1;
             }
+            if let Some((plain, _)) = &palettes {
+                date_mask = date_cols
+                    .iter()
+                    .enumerate()
+                    .map(|(c, s)| *s == DateCol::Dates && plain.col(c).is_none())
+                    .collect();
+            }
             if let Some(i) = note_seen.iter().position(|seen| !seen && data_rows > 0) {
                 return Err(crate::options::value_err(format!(
                     "note_columns on sheet '{}': '{}' is in no record",
@@ -902,10 +1041,24 @@ fn write_worksheet_content(
         }
 
         WorksheetData::PandasDataFrame(df) => {
-            write_df(worksheet, df, false, &mut final_headers, &mut data_rows)?;
+            write_df(
+                worksheet,
+                df,
+                false,
+                &mut final_headers,
+                &mut data_rows,
+                &mut date_mask,
+            )?;
         }
         WorksheetData::PolarsDataFrame(df) => {
-            write_df(worksheet, df, true, &mut final_headers, &mut data_rows)?;
+            write_df(
+                worksheet,
+                df,
+                true,
+                &mut final_headers,
+                &mut data_rows,
+                &mut date_mask,
+            )?;
         }
     }
 
@@ -959,6 +1112,17 @@ fn write_worksheet_content(
             header_format.map(|h| &h.inner),
             layout.row_format(layout.header_row),
         )?;
+    }
+    if buffered {
+        let guard = DateGuard::new(date_mask, index_columns, &final_headers);
+        guard.headers(
+            worksheet,
+            layout,
+            &final_headers,
+            bold_headers,
+            header_format,
+        )?;
+        guard.cells(worksheet, layout)?;
     }
     layout.apply_totals(worksheet, &final_headers, data_rows, py)?;
 
@@ -1377,7 +1541,8 @@ pub fn write_worksheets(
         // constant-memory mode the crate sizes columns from the last row only.
         // ponytail: autofit buffers the whole sheet; track per-column widths
         // in the cell writers if memory on huge autofit sheets matters.
-        let worksheet = if dedupe || autofit || layout.needs_buffered_rows() {
+        let buffered = dedupe || autofit || layout.needs_buffered_rows();
+        let worksheet = if buffered {
             workbook.add_worksheet()
         } else {
             workbook
@@ -1420,6 +1585,7 @@ pub fn write_worksheets(
             sheet_urls.as_ref(),
             keyed_get(formula_columns.as_ref(), &sheet_name)?.as_ref(),
             keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name, "columns")?.as_ref(),
+            buffered,
             py,
         )?;
         crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
@@ -1588,7 +1754,8 @@ pub fn write_worksheet(
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     // Tables, filter criteria and autofit need the buffered writer; see the
     // multi-sheet writer above.
-    let worksheet = if dedupe_strings || autofit || layout.needs_buffered_rows() {
+    let buffered = dedupe_strings || autofit || layout.needs_buffered_rows();
+    let worksheet = if buffered {
         workbook.add_worksheet()
     } else {
         workbook
@@ -1623,6 +1790,7 @@ pub fn write_worksheet(
         url_columns.as_ref(),
         formula_columns.as_ref(),
         columns.as_ref(),
+        buffered,
         py,
     )?;
     warn_unknown_index_columns(py, index_columns.as_ref(), &[&headers], false)?;
