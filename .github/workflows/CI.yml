@@ -156,16 +156,21 @@ jobs:
         # names resolve to the same one; the overwritten file then hides the
         # tag that is missing.
         run: |
-          expected=$(for i in $INTERPRETERS; do
+          # No `case` inside $(...): macOS's bash 3.2 cannot parse its `;;` there.
+          tags=()
+          for i in $INTERPRETERS; do
             v=${i#python}
             v=${v#pypy}
             n=${v/./}
-            case $i in
-              pypy*) echo "pp$n-pypy$n" ;;
-              *t) echo "cp${n%t}-cp$n" ;;
-              *) echo "cp$n-cp$n" ;;
-            esac
-          done | sort)
+            if [[ $i == pypy* ]]; then
+              tags+=("pp$n-pypy$n")
+            elif [[ $i == *t ]]; then
+              tags+=("cp${n%t}-cp$n")
+            else
+              tags+=("cp$n-cp$n")
+            fi
+          done
+          expected=$(printf '%s\n' "${tags[@]}" | sort)
           built=$(for w in dist/*.whl; do
             IFS=- read -r _ _ py abi _ <<<"$(basename "$w")"
             echo "$py-${abi%%_*}"
@@ -187,6 +192,9 @@ jobs:
           read -ra paths <<<"$PYTHONS"
           for k in "${!names[@]}"; do
             v=${names[k]}
+            # The manylinux image builds pp311 with PyPy 7.3 (ABI pp73); the
+            # runner's PyPy 3.11 is 8.x (pp80) and cannot install it.
+            [[ $v == pypy3.11 ]] && continue
             "${paths[k]}" -m venv "smoke-$v"
             bin="smoke-$v/bin"
             [[ -d $bin ]] || bin="smoke-$v/Scripts"
