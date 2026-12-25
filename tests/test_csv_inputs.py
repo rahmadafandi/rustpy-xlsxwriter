@@ -96,9 +96,33 @@ def test_float32_fallback_matches_the_arrow_path():
     assert _csv(frame) == ["f", "0.1"]
 
 
-def test_xlsx_still_holds_the_widened_float32(tmp_path):
+def test_xlsx_holds_the_short_float32_and_float16(tmp_path):
     pa = pytest.importorskip("pyarrow")
+    np = pytest.importorskip("numpy")
     openpyxl = pytest.importorskip("openpyxl")
     path = tmp_path / "out.xlsx"
-    write_worksheet(pa.table({"f": pa.array([0.1], pa.float32())}), str(path))
-    assert openpyxl.load_workbook(path).active.cell(2, 1).value == 0.10000000149011612
+    table = pa.table(
+        {
+            "f": pa.array([0.1], pa.float32()),
+            "h": pa.array(np.array([0.1], np.float16)),
+        }
+    )
+    write_worksheet(table, str(path))
+    assert [c.value for c in openpyxl.load_workbook(path).active[2]] == [0.1, 0.1]
+
+
+def test_float16_keeps_its_own_short_text():
+    pa = pytest.importorskip("pyarrow")
+    np = pytest.importorskip("numpy")
+    values = np.array([0.1, 0.2, 65504, 6e-8], np.float16)
+    assert _csv(pa.table({"h": pa.array(values)})) == ["h", "0.1", "0.2", "65500.0", "6e-8"]
+
+
+def test_numpy_float32_and_float16_scalars_keep_their_short_text():
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    row = {"f": np.float32(0.1), "h": np.float16(0.1), "d": np.float64(0.1)}
+    assert _csv([row, row]) == ["f,h,d", "0.1,0.1,0.1", "0.1,0.1,0.1"]
+    mixed = pd.DataFrame({"o": pd.Series([np.float32(0.1), np.float16(0.2), "x"], dtype=object)})
+    assert _csv(mixed) == ["o", "0.1", "0.2", "x"]
+

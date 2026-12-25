@@ -5,7 +5,7 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
-use crate::csv_text::write_csv_escaped_guarded;
+use crate::csv_text::{write_csv_escaped_guarded, FloatWidth};
 use crate::errors::xlsx_err;
 use crate::excel_write::{write_num, write_opt};
 use crate::options::value_err;
@@ -739,10 +739,14 @@ pub fn write_arrow_batch(
                 ColKind::UInt32 => write_int!(UInt32Type),
                 ColKind::UInt64 => write_wide_int!(UInt64Type),
                 ColKind::Float16 | ColKind::Float32 => {
+                    // Its short decimal, the number the CSV writer prints,
+                    // not the widened binary value.
                     let val = if matches!(col.kind, ColKind::Float16) {
-                        column.as_primitive::<Float16Type>().value(i).to_f64()
+                        let v = column.as_primitive::<Float16Type>().value(i).to_f64();
+                        crate::csv_text::shortest(v, FloatWidth::Half)
                     } else {
-                        column.as_primitive::<Float32Type>().value(i) as f64
+                        let v = f64::from(column.as_primitive::<Float32Type>().value(i));
+                        crate::csv_text::shortest(v, FloatWidth::Single)
                     };
                     write_num(
                         worksheet,
@@ -944,15 +948,15 @@ fn emit_arrow_cell_csv(
         ColKind::UInt64 => emit_int!(UInt64Type),
         ColKind::Float16 => {
             let val = column.as_primitive::<Float16Type>().value(i).to_f64();
-            crate::csv_text::write_csv_float(output, val, true, delim, reps);
+            crate::csv_text::write_csv_float(output, val, FloatWidth::Half, delim, reps);
         }
         ColKind::Float32 => {
             let val = f64::from(column.as_primitive::<Float32Type>().value(i));
-            crate::csv_text::write_csv_float(output, val, true, delim, reps);
+            crate::csv_text::write_csv_float(output, val, FloatWidth::Single, delim, reps);
         }
         ColKind::Float64 => {
             let val = column.as_primitive::<Float64Type>().value(i);
-            crate::csv_text::write_csv_float(output, val, false, delim, reps);
+            crate::csv_text::write_csv_float(output, val, FloatWidth::Double, delim, reps);
         }
         // The exact digits: the scale is in the dtype, so no float comes
         // in between, and `1.10` stays `1.10`.

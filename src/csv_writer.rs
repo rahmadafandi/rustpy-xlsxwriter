@@ -12,7 +12,7 @@ use pyo3::Py;
 
 use crate::atomic_file::io_err;
 use crate::columns::{apply_selection, select_indices};
-use crate::csv_text::{end_csv_row, write_csv_escaped_guarded};
+use crate::csv_text::{end_csv_row, write_csv_escaped_guarded, FloatWidth};
 use crate::datetime::located;
 use crate::errors::Loc;
 use crate::excel_write::NumReps;
@@ -279,6 +279,8 @@ fn write_cell(
     if try_cached(value, cached, sink)? {
         return Ok(None);
     }
+    // Off the cached path, so a column of one type pays nothing for it.
+    sink.width = numpy_width(value);
     classify_and_write(value, sink).map(Some)
 }
 
@@ -515,10 +517,7 @@ fn write_csv_rows(
         for (name, &i) in columns.iter().zip(&positions) {
             crate::dataframe::check_dtype(name, &dtypes[i])?;
         }
-        let single: Vec<bool> = positions
-            .iter()
-            .map(|&i| is_single_float(&dtypes[i]))
-            .collect();
+        let widths: Vec<FloatWidth> = positions.iter().map(|&i| float_width(&dtypes[i])).collect();
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
@@ -574,7 +573,10 @@ fn write_csv_rows(
                     crate::value_cascade::refuse_nested(&item, loc)?;
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     sink.utc = true;
-                    sink.single = single[i];
+                    sink.width = match widths[i] {
+                        FloatWidth::Double => numpy_width(&item),
+                        width => width,
+                    };
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
                 }
                 end_csv_row(output, row_start, columns.len());
@@ -817,16 +819,37 @@ fn object_decimals(
     Ok(false)
 }
 
-/// A pandas or numpy float dtype of 32 bits or fewer, or polars `Float32` or
-/// `Float16`.
-fn is_single_float(dtype: &Bound<'_, PyAny>) -> bool {
+/// The width of a pandas or numpy float dtype, or of polars `Float32` or
+/// `Float16`. Anything else is `Double`.
+fn float_width(dtype: &Bound<'_, PyAny>) -> FloatWidth {
+    let width = |bytes: usize| match bytes {
+        4 => FloatWidth::Single,
+        2 => FloatWidth::Half,
+        _ => FloatWidth::Double,
+    };
     if let (Ok(kind), Ok(size)) = (dtype.getattr("kind"), dtype.getattr("itemsize")) {
-        return kind.extract::<String>().is_ok_and(|k| k == "f")
-            && size.extract::<usize>().is_ok_and(|n| n <= 4);
+        if !kind.extract::<String>().is_ok_and(|k| k == "f") {
+            return FloatWidth::Double;
+        }
+        return size.extract::<usize>().map_or(FloatWidth::Double, width);
     }
-    dtype
-        .str()
-        .is_ok_and(|s| matches!(s.to_str(), Ok("Float32" | "Float16")))
+    match dtype.str().as_ref().map(|s| s.to_str()) {
+        Ok(Ok("Float32")) => FloatWidth::Single,
+        Ok(Ok("Float16")) => FloatWidth::Half,
+        _ => FloatWidth::Double,
+    }
+}
+
+/// The width of a numpy `float32` or `float16` scalar, which the cascade
+/// writes through its `f64`. The raw `tp_name` costs no string object.
+fn numpy_width(value: &Bound<'_, PyAny>) -> FloatWidth {
+    match unsafe { std::ffi::CStr::from_ptr((*pyo3::ffi::Py_TYPE(value.as_ptr())).tp_name) }
+        .to_bytes()
+    {
+        b"numpy.float32" => FloatWidth::Single,
+        b"numpy.float16" => FloatWidth::Half,
+        _ => FloatWidth::Double,
+    }
 }
 
 fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, sanitize: bool) {
@@ -1014,9 +1037,9 @@ struct CsvCell<'a> {
     /// Write an aware datetime as UTC, as the Arrow path writes a DataFrame
     /// column, rather than in its own offset.
     utc: bool,
-    /// The value comes from a 32- or 16-bit float column; see
-    /// [`crate::csv_text::write_csv_float`].
-    single: bool,
+    /// The width the value had before it became an `f64`; see
+    /// [`crate::csv_text::shortest`].
+    width: FloatWidth,
 }
 
 impl<'a> CsvCell<'a> {
@@ -1034,7 +1057,7 @@ impl<'a> CsvCell<'a> {
             reps,
             loc,
             utc: false,
-            single: false,
+            width: FloatWidth::Double,
         }
     }
 }
@@ -1064,7 +1087,7 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_float(&mut self, f: f64) -> PyResult<()> {
-        crate::csv_text::write_csv_float(self.output, f, self.single, self.delim, self.reps);
+        crate::csv_text::write_csv_float(self.output, f, self.width, self.delim, self.reps);
         Ok(())
     }
 
