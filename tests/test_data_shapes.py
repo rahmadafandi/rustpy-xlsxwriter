@@ -8,7 +8,7 @@ import pytest
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
 DICT = "a dict is not a list of rows: wrap one row as \\[row\\]"
-TEXT = "text is not a list of rows"
+TEXT = "a str or bytes is not a list of rows"
 
 
 @pytest.mark.parametrize("data, match", [({"a": [1]}, DICT), ("abc", TEXT), (b"abc", TEXT)])

@@ -519,7 +519,6 @@ impl Charts {
         if self.0.is_empty() {
             return Ok(());
         }
-        let warnings = py.import("warnings")?;
         let sheet = worksheet.name().to_string();
         let source = Source {
             sheet: &sheet,
@@ -556,9 +555,9 @@ impl Charts {
             // Said even when a column is missing too: with no rows there may
             // be no headers either, and the empty sheet is the real cause.
             if data_rows == 0 {
-                warnings.call_method1(
-                    "warn",
-                    (format!("{what}: the sheet has no data rows, chart skipped"),),
+                crate::errors::warn_py(
+                    py,
+                    &format!("{what}: the sheet has no data rows, chart skipped"),
                 )?;
                 continue;
             }
@@ -593,13 +592,13 @@ impl Charts {
                 if spec.row.is_some() && spec.col.is_some() {
                     return Err(err);
                 }
-                warnings.call_method1(
-                    "warn",
-                    (format!(
+                crate::errors::warn_py(
+                    py,
+                    &format!(
                         "{at} on sheet '{sheet}': its default place, row {row}, col {col}, \
                          runs past Excel's last row or column, chart skipped; give it \
                          'row' and 'col'"
-                    ),),
+                    ),
                 )?;
                 continue;
             }

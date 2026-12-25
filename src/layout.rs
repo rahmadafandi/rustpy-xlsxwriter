@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Format, Worksheet};
 
-use crate::errors::xlsx_err;
+use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
 use crate::excel_write::NumReps;
 use crate::formula::{excel_function, formula_problem, TotalsCell};
 use crate::options::value_err;
@@ -477,7 +477,7 @@ fn row_keyed<T>(
         let row: u32 = key
             .extract()
             .map_err(|_| value_err(format!("{what}: row index must be a non-negative int")))?;
-        if row > 1_048_575 {
+        if row > LAST_ROW {
             return Err(value_err(format!(
                 "{what}: row {row} is past Excel's last row (1048575, counted from 0)"
             )));
@@ -610,7 +610,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
                     "merge range ({r1}, {c1}, {r2}, {c2}) is inverted: last_row/last_col must not precede first_row/first_col"
                 )));
             }
-            if c2 > 16_383 {
+            if c2 as usize > LAST_COL {
                 return Err(value_err(format!(
                     "merge range ({r1}, {c1}, {r2}, {c2}) reaches column {c2}, past Excel's last column, 16383"
                 )));

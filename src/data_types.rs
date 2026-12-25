@@ -43,17 +43,20 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     }
 }
 
-/// Refuse a dict, str or bytes as a sheet's data. Each is iterable, so it
-/// would otherwise fail on its first item with a message about records.
+/// Refuse a dict, str or bytes as the data. Each is iterable, so it would
+/// otherwise fail on its first item with a message about records.
 pub fn refuse_non_rows(ob: &Bound<'_, PyAny>) -> PyResult<()> {
     let message = if ob.is_instance_of::<PyDict>() {
         "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
     } else if ob.is_instance_of::<PyString>() || ob.is_instance_of::<PyBytes>() {
-        "text is not a list of rows: pass a list of dicts, a DataFrame or an Arrow table"
+        "a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or an \
+         Arrow table"
     } else {
         return Ok(());
     };
-    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(message))
+    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "records: {message}"
+    )))
 }
 
 /// Row/col offsets used when calling `set_freeze_panes`.

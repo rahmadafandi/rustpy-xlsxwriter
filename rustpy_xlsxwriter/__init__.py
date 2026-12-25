@@ -794,11 +794,13 @@ class FastExcel:
         # Each is iterable, so it would otherwise fail on its first item.
         if isinstance(data, dict):
             raise TypeError(
-                "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
+                "data: a dict is not a list of rows: wrap one row as [row], or pass "
+                "pandas.DataFrame(...)"
             )
         if isinstance(data, (str, bytes)):
             raise TypeError(
-                "text is not a list of rows: pass a list of dicts, a DataFrame or an Arrow table"
+                "data: a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or "
+                "an Arrow table"
             )
         self._sheets.append((name, data))
         self._saved = False

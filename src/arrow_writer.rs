@@ -7,7 +7,7 @@ use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
 use crate::csv_text::write_csv_escaped_guarded;
 use crate::errors::xlsx_err;
-use crate::excel_write::{write_bool_opt, write_num, write_number_opt, write_string_opt};
+use crate::excel_write::{write_num, write_opt};
 use crate::options::value_err;
 
 /// Column type classification done once (outside the row loop) to avoid
@@ -496,13 +496,9 @@ fn write_temporal(
     out_of_range: impl FnOnce() -> PyErr,
 ) -> PyResult<()> {
     match value {
-        Some(dt) => crate::excel_write::write_datetime_opt(
-            worksheet,
-            row,
-            col,
-            &dt,
-            banding.then_some(dt_fmt),
-        ),
+        Some(dt) => {
+            crate::excel_write::write_opt(worksheet, row, col, &dt, banding.then_some(dt_fmt))
+        }
         None => Err(out_of_range()),
     }
 }
@@ -682,7 +678,7 @@ pub fn write_arrow_batch(
 
             // The column's format too, as the records path does.
             let Some(i) = col.at(row) else {
-                write_string_opt(
+                write_opt(
                     worksheet,
                     row_u32,
                     col_u16,
@@ -695,7 +691,7 @@ pub fn write_arrow_batch(
             macro_rules! write_int {
                 ($ty:ty) => {{
                     let val = column.as_primitive::<$ty>().value(i) as f64;
-                    write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
+                    write_opt(worksheet, row_u32, col_u16, val, col_override)?;
                 }};
             }
             // Only the 64-bit kinds can pass 2^53.
@@ -736,7 +732,7 @@ pub fn write_arrow_batch(
                             url_text,
                         )
                     } else {
-                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)
+                        write_opt(worksheet, row_u32, col_u16, val, col_override)
                     }
                     .map_err(|e| {
                         crate::errors::string_err(
@@ -802,7 +798,7 @@ pub fn write_arrow_batch(
                         .as_any()
                         .downcast_ref::<BooleanArray>()
                         .expect("Boolean dtype guarantees downcast");
-                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
+                    write_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
                 }
                 ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
                     write_str!(col.str_at(i).expect("string kind"))

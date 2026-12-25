@@ -18,7 +18,7 @@
 //! Applied after the data, since the group spans the rows actually written.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::types::PyDict;
 use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
 
 use crate::errors::xlsx_err;
@@ -171,7 +171,6 @@ impl Sparklines {
         if self.0.is_empty() {
             return Ok(());
         }
-        let warnings = py.import("warnings")?;
         // The range is sheet-qualified, and setting it borrows the name while
         // the worksheet itself has to be borrowed mutably to take the group.
         let sheet = worksheet.name().to_string();
@@ -193,13 +192,13 @@ impl Sparklines {
                 )));
             }
             if data_rows == 0 {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
+                crate::errors::warn_py(
+                    py,
+                    &format!(
                         "sparklines on sheet '{sheet}': the sheet has no data rows, '{}' \
                          skipped",
                         spark.column
-                    ),),
+                    ),
                 )?;
                 continue;
             }

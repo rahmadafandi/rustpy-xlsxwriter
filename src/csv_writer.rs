@@ -290,24 +290,6 @@ fn not_iterable(_: PyErr) -> PyErr {
     )
 }
 
-/// Refuse a dict, str or bytes given as the data. Each is iterable, so the
-/// records path would read its keys or characters as rows and fail on the
-/// first with a message about the items.
-fn refuse_one_row(data: &Bound<'_, PyAny>) -> PyResult<()> {
-    use pyo3::types::{PyBytes, PyDict, PyString};
-    let what = if data.cast::<PyDict>().is_ok() {
-        "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
-    } else if data.cast::<PyString>().is_ok() || data.cast::<PyBytes>().is_ok() {
-        "a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or an \
-         Arrow table"
-    } else {
-        return Ok(());
-    };
-    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-        "records: {what}"
-    )))
-}
-
 /// Refuse to write rows of no fields: every line would be blank.
 fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyResult<()> {
     if !headers.is_empty() {
@@ -494,12 +476,7 @@ fn write_csv_rows(
             Err(e) if e.is_instance_of::<pyo3::exceptions::PyOSError>(py) => return Err(e),
             // Ctrl-C and running out of memory are not quirks of this path
             // either.
-            Err(e)
-                if !e.is_instance_of::<pyo3::exceptions::PyException>(py)
-                    || e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py) =>
-            {
-                return Err(e)
-            }
+            Err(e) if crate::errors::must_propagate(py, &e) => return Err(e),
             Err(e) if !target.can_restart() || !dataframe => return Err(e),
             Err(_) => {}
         }
@@ -614,7 +591,7 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
-        refuse_one_row(bound)?;
+        crate::data_types::refuse_non_rows(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;
         for (index, row_res) in rows.enumerate() {
@@ -747,8 +724,7 @@ fn write_csv_via_arrow(
     let retry = dataframe && target.can_restart();
     let reader = crate::arrow_ffi::stream_to_reader(records, py).map_err(|e| {
         if retry
-            && e.is_instance_of::<pyo3::exceptions::PyException>(py)
-            && !e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py)
+            && !crate::errors::must_propagate(py, &e)
             && !e.is_instance_of::<pyo3::exceptions::PyOSError>(py)
         {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string())

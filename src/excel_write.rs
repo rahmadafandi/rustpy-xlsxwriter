@@ -2,7 +2,7 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rust_xlsxwriter::{ExcelDateTime, Format, IntoExcelData, Worksheet};
+use rust_xlsxwriter::{Format, IntoExcelData, Worksheet};
 use std::borrow::Cow;
 
 use crate::errors::{warn_py, xlsx_err};
@@ -25,45 +25,6 @@ pub fn write_opt(
 }
 
 // The typed names `arrow_writer` still calls; each is `write_opt`.
-pub fn write_string_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: &str,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    write_opt(worksheet, row, col, val, fmt)
-}
-
-pub fn write_number_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: f64,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    write_opt(worksheet, row, col, val, fmt)
-}
-
-pub fn write_bool_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: bool,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    write_opt(worksheet, row, col, val, fmt)
-}
-
-pub fn write_datetime_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: &ExcelDateTime,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    write_opt(worksheet, row, col, val, fmt)
-}
 
 /// How missing values and the infinities are rendered.
 ///

@@ -176,6 +176,6 @@ pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
     }
     crate::options::value_err(format!(
         "column '{column}' could not be read value by value: {}",
-        crate::data_validation::message(&err)
+        crate::options::message(&err)
     ))
 }

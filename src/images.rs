@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Image, Worksheet};
 
-use crate::errors::xlsx_err;
+use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
 use crate::options::{extract_as, opt_at, reject_unknown_keys, value_err};
 
 const KEYS: [&str; 11] = [
@@ -347,10 +347,10 @@ fn check_fit(index: usize, placed: &Placed, width: Option<u32>, height: u32) -> 
             "{at}: 'fit_to_cell' fills its cell's {size}, which reaches past Excel's last {what}"
         )))
     };
-    if fills.0 && col == 16_383 {
+    if fills.0 && col as usize == LAST_COL {
         return past("width", "column");
     }
-    if fills.1 && row == 1_048_575 {
+    if fills.1 && row == LAST_ROW {
         return past("height", "row");
     }
     Ok(())

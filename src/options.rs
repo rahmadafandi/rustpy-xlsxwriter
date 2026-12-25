@@ -225,10 +225,7 @@ pub fn column_index(
     match headers.iter().position(|h| h == column) {
         Some(idx) => Ok(Some(idx)),
         None => {
-            py.import("warnings")?.call_method1(
-                "warn",
-                (format!("{what}: unknown column '{column}', skipped"),),
-            )?;
+            crate::errors::warn_py(py, &format!("{what}: unknown column '{column}', skipped"))?;
             Ok(None)
         }
     }
