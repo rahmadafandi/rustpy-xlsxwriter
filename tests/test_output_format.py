@@ -63,6 +63,12 @@ def test_pathlib_extension_is_detected(tmp_path):
     assert path.read_text() == "name\tage\nAlice\t30\nBob\t25\n"
 
 
+def test_format_name_is_case_insensitive():
+    buf = io.BytesIO()
+    FastExcel(buf, output_format="CSV").sheet("S", ROWS).save()
+    assert buf.getvalue().decode() == "name,age\nAlice,30\nBob,25\n"
+
+
 def test_unknown_format_is_rejected():
     with pytest.raises(ValueError, match="output_format must be one of"):
         FastExcel(io.BytesIO(), output_format="parquet")

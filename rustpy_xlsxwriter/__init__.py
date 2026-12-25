@@ -290,6 +290,8 @@ class FastExcel:
                 A path target must end in ``.xlsm``, since Excel refuses macros in
                 any other file; a missing file raises ``OSError``.
         """
+        if isinstance(output_format, str):
+            output_format = output_format.lower()
         if output_format is not None and output_format not in _FORMATS:
             raise ValueError(
                 f"output_format must be one of {sorted(_FORMATS)}; got {output_format!r}"
