@@ -119,7 +119,7 @@ def test_an_out_of_range_date_reads_the_same_on_every_xlsx_path():
     with pytest.raises(ValueError, match=r"^cells: 'C1': 0001-01-01 is outside Excel's calendar"):
         write_worksheet([{"a": 1}], io.BytesIO(), cells={"C1": dt.date(1, 1, 1)})
     with pytest.raises(
-        ValueError, match=r"^record 0, key 'a': 20000-01-01 is outside the years 0 to 9999"
+        ValueError, match=r"^record 0, key 'a': 20000-01-01 is outside the years 1 to 9999"
     ):
         write_csv([{"a": FAR}], io.BytesIO())
 

@@ -415,7 +415,7 @@ def test_a_datetime64_far_past_9999_is_refused_not_wrapped(tmp_path, unit):
     far = np.datetime64(586578 - 1970, "Y").astype(f"datetime64[{unit}]")
     with pytest.raises(ValueError, match="outside Excel's calendar"):
         write_worksheet([{"a": far}], io.BytesIO())
-    with pytest.raises(ValueError, match="outside the years 0 to 9999"):
+    with pytest.raises(ValueError, match="outside the years 1 to 9999"):
         write_csv([{"a": far}], io.BytesIO())
     with pytest.raises(ValueError, match="outside Excel's calendar"):
         write_worksheet([{"a": 1}], str(tmp_path / "c.xlsx"), cells={"C1": far})
