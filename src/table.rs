@@ -9,7 +9,7 @@
 // constant-memory if a large table export ever needs it.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict};
+use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Formula, Table, TableColumn, TableFunction, TableStyle};
 
 use crate::formula::TotalsCell;
@@ -67,7 +67,7 @@ type TableFlag = fn(Table, bool) -> Table;
 /// Parse `table=True` or `table={...}`. `False` and `None` mean no table.
 pub fn parse(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Table>> {
     let Some(value) = value else { return Ok(None) };
-    if value.is_instance_of::<PyBool>() {
+    if crate::options::is_bool(value) {
         return Ok(value.extract::<bool>()?.then(Table::new));
     }
     let map = value

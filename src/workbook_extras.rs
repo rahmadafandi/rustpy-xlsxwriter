@@ -231,22 +231,36 @@ pub fn apply_defined_names(
 ) -> PyResult<()> {
     let Some(map) = map else { return Ok(()) };
     let sheets: Vec<String> = workbook.worksheets().iter().map(|w| w.name()).collect();
+    // Excel matches names, and sheet names, ignoring case.
+    let mut seen: std::collections::HashMap<(Option<String>, String), String> =
+        std::collections::HashMap::new();
     for (name, formula) in map.iter() {
         let name = crate::options::key_str(&name, "defined_names")?;
         let formula: String = crate::options::extract_as(&formula, &name, "defined_names")?;
         let what = format!("defined_names['{name}']");
         crate::formula::check_formula(&formula, &what)?;
+        crate::formula::check_no_placeholders(&formula, &what)?;
         // A defined name cannot hold '!', so the last one ends the scope.
-        if let Some((scope, _)) = name.rsplit_once('!') {
-            let sheet = match scope.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-                Some(quoted) => quoted.replace("''", "'"),
-                None => scope.to_string(),
-            };
-            if !sheets.contains(&sheet) {
-                return Err(value_err(format!(
-                    "{what}: the scope names sheet '{sheet}', which the workbook does not have"
-                )));
+        let (scope, bare) = match name.rsplit_once('!') {
+            Some((scope, bare)) => {
+                let sheet = match scope.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                    Some(quoted) => quoted.replace("''", "'"),
+                    None => scope.to_string(),
+                };
+                if !sheets.contains(&sheet) {
+                    return Err(value_err(format!(
+                        "{what}: the scope names sheet '{sheet}', which the workbook does not have"
+                    )));
+                }
+                (Some(sheet.to_lowercase()), bare)
             }
+            None => (None, name.as_str()),
+        };
+        if let Some(first) = seen.insert((scope, bare.to_lowercase()), name.clone()) {
+            return Err(value_err(format!(
+                "{what}: '{first}' already defines this name in the same scope; Excel \
+                 matches names ignoring case"
+            )));
         }
         workbook
             .define_name(name, &formula)

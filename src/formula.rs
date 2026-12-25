@@ -56,6 +56,7 @@ enum Open {
     Nothing,
     Double,
     Single,
+    Bracket,
 }
 
 /// Each character of `formula` with its byte offset and whether it is
@@ -113,7 +114,9 @@ fn scan(formula: &str) -> (Vec<(usize, char, bool)>, Open) {
         }
         i += 1;
     }
-    let open = if in_double {
+    let open = if brackets > 0 {
+        Open::Bracket
+    } else if in_double {
         Open::Double
     } else if in_single {
         Open::Single
@@ -143,7 +146,7 @@ pub fn formula_problem(formula: &str) -> Option<String> {
     }
 
     let (chars, open) = scan(body);
-    let mut depth: i32 = 0;
+    let (mut depth, mut braces): (i32, i32) = (0, 0);
     for (_, c, plain) in chars {
         match c {
             '(' if plain => depth += 1,
@@ -153,6 +156,13 @@ pub fn formula_problem(formula: &str) -> Option<String> {
                     return Some("it closes a parenthesis that was never opened".to_string());
                 }
             }
+            '{' if plain => braces += 1,
+            '}' if plain => {
+                braces -= 1;
+                if braces < 0 {
+                    return Some("it closes a brace that was never opened".to_string());
+                }
+            }
             _ => {}
         }
     }
@@ -160,7 +170,11 @@ pub fn formula_problem(formula: &str) -> Option<String> {
     match open {
         Open::Double => return Some("a double quote is left open".to_string()),
         Open::Single => return Some("a single quote is left open".to_string()),
+        Open::Bracket => return Some("a bracket is left open".to_string()),
         Open::Nothing => {}
+    }
+    if braces > 0 {
+        return Some("a brace is left open".to_string());
     }
     if depth > 0 {
         return Some(format!(
@@ -272,6 +286,19 @@ pub fn check_placeholders(formula: &str, allowed: &[&str], what: &str) -> PyResu
     }
 }
 
+/// Refuse a `{name}` placeholder in a formula `what` that fills none, rather
+/// than write it literally.
+pub fn check_no_placeholders(formula: &str, what: &str) -> PyResult<()> {
+    match unknown_placeholder(formula, &[]) {
+        Some(token) => Err(value_err(format!(
+            "{what}: placeholder '{token}' is not filled here; placeholders are filled only in \
+             formula_columns, totals_row, conditional_formats and data_validations. \
+             Formula: {formula}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Read `formula_columns` — an ordered `{header: formula}` mapping.
 pub fn resolve_formula_columns(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<FormulaColumn>> {
     let Some(spec) = spec else {
@@ -292,12 +319,7 @@ pub fn resolve_formula_columns(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<
             return Err(value_err(format!("formula_columns['{header}'] is empty")));
         }
         // Placeholders expand to digits, so the structure is already final.
-        if let Some(problem) = formula_problem(&template) {
-            return Err(value_err(format!(
-                "formula_columns['{header}'] looks malformed: {problem}. \
-Formula: {template}"
-            )));
-        }
+        check_formula(&template, &format!("formula_columns['{header}']"))?;
         let pieces = pieces(&template);
         if pieces.contains(&Piece::Slot("last".into())) {
             return Err(value_err(format!(
