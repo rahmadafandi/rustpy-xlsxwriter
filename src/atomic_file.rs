@@ -13,11 +13,17 @@ pub fn io_err(e: std::io::Error) -> PyErr {
     os_err(&e, format!("Failed to write file: {e}"))
 }
 
-/// An `OSError` carrying `e`'s errno, which Python's `OSError(errno, msg)`
-/// turns into the matching subclass: `PermissionError`, `FileNotFoundError`
-/// and so on.
+/// An `OSError` carrying `e`'s OS error code, which Python turns into the
+/// matching subclass: `PermissionError`, `FileNotFoundError` and so on.
 pub fn os_err(e: &std::io::Error, message: String) -> PyErr {
     match e.raw_os_error() {
+        // On Windows the code is a Windows error, not an errno: passed as
+        // `winerror`, Python maps it to the errno and the subclass itself.
+        #[cfg(windows)]
+        Some(code) => {
+            PyErr::new::<pyo3::exceptions::PyOSError, _>((0, message, Option::<String>::None, code))
+        }
+        #[cfg(not(windows))]
         Some(code) => PyErr::new::<pyo3::exceptions::PyOSError, _>((code, message)),
         None => PyErr::new::<pyo3::exceptions::PyOSError, _>(message),
     }

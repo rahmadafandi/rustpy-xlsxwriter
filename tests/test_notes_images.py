@@ -228,7 +228,7 @@ def test_image_index_is_named_in_the_error(tmp_path):
 
 
 def test_missing_file_raises(tmp_path):
-    with pytest.raises(Exception, match="(?i)no such file|not found|io error"):
+    with pytest.raises(Exception, match="(?i)no such file|not found|cannot find|io error"):
         _write(tmp_path, images=[{"path": str(tmp_path / "nope.png")}])
 
 

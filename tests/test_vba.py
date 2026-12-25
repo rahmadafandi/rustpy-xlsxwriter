@@ -3,6 +3,7 @@ macros. rust_xlsxwriter does not read the project's contents, so any bytes
 show that they are carried into the file."""
 
 import io
+import os
 import zipfile
 
 import pytest
@@ -54,7 +55,9 @@ def test_a_missing_project_is_file_not_found(tmp_path):
 
 
 def test_a_directory_project_is_a_directory_error(tmp_path):
-    with pytest.raises(IsADirectoryError, match="vba_project"):
+    # Windows refuses to open a directory as a file with "access denied".
+    expected = IsADirectoryError if os.name == "posix" else PermissionError
+    with pytest.raises(expected, match="vba_project"):
         write_worksheet(ROWS, str(tmp_path / "out.xlsm"), vba_project=tmp_path)
 
 

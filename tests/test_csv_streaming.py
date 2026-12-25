@@ -274,6 +274,7 @@ def test_missing_directory_is_an_oserror(tmp_path):
         write_csv(_records(10), tmp_path / "missing" / "out.csv")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs the resource module")
 def test_peak_memory_does_not_grow_with_the_file(tmp_path):
     """Measured in a fresh process: before streaming, peak RSS grew by the
     size of the file (about 31 MB for this one)."""
