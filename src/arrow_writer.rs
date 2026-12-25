@@ -265,7 +265,7 @@ pub fn check_object_timestamps(
     frame: &Bound<'_, PyAny>,
     schema: &Schema,
     indices: Option<&[usize]>,
-    err: impl Fn(crate::errors::Loc<'_>, &str, &str) -> PyErr,
+    err: impl Fn(crate::errors::Loc<'_>, &str) -> PyErr,
 ) -> PyResult<bool> {
     let fields = schema.fields();
     let selected: Vec<usize> = match indices {
@@ -315,7 +315,6 @@ pub fn check_object_timestamps(
         Some((i, value, true)) => Err(err(
             crate::errors::Loc::Column(fields[i].name()),
             &crate::datetime::iso_text(&value),
-            crate::datetime::WRONG_YEAR_NOTE,
         )),
         Some(_) => Ok(true),
         None => Ok(false),
@@ -506,7 +505,7 @@ fn write_temporal(
 /// The error for a date Excel cannot store, naming the column and the value.
 fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     let value = expanded_iso(col, idx).unwrap_or_else(|| "the value".to_string());
-    crate::datetime::calendar_err(crate::errors::Loc::Column(name), &value, "")
+    crate::datetime::calendar_err(crate::errors::Loc::Column(name), &value)
 }
 
 /// Mark the columns of a batch that get a number cell. A missing value, a
@@ -917,7 +916,6 @@ where
                 return Err(crate::datetime::iso_range_err(
                     crate::errors::Loc::Column(schema.field(col_idx).name()),
                     &value,
-                    "",
                 ));
             }
         }

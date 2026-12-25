@@ -908,18 +908,13 @@ fn emit_shifted(
     utc: bool,
 ) -> PyResult<()> {
     let py = dt.py();
-    let note = if crate::datetime::is_builtin_date(dt.as_any()) {
-        ""
-    } else {
-        crate::datetime::WRONG_YEAR_NOTE
-    };
     let year = crate::datetime::true_year(dt.as_any(), dt.get_year())?;
     // Past 9999 a naive value has no output, as on the Arrow path. With
     // `utc` the year it is written in decides; `replace` reaches it from
     // 400 years back.
     if year > 9999 && !(utc && year < 10400) {
         let iso = crate::datetime::iso_text(dt.as_any());
-        return Err(crate::datetime::iso_range_err(loc, &iso, note));
+        return Err(crate::datetime::iso_range_err(loc, &iso));
     }
     let shift = if year < 5000 { 400 } else { -400 };
     let kwargs = pyo3::types::PyDict::new(py);
@@ -941,7 +936,7 @@ fn emit_shifted(
         } else {
             format!("+{out_year}{rest}")
         };
-        return Err(crate::datetime::iso_range_err(loc, &value, note));
+        return Err(crate::datetime::iso_range_err(loc, &value));
     }
     emit_datetime_fields(output, moved, out_year as u32)
 }
