@@ -13,7 +13,7 @@ use rust_xlsxwriter::{Format, Worksheet};
 
 use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
 use crate::excel_write::NumReps;
-use crate::formula::{excel_function, formula_problem, TotalsCell};
+use crate::formula::{excel_function, TotalsCell};
 use crate::options::value_err;
 
 /// Row-level layout for one sheet, resolved from Python before any cell is
@@ -427,6 +427,21 @@ drop one of them or move the aggregate to another column"
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
+        self.apply_totals_with(worksheet, headers, data_rows, py, |_| None)
+    }
+
+    /// [`Self::apply_totals`], with `general` giving the General format of a
+    /// column that took a datetime column format (see
+    /// [`crate::worksheet::DateGuard::fmt`]): a count or a deviation of dates
+    /// is not a date, so its cell must not inherit the column's format.
+    pub fn apply_totals_with<'g>(
+        &self,
+        worksheet: &mut Worksheet,
+        headers: &[String],
+        data_rows: u32,
+        py: Python,
+        general: impl Fn(usize) -> Option<&'g Format>,
+    ) -> PyResult<()> {
         if !self.has_totals() || self.body_rows(data_rows) == 0 {
             return Ok(());
         }
@@ -452,7 +467,15 @@ drop one of them or move the aggregate to another column"
                 continue;
             };
             let formula = self.total_formula(function, col as u16, name, data_rows);
-            match &totals_fmt {
+            let not_a_date = matches!(
+                function,
+                TotalsCell::Aggregate("COUNT" | "PRODUCT" | "STDEV")
+            );
+            let general = not_a_date
+                .then(|| general(col))
+                .flatten()
+                .map(|g| crate::excel_write::with_row_format(g, self.row_format(row)));
+            match totals_fmt.as_ref().or(general.as_ref()) {
                 Some(fmt) => worksheet
                     .write_formula_with_format(row, col as u16, formula.as_str(), fmt)
                     .map_err(xlsx_err)?,
@@ -577,11 +600,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
             // known aggregate, so a typo raises instead of writing a literal.
             let cell = if name.trim_start().starts_with('=') {
                 let name = name.trim_start().to_string();
-                if let Some(problem) = formula_problem(&name) {
-                    return Err(value_err(format!(
-                        "totals_row['{column}'] looks malformed: {problem}. Formula: {name}"
-                    )));
-                }
+                crate::formula::check_formula(&name, &format!("totals_row['{column}']"))?;
                 crate::formula::check_placeholders(
                     &name,
                     &["col", "first", "last"],
