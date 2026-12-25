@@ -294,6 +294,7 @@ impl CellWriter for ExcelCell<'_> {
             self.col,
             self.col_override.or(self.text_fmt),
         )
+        .map_err(|e| string_err(e, &r.plain(), self.loc()))
     }
 
     fn write_time(&mut self, t: &Bound<'_, PyTime>) -> PyResult<()> {

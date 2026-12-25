@@ -68,3 +68,8 @@ def test_csv_and_str_give_the_plain_text():
 def test_bad_segments_are_refused(segments, match):
     with pytest.raises(ValueError, match=match):
         RichText(*segments)
+
+
+def test_an_over_long_rich_text_names_its_location():
+    with pytest.raises(ValueError, match="record 0, key 'r': a string of 40000 characters"):
+        write_worksheet([{"r": RichText("x" * 40000)}], io.BytesIO())
