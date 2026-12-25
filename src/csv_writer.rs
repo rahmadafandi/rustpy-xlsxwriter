@@ -103,6 +103,9 @@ impl CsvSink {
     /// Pass `output` on. Needs no GIL: a file object's `write` takes it for
     /// the call only.
     fn send(&mut self, output: &[u8]) -> PyResult<()> {
+        // Once a chunk, so Ctrl-C stops a long write; the temporary goes
+        // with the error and the old file stays.
+        Python::attach(|py| py.check_signals())?;
         match self {
             CsvSink::Path { path, open } => {
                 let f = match open {
