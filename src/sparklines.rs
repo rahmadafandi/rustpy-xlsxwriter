@@ -21,8 +21,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{color_at, extract_as, key_str, opt_at, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 13] = [
     "from",

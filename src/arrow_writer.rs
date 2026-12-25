@@ -5,11 +5,11 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::helpers::{
     write_bool_opt, write_csv_escaped_guarded, write_num, write_number_opt, write_string_opt,
 };
 use crate::options::value_err;
-use crate::worksheet::xlsx_err;
 
 /// Column type classification done once (outside the row loop) to avoid
 /// paying `match data_type()` on every cell.

@@ -11,8 +11,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Worksheet, XlsxError};
 
+use crate::errors::xlsx_err;
 use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["rows", "columns", "symbols_above", "symbols_to_left"];
 

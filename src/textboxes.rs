@@ -9,8 +9,8 @@ use rust_xlsxwriter::{
     ShapeTextHorizontalAlignment, ShapeTextVerticalAlignment, Worksheet,
 };
 
+use crate::errors::xlsx_err;
 use crate::options::{color_at, extract_as, opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 15] = [
     "text",

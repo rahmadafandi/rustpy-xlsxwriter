@@ -9,6 +9,8 @@ mod conditional_format;
 mod csv_writer;
 mod data_types;
 mod data_validation;
+mod dataframe;
+mod errors;
 mod filter;
 mod format;
 mod formula;

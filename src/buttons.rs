@@ -5,8 +5,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rust_xlsxwriter::{Button, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 7] = [
     "caption", "macro", "row", "col", "width", "height", "alt_text",

@@ -11,10 +11,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Format, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::formula::{excel_function, formula_problem, TotalsCell};
 use crate::helpers::NumReps;
 use crate::options::value_err;
-use crate::worksheet::xlsx_err;
 
 /// Row-level layout for one sheet, resolved from Python before any cell is
 /// written.

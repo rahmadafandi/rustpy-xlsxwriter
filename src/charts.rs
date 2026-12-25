@@ -21,8 +21,8 @@ use rust_xlsxwriter::{
     Worksheet,
 };
 
+use crate::errors::xlsx_err;
 use crate::options::{color_at, extract_as, key_str, opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const SERIES_KEYS: [&str; 7] = [
     "values",

@@ -474,7 +474,7 @@ fn write_csv_rows(
             .try_iter()?
             .collect::<PyResult<_>>()?;
         for (name, &i) in columns.iter().zip(&positions) {
-            crate::worksheet::check_dtype(name, &dtypes[i])?;
+            crate::dataframe::check_dtype(name, &dtypes[i])?;
         }
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast

@@ -11,8 +11,8 @@ use rust_xlsxwriter::{
     DataValidation, DataValidationErrorStyle, DataValidationRule, Formula, Worksheet,
 };
 
+use crate::errors::xlsx_err;
 use crate::options::{column_index, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const TYPES: [&str; 6] = [
     "list",

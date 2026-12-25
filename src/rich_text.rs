@@ -8,8 +8,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use rust_xlsxwriter::{Format as XlsxFormat, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::value_err;
-use crate::worksheet::xlsx_err;
 
 // Not a `///` doc comment: pyo3 would turn it into `__doc__` and shadow the
 // stub entry in `rustpy_xlsxwriter.pyi`.

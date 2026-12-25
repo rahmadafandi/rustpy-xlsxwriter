@@ -9,8 +9,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{IgnoreError, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{column_index, value_err};
-use crate::worksheet::xlsx_err;
 
 const NAMES: [&str; 9] = [
     "number_stored_as_text",

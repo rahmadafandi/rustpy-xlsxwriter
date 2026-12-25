@@ -11,11 +11,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::helpers::{
     py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
 };
 use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
 

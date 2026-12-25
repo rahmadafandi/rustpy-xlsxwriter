@@ -7,7 +7,7 @@ use rust_xlsxwriter::{ExcelDateTime, Format, Workbook, Worksheet};
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use crate::worksheet::xlsx_err;
+use crate::errors::xlsx_err;
 
 /// Column type used for first-row caching in Records path and
 /// as the return tag from [`write_py_any`].
@@ -851,19 +851,15 @@ pub fn save_workbook(
                 Some(mut temp) => {
                     workbook
                         .save_to_writer(temp.writer())
-                        .map_err(crate::worksheet::xlsx_err)?;
+                        .map_err(crate::errors::xlsx_err)?;
                     temp.place(&path).map_err(crate::atomic_file::io_err)
                 }
-                None => workbook.save(&path).map_err(crate::worksheet::xlsx_err),
+                None => workbook.save(&path).map_err(crate::errors::xlsx_err),
             }
         });
     }
 
-    let buffer = py.detach(|| {
-        workbook
-            .save_to_buffer()
-            .map_err(crate::worksheet::xlsx_err)
-    })?;
+    let buffer = py.detach(|| workbook.save_to_buffer().map_err(crate::errors::xlsx_err))?;
     write_bytes_to_target(py, &buffer, file_or_buffer)
 }
 

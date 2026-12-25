@@ -11,8 +11,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Image, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{extract_as, opt_at, reject_unknown_keys, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 11] = [
     "path",
