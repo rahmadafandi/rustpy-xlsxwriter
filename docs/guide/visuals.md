@@ -13,6 +13,8 @@ chart = {"type": "column", "series": ["sales"], "categories": "month", "title": 
 FastExcel("chart.xlsx").sheet("Sales", rows, charts=[chart]).save()
 ```
 
+The examples below reuse `rows` and the imports above.
+
 Series are named by column and cover that column's data rows, so there are no
 ranges to compute. The same goes for sparklines and notes; images and
 textboxes float above the grid and are placed by row and column.
@@ -44,7 +46,7 @@ write_worksheet(
 | `row`, `col` | Top-left cell, 0-based. Left out, the chart goes one column clear of the data, and each further unplaced chart below the one before |
 | `width`, `height` | Pixels, above 0 |
 | `style` | 1 to 48 |
-| `legend` | Legend position, or off |
+| `legend` | `False` hides the legend (shown by default) |
 
 A series name links to the column's header cell, so the legend follows the
 header if it is ever edited; pass `{"values": "sales", "name": "Units sold"}`
