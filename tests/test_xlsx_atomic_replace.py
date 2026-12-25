@@ -6,8 +6,9 @@ the file, so a mistake in the data never touches the target; this covers what
 that check cannot, an I/O error part-way through the write, such as a full
 disk, which used to leave the target truncated.
 
-Targets a temporary cannot stand in for, a symlink or a FIFO, are written
-through directly, as before.
+A symlink to a regular file has the temporary renamed onto the file it
+points to, so the link stays. Targets a temporary cannot stand in for, a
+FIFO or a dangling symlink, are written through directly, as before.
 """
 
 import os

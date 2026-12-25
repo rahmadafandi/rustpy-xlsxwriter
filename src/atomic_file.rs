@@ -13,19 +13,37 @@ pub fn io_err(e: std::io::Error) -> PyErr {
     os_err(&e, format!("Failed to write file: {e}"))
 }
 
+/// [`io_err`] with `path` as the `OSError`'s `filename`.
+#[allow(dead_code)] // for the path writers in workbook_io and csv_writer
+pub fn path_err(e: std::io::Error, path: &Path) -> PyErr {
+    os_err_at(&e, format!("Failed to write file: {e}"), Some(path))
+}
+
 /// An `OSError` carrying `e`'s OS error code, which Python turns into the
 /// matching subclass: `PermissionError`, `FileNotFoundError` and so on.
 pub fn os_err(e: &std::io::Error, message: String) -> PyErr {
+    os_err_at(e, message, None)
+}
+
+/// [`os_err`] with `path`, when given, as the `OSError`'s `filename`.
+pub fn os_err_at(e: &std::io::Error, message: String, path: Option<&Path>) -> PyErr {
+    use pyo3::exceptions::PyOSError;
+    let path = path.map(Path::as_os_str).map(std::ffi::OsStr::to_os_string);
     match e.raw_os_error() {
         // On Windows the code is a Windows error, not an errno: passed as
         // `winerror`, Python maps it to the errno and the subclass itself.
         #[cfg(windows)]
-        Some(code) => {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>((0, message, Option::<String>::None, code))
-        }
+        Some(code) => PyErr::new::<PyOSError, _>((0, message, path, code)),
         #[cfg(not(windows))]
-        Some(code) => PyErr::new::<pyo3::exceptions::PyOSError, _>((code, message)),
-        None => PyErr::new::<pyo3::exceptions::PyOSError, _>(message),
+        Some(code) => match path {
+            Some(path) => PyErr::new::<PyOSError, _>((code, message, path)),
+            None => PyErr::new::<PyOSError, _>((code, message)),
+        },
+        None => match path {
+            // `filename` is only kept with an errno; None gives none.
+            Some(path) => PyErr::new::<PyOSError, _>((None::<i32>, message, path)),
+            None => PyErr::new::<PyOSError, _>(message),
+        },
     }
 }
 
@@ -144,10 +162,23 @@ fn temp_path_for(path: &Path) -> Option<PathBuf> {
 /// A temporary file standing in for `target`, or `None` when one cannot: the
 /// target is not a regular file, or the directory takes no new file. The
 /// caller then writes the target directly.
-pub fn create_beside(target: &Path) -> Option<(File, PathBuf)> {
+///
+/// A symlink to a regular file comes back as that file's path too: the
+/// temporary goes beside it and is renamed onto it, so the link stays and a
+/// failed write leaves the old content. Any other symlink, dangling or to a
+/// FIFO, a device or a file not to be replaced, is written through.
+pub fn create_beside(target: &Path) -> Option<(File, PathBuf, Option<PathBuf>)> {
+    let resolved = std::fs::symlink_metadata(target)
+        .is_ok_and(|m| m.file_type().is_symlink())
+        .then(|| std::fs::canonicalize(target))
+        .transpose()
+        .ok()?;
+    let target = resolved.as_deref().unwrap_or(target);
     let existing = look_at(target);
-    if matches!(existing, Existing::Special) {
-        return None;
+    match existing {
+        Existing::Special => return None,
+        Existing::Absent if resolved.is_some() => return None,
+        _ => {}
     }
     // `create_new` neither follows nor reuses what already sits at the name,
     // which is predictable: a symlink planted there would redirect the write.
@@ -176,7 +207,7 @@ pub fn create_beside(target: &Path) -> Option<(File, PathBuf)> {
         // Keep the target's mode, which would otherwise come from the umask.
         let _ = std::fs::set_permissions(&temp, meta.permissions());
     }
-    Some((file, temp))
+    Some((file, temp, resolved))
 }
 
 #[cfg(unix)]
@@ -198,15 +229,18 @@ fn same_owner(_: &std::fs::Metadata, _: &File) -> bool {
 pub struct TempFile {
     file: Option<File>,
     path: PathBuf,
+    /// The file a symlink target resolves to, which the rename replaces.
+    resolved: Option<PathBuf>,
     placed: bool,
 }
 
 impl TempFile {
     pub fn beside(target: &Path) -> Option<Self> {
-        let (file, path) = create_beside(target)?;
+        let (file, path, resolved) = create_beside(target)?;
         Some(TempFile {
             file: Some(file),
             path,
+            resolved,
             placed: false,
         })
     }
@@ -218,17 +252,51 @@ impl TempFile {
     }
 
     /// Flush the finished file to disk, close it and rename it onto
-    /// `target`. Without the sync a write error the OS reports late, or a
-    /// crash soon after, could leave an empty or partial file renamed over
-    /// the old one; on an error the temporary is removed instead.
+    /// `target`, or the file it links to. Without the sync a write error the
+    /// OS reports late, or a crash soon after, could leave an empty or
+    /// partial file renamed over the old one; on an error the temporary is
+    /// removed instead. A filesystem with no fsync at all is no such error.
     pub fn place(mut self, target: &Path) -> std::io::Result<()> {
         if let Some(file) = self.file.take() {
-            file.sync_all()?;
+            if let Err(e) = file.sync_all() {
+                if !no_fsync(&e) {
+                    return Err(e);
+                }
+            }
         }
+        let target = self.resolved.as_deref().unwrap_or(target);
         std::fs::rename(&self.path, target)?;
         self.placed = true;
+        sync_dir(target);
         Ok(())
     }
+}
+
+/// `sync_all` refused because the filesystem has no fsync, as some FUSE and
+/// network mounts do, rather than because the data did not get there.
+fn no_fsync(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    const EINVAL: i32 = 22;
+    #[cfg(not(unix))]
+    const EINVAL: i32 = -1;
+    e.kind() == std::io::ErrorKind::Unsupported || e.raw_os_error() == Some(EINVAL)
+}
+
+/// Sync the directory the rename changed, so the new name survives a crash.
+/// Best effort: the file itself is on disk already.
+fn sync_dir(target: &Path) {
+    #[cfg(unix)]
+    {
+        let dir = match target.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        if let Ok(dir) = File::open(dir) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = target;
 }
 
 impl Drop for TempFile {
