@@ -50,18 +50,22 @@ pub struct FreezePane {
 }
 
 /// Freeze-pane configuration. `default` applies to every sheet; `per_sheet`
-/// overrides by sheet name. Python wire format remains the existing
-/// `Dict[str, Dict[str, int]]` with the sentinel key `"general"`.
+/// overrides by sheet name, `None` meaning no pane for that sheet, as `None`
+/// does for every other per-sheet option. Python wire format remains the
+/// existing `Dict[str, Dict[str, int]]` with the sentinel key `"general"`.
 #[derive(Debug, Clone, Default)]
 pub struct FreezePanesConfig {
     pub default: FreezePane,
-    pub per_sheet: IndexMap<String, FreezePane>,
+    pub per_sheet: IndexMap<String, Option<FreezePane>>,
 }
 
 impl FreezePanesConfig {
     pub fn resolve(&self, sheet_name: &str) -> FreezePane {
         let mut pane = self.default;
         if let Some(override_pane) = self.per_sheet.get(sheet_name) {
+            let Some(override_pane) = override_pane else {
+                return FreezePane::default();
+            };
             if override_pane.row.is_some() {
                 pane.row = override_pane.row;
             }
@@ -94,9 +98,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
                 )?;
                 continue;
             };
+            if value.is_none() {
+                if key != "general" {
+                    config.per_sheet.insert(key, None);
+                }
+                continue;
+            }
             let Ok(inner_dict) = value.cast::<PyDict>() else {
                 return Err(crate::options::value_err(format!(
-                    "freeze_panes['{key}'] must be a dict of 'row' and 'col'"
+                    "freeze_panes['{key}'] must be a dict of 'row' and 'col', or None"
                 )));
             };
             let mut pane = FreezePane::default();
@@ -122,7 +132,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
             if key == "general" {
                 config.default = pane;
             } else {
-                config.per_sheet.insert(key, pane);
+                config.per_sheet.insert(key, Some(pane));
             }
         }
 

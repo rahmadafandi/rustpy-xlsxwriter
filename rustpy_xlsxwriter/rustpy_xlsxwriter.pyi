@@ -35,8 +35,8 @@ import os as _os
 FileTarget = Union[str, _os.PathLike, BinaryIO]
 """A file path (``str`` / `os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
 
-FreezePanesConfig = Dict[str, Dict[str, int]]
-"""Freeze-pane configuration.
+FreezePanesConfig = Dict[str, Optional[Dict[str, int]]]
+"""Freeze-pane configuration. ``None`` for a sheet means no pane there.
 
 Example:
 
@@ -688,9 +688,11 @@ def write_worksheets(
             that fails part-way leaves the old file untouched.
         password: Optional password for sheet protection. Not encryption:
             the data stays readable, and the protection is easily removed.
-        freeze_panes: Per-sheet and/or general freeze-pane config.
+        freeze_panes: Per-sheet and/or general freeze-pane config. ``None``
+            for a sheet means no pane there, overriding ``"general"``.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
+        index_columns: Column names that should be rendered **bold**. A name
+            that no sheet has warns and is skipped.
         autofit: Automatically adjust column widths (default ``False``).
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
         column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
