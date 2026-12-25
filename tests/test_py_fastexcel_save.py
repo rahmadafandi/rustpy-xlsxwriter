@@ -1,4 +1,4 @@
-"""``FastExcel.save()``: buffer reuse after a failed save, and where its warnings point."""
+"""``FastExcel``: buffer reuse after a failed save, where its warnings point, chartsheet input."""
 
 import io
 import warnings

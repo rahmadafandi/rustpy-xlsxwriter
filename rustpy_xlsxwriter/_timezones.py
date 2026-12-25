@@ -142,7 +142,7 @@ def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
 
 def _dictionary_values(dtype: Any) -> Any:
     """The value type of a dictionary-encoded ``ArrowDtype``, else ``None``."""
-    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    arrow_type: Any = getattr(dtype, "pyarrow_dtype", None)
     # Only a ``DictionaryType`` has ``index_type``; a list type also has ``value_type``.
     if getattr(arrow_type, "index_type", None) is None:
         return None
@@ -171,7 +171,7 @@ def _naive(value: Any) -> Any:
 
 
 def _pandas(frame: Any, positions: Optional[List[int]]) -> Any:
-    import pandas as pd
+    import pandas as pd  # type: ignore[import-untyped, unused-ignore]
 
     if positions is None:
         positions = [i for i, dtype in enumerate(frame.dtypes) if _is_aware_dtype(dtype)]
@@ -228,8 +228,8 @@ def _wall_clock(column: Any) -> Any:
 
     if isinstance(column.dtype, pd.ArrowDtype):
         # pandas before 3 drops an ArrowDtype zone but keeps the UTC values.
-        import pyarrow as pa
-        import pyarrow.compute as pc
+        import pyarrow as pa  # type: ignore[import-untyped, unused-ignore]
+        import pyarrow.compute as pc  # type: ignore[import-untyped, unused-ignore]
 
         local = pc.local_timestamp(pa.array(column))
         return pd.Series(

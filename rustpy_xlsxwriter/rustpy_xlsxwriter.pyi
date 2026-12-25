@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from typing import (
     Any,
-    BinaryIO,
     Dict,
     Iterable,
     List,
+    Mapping,
     Optional,
     Sequence,
     Tuple,
@@ -33,10 +33,16 @@ DataFrame = Any
 
 import os as _os
 
-FileTarget = Union[str, _os.PathLike, BinaryIO]
-"""A file path (``str`` / `os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
+from ._types import BinaryWriter as BinaryWriter
 
-FreezePanesConfig = Dict[str, Optional[Dict[str, int]]]
+FileTarget = Union[str, _os.PathLike[str], BinaryWriter]
+"""A file path (``str`` / `os.PathLike`) or a writable binary file object (e.g.
+``io.BytesIO``, a file opened in ``"wb"``, ``gzip.open(..., "wb")``)."""
+
+# Input containers are ``Mapping``/``Sequence`` so a dict or list held in a
+# variable type-checks; the writers still want a real dict or list, as
+# typeshed's stubs assume of their own ``Mapping`` arguments.
+FreezePanesConfig = Mapping[str, Optional[Mapping[str, int]]]
 """Freeze-pane configuration. ``None`` for a sheet means no pane there.
 
 Example:
@@ -49,10 +55,10 @@ Example:
     ```
 """
 
-ColumnWidths = Union[Dict[str, float], List[Optional[float]]]
+ColumnWidths = Union[Mapping[str, float], Sequence[Optional[float]]]
 """Per-column width — a dict keyed by header name or a positional list of widths (``None`` skips a column)."""
 
-ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
+ColumnFormats = Union[Mapping[str, "Format"], Sequence[Optional["Format"]]]
 """Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""
 
 MergeRange = Union[
@@ -69,6 +75,7 @@ from ._types import Buttons as Buttons
 from ._types import Cells as Cells
 from ._types import CellSpec as CellSpec
 from ._types import Chart as Chart
+from ._types import ChartBase as ChartBase
 from ._types import ChartErrorBars as ChartErrorBars
 from ._types import Charts as Charts
 from ._types import ChartSeries as ChartSeries
@@ -98,10 +105,10 @@ from ._types import TableOptions as TableOptions
 from ._types import Textbox as Textbox
 from ._types import Textboxes as Textboxes
 
-IgnoreErrors = Union[List[str], Dict[str, str]]
+IgnoreErrors = Union[List[str], Mapping[str, str]]
 """Error indicators to suppress, by column."""
 
-UrlColumns = Union[List[str], Dict[str, str]]
+UrlColumns = Union[List[str], Mapping[str, str]]
 """Link columns — a list of column names, or ``{url column: display-text column}``."""
 
 SheetData = Union[Records, DataFrame]
@@ -213,16 +220,16 @@ def write_worksheet(
     header_format: Optional[Format] = None,
     dedupe_strings: bool = False,
     header_row: Optional[int] = None,
-    merge_ranges: Optional[List[MergeRange]] = None,
-    row_heights: Optional[Dict[int, float]] = None,
-    row_formats: Optional[Dict[int, Format]] = None,
+    merge_ranges: Optional[Sequence[MergeRange]] = None,
+    row_heights: Optional[Mapping[int, float]] = None,
+    row_formats: Optional[Mapping[int, Format]] = None,
     banded_rows: Optional[str] = None,
-    autofilter: Optional[Union[bool, Dict[str, FilterSpec]]] = None,
+    autofilter: Optional[Union[bool, Mapping[str, FilterSpec]]] = None,
     url_columns: Optional[UrlColumns] = None,
-    totals_row: Optional[Dict[str, str]] = None,
+    totals_row: Optional[Mapping[str, str]] = None,
     totals_label: Optional[str] = None,
     totals_format: Optional[Format] = None,
-    formula_columns: Optional[Dict[str, str]] = None,
+    formula_columns: Optional[Mapping[str, str]] = None,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
     page_setup: Optional[PageSetup] = None,
@@ -232,7 +239,7 @@ def write_worksheet(
     data_validations: Optional[DataValidations] = None,
     outline: Optional[Outline] = None,
     notes: Optional[Notes] = None,
-    note_columns: Optional[Dict[str, str]] = None,
+    note_columns: Optional[Mapping[str, str]] = None,
     cells: Optional[Cells] = None,
     images: Optional[Images] = None,
     textboxes: Optional[Textboxes] = None,
@@ -243,7 +250,7 @@ def write_worksheet(
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
-    defined_names: Optional[Dict[str, str]] = None,
+    defined_names: Optional[Mapping[str, str]] = None,
     table: Union[bool, TableOptions, None] = None,
     vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
@@ -646,45 +653,45 @@ def write_worksheets(
     index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
-    column_width: Optional[Dict[str, float]] = None,
-    column_widths: Optional[Dict[str, ColumnWidths]] = None,
-    column_formats: Optional[Dict[str, ColumnFormats]] = None,
-    header_format: Optional[Dict[str, Format]] = None,
-    dedupe_strings: Optional[Dict[str, bool]] = None,
-    header_row: Optional[Dict[str, int]] = None,
-    merge_ranges: Optional[Dict[str, List[MergeRange]]] = None,
-    row_heights: Optional[Dict[str, Dict[int, float]]] = None,
-    row_formats: Optional[Dict[str, Dict[int, Format]]] = None,
-    banded_rows: Optional[Dict[str, str]] = None,
-    autofilter: Optional[Dict[str, Union[bool, Dict[str, FilterSpec]]]] = None,
-    url_columns: Optional[Dict[str, UrlColumns]] = None,
-    totals_row: Optional[Dict[str, Dict[str, str]]] = None,
-    totals_label: Optional[Dict[str, str]] = None,
-    totals_format: Optional[Dict[str, Format]] = None,
-    formula_columns: Optional[Dict[str, Dict[str, str]]] = None,
+    column_width: Optional[Mapping[str, Optional[float]]] = None,
+    column_widths: Optional[Mapping[str, Optional[ColumnWidths]]] = None,
+    column_formats: Optional[Mapping[str, Optional[ColumnFormats]]] = None,
+    header_format: Optional[Mapping[str, Optional[Format]]] = None,
+    dedupe_strings: Optional[Mapping[str, Optional[bool]]] = None,
+    header_row: Optional[Mapping[str, Optional[int]]] = None,
+    merge_ranges: Optional[Mapping[str, Optional[Sequence[MergeRange]]]] = None,
+    row_heights: Optional[Mapping[str, Optional[Mapping[int, float]]]] = None,
+    row_formats: Optional[Mapping[str, Optional[Mapping[int, Format]]]] = None,
+    banded_rows: Optional[Mapping[str, Optional[str]]] = None,
+    autofilter: Optional[Mapping[str, Union[bool, Mapping[str, FilterSpec], None]]] = None,
+    url_columns: Optional[Mapping[str, Optional[UrlColumns]]] = None,
+    totals_row: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
+    totals_label: Optional[Mapping[str, Optional[str]]] = None,
+    totals_format: Optional[Mapping[str, Optional[Format]]] = None,
+    formula_columns: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
-    page_setup: Optional[Dict[str, PageSetup]] = None,
-    conditional_formats: Optional[Dict[str, ConditionalFormats]] = None,
-    sheet_view: Optional[Dict[str, SheetView]] = None,
-    ignore_errors: Optional[Dict[str, IgnoreErrors]] = None,
-    data_validations: Optional[Dict[str, DataValidations]] = None,
-    outline: Optional[Dict[str, Outline]] = None,
-    notes: Optional[Dict[str, Notes]] = None,
-    note_columns: Optional[Dict[str, Dict[str, str]]] = None,
-    cells: Optional[Dict[str, Cells]] = None,
-    images: Optional[Dict[str, Images]] = None,
-    textboxes: Optional[Dict[str, Textboxes]] = None,
-    buttons: Optional[Dict[str, Buttons]] = None,
-    sparklines: Optional[Dict[str, Sparklines]] = None,
-    charts: Optional[Dict[str, Charts]] = None,
-    columns: Optional[Dict[str, Sequence[str]]] = None,
+    page_setup: Optional[Mapping[str, Optional[PageSetup]]] = None,
+    conditional_formats: Optional[Mapping[str, Optional[ConditionalFormats]]] = None,
+    sheet_view: Optional[Mapping[str, Optional[SheetView]]] = None,
+    ignore_errors: Optional[Mapping[str, Optional[IgnoreErrors]]] = None,
+    data_validations: Optional[Mapping[str, Optional[DataValidations]]] = None,
+    outline: Optional[Mapping[str, Optional[Outline]]] = None,
+    notes: Optional[Mapping[str, Optional[Notes]]] = None,
+    note_columns: Optional[Mapping[str, Optional[Mapping[str, str]]]] = None,
+    cells: Optional[Mapping[str, Optional[Cells]]] = None,
+    images: Optional[Mapping[str, Optional[Images]]] = None,
+    textboxes: Optional[Mapping[str, Optional[Textboxes]]] = None,
+    buttons: Optional[Mapping[str, Optional[Buttons]]] = None,
+    sparklines: Optional[Mapping[str, Optional[Sparklines]]] = None,
+    charts: Optional[Mapping[str, Optional[Charts]]] = None,
+    columns: Optional[Mapping[str, Optional[Sequence[str]]]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
-    defined_names: Optional[Dict[str, str]] = None,
-    table: Optional[Dict[str, Union[bool, TableOptions]]] = None,
-    chartsheets: Optional[Dict[str, Chartsheet]] = None,
+    defined_names: Optional[Mapping[str, str]] = None,
+    table: Optional[Mapping[str, Union[bool, TableOptions, None]]] = None,
+    chartsheets: Optional[Mapping[str, Chartsheet]] = None,
     vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
 ) -> None:
     """Write data to **multiple** worksheets in an Excel file.

@@ -16,14 +16,15 @@ import os as _os
 import sys as _sys
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
+from importlib.metadata import PackageMetadata as _PackageMetadata
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
     Any,
-    BinaryIO,
     Callable,
     Dict,
     List,
+    Mapping,
     Optional,
     Sequence,
     Tuple,
@@ -36,11 +37,13 @@ from ._timezones import frame_kind as _frame_kind
 # itself, so wrapping these in Python would only hide their signatures from
 # type checkers, which read them from ``rustpy_xlsxwriter.pyi``.
 from ._types import (
+    BinaryWriter,
     Button,
     Buttons,
     Cells,
     CellSpec,
     Chart,
+    ChartBase,
     ChartErrorBars,
     Charts,
     ChartSeries,
@@ -89,7 +92,7 @@ def get_version() -> str:
     return __version__
 
 
-def _deprecated(name: str):
+def _deprecated(name: str) -> _PackageMetadata:
     """The package metadata, after warning that ``name()`` is going away."""
     _warnings.warn(
         f"{name}() is deprecated and will be removed in 1.0; use "
@@ -100,11 +103,11 @@ def _deprecated(name: str):
     return _metadata(_PKG)
 
 
-def _project_url(meta, label: str) -> str:
+def _project_url(meta: _PackageMetadata, label: str) -> str:
     prefix = f"{label}, "
     for entry in meta.get_all("Project-URL") or ():
         if entry.startswith(prefix):
-            return entry[len(prefix) :]
+            return str(entry[len(prefix) :])
     return ""
 
 
@@ -209,7 +212,7 @@ class FastExcel:
 
     def __init__(
         self,
-        target: Union[str, _os.PathLike, BinaryIO],
+        target: Union[str, _os.PathLike[str], BinaryWriter],
         *,
         output_format: Optional[str] = None,
         password: Optional[str] = None,
@@ -221,8 +224,8 @@ class FastExcel:
         compression_level: Optional[int] = None,
         properties: Optional[DocProperties] = None,
         protection: Optional[Protection] = None,
-        defined_names: Optional[Dict[str, str]] = None,
-        vba_project: Optional[Union[str, _os.PathLike]] = None,
+        defined_names: Optional[Mapping[str, str]] = None,
+        vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
     ) -> None:
         """Create a new writer.
 
@@ -433,29 +436,29 @@ class FastExcel:
         data: Any,
         *,
         column_width: Optional[float] = None,
-        column_widths: Optional[Union[Dict[str, float], List[Optional[float]]]] = None,
-        column_formats: Optional[Union[Dict[str, "Format"], List[Optional["Format"]]]] = None,
+        column_widths: Optional[Union[Mapping[str, float], Sequence[Optional[float]]]] = None,
+        column_formats: Optional[Union[Mapping[str, Format], Sequence[Optional[Format]]]] = None,
         header_format: Optional["Format"] = None,
         dedupe_strings: bool = False,
         header_row: int = 0,
-        merge_ranges: Optional[List[Tuple]] = None,
-        row_heights: Optional[Dict[int, float]] = None,
-        row_formats: Optional[Dict[int, "Format"]] = None,
+        merge_ranges: Optional[Sequence[Tuple[Any, ...]]] = None,
+        row_heights: Optional[Mapping[int, float]] = None,
+        row_formats: Optional[Mapping[int, Format]] = None,
         banded_rows: Optional[str] = None,
-        autofilter: Union[bool, Dict[str, FilterSpec]] = False,
-        url_columns: Optional[Union[List[str], Dict[str, str]]] = None,
-        totals_row: Optional[Dict[str, str]] = None,
+        autofilter: Union[bool, Mapping[str, FilterSpec]] = False,
+        url_columns: Optional[Union[List[str], Mapping[str, str]]] = None,
+        totals_row: Optional[Mapping[str, str]] = None,
         totals_label: Optional[str] = None,
         totals_format: Optional["Format"] = None,
-        formula_columns: Optional[Dict[str, str]] = None,
+        formula_columns: Optional[Mapping[str, str]] = None,
         page_setup: Optional[PageSetup] = None,
         conditional_formats: Optional[ConditionalFormats] = None,
         sheet_view: Optional[SheetView] = None,
-        ignore_errors: Optional[Union[List[str], Dict[str, str]]] = None,
+        ignore_errors: Optional[Union[List[str], Mapping[str, str]]] = None,
         data_validations: Optional[DataValidations] = None,
         outline: Optional[Outline] = None,
         notes: Optional[Notes] = None,
-        note_columns: Optional[Dict[str, str]] = None,
+        note_columns: Optional[Mapping[str, str]] = None,
         cells: Optional[Cells] = None,
         images: Optional[Images] = None,
         textboxes: Optional[Textboxes] = None,
@@ -851,7 +854,7 @@ class FastExcel:
             self._per_sheet.setdefault(option, {})[name] = value
         return self
 
-    def chartsheet(self, name: str, source: str, chart: Chart) -> "FastExcel":
+    def chartsheet(self, name: str, source: str, chart: ChartBase) -> "FastExcel":
         """Add a sheet that is only a chart, drawn from the data sheet ``source``.
 
         The tab goes where this call is, among the ``sheet()`` calls, so a
@@ -1054,7 +1057,7 @@ class FastExcel:
         # gets an explicit entry (None when unset): otherwise a sheet named
         # "general" would hand its options to all the others.
         names = [name for name, _ in self._sheets]
-        per_sheet = {
+        per_sheet: Dict[str, Any] = {
             option: {name: values.get(name) for name in names}
             for option, values in self._per_sheet.items()
             if values
@@ -1153,6 +1156,7 @@ __all__ = [
     "validate_sheet_name",
     # Option shapes, for annotating the dicts you pass in
     "Chart",
+    "ChartBase",
     "ChartErrorBars",
     "ChartSeries",
     "ChartTrendline",
