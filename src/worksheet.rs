@@ -204,7 +204,7 @@ impl DateGuard {
 
 /// The Arrow types `arrow_writer::set_datetime_column_formats` gives the
 /// datetime column format, a dictionary of them included.
-fn is_date_type(dt: &arrow_schema::DataType) -> bool {
+pub(crate) fn is_date_type(dt: &arrow_schema::DataType) -> bool {
     use arrow_schema::DataType;
     let dt = match dt {
         DataType::Dictionary(_, value) => value.as_ref(),
