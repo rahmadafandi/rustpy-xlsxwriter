@@ -155,7 +155,7 @@ fn unsupported_property(name: &str, value: &Bound<'_, PyAny>) -> PyErr {
         .get_type()
         .name()
         .map_or_else(|_| "?".to_string(), |n| n.to_string());
-    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+    value_err(format!(
         "properties: custom property '{name}' must be a str, int, float, bool, date or \
          datetime, not {ty}"
     ))
