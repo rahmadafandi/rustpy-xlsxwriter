@@ -12,6 +12,7 @@ Guides and the full API reference: https://rahmadafandi.github.io/rustpy-xlsxwri
 
 from __future__ import annotations
 
+import contextvars as _contextvars
 import os as _os
 import sys as _sys
 import types as _types_mod
@@ -22,7 +23,6 @@ from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
     Any,
-    Callable,
     Dict,
     List,
     Mapping,
@@ -88,6 +88,14 @@ from .rustpy_xlsxwriter import (
 
 _PKG = "rustpy-xlsxwriter"
 
+
+# Read by the extension: set while FastExcel writes an xlsx that ``output_format``
+# chose over a '.csv' or '.tsv' extension, where the writer's warning about that
+# extension would only repeat the request. A context variable, unlike
+# ``catch_warnings``, leaves other threads' warnings alone.
+_quiet_extension: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
+    "rustpy_xlsxwriter_quiet_extension", default=False
+)
 
 _PKG_DIR = _os.path.dirname(_os.path.abspath(__file__)) + _os.sep
 
@@ -374,7 +382,8 @@ class FastExcel:
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        if exc_type is not None or not self._sheets:
+        # A chartsheet alone cannot make a workbook: save() says so.
+        if exc_type is not None or not (self._sheets or self._chartsheets):
             return
         if not self._save_called:
             self._save()
@@ -1024,7 +1033,8 @@ class FastExcel:
                 or an Arrow table.
             RuntimeError: If an earlier save may have read a sheet's data
                 from an iterator or Arrow stream, which would now write that
-                sheet empty; if an earlier save wrote to a buffer, which a
+                sheet empty; if an earlier save wrote to a buffer, or failed
+                with an ``OSError`` from the buffer's own write, which a
                 second save would append to; or if two sheets share a name
                 (compared ignoring case).
             OSError: If there are filesystem errors while writing.
@@ -1070,18 +1080,16 @@ class FastExcel:
             # and has already handed some of them to a buffer.
             self._consumed = self._one_shot()
             self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
-            self._write(
-                lambda: write_csv(
-                    data,
-                    self._target,
-                    delimiter=delimiter,
-                    sanitize_formulas=self._sanitize_formulas,
-                    bom=self._bom,
-                    columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
-                    header=self._header,
-                    na_rep=self._na_rep,
-                    inf_value=self._inf_value,
-                )
+            write_csv(
+                data,
+                self._target,
+                delimiter=delimiter,
+                sanitize_formulas=self._sanitize_formulas,
+                bom=self._bom,
+                columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
+                header=self._header,
+                na_rep=self._na_rep,
+                inf_value=self._inf_value,
             )
             self._saved = True
             return
@@ -1125,8 +1133,9 @@ class FastExcel:
         self._consumed = self._one_shot()
         # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
         # so the writer's warning about it would only repeat the request.
-        self._write(
-            lambda: write_worksheets(
+        token = _quiet_extension.set(_detect_format(self._target) != "xlsx")
+        try:
+            write_worksheets(
                 self._sheets,
                 self._target,
                 password=self._password,
@@ -1145,28 +1154,15 @@ class FastExcel:
                 chartsheets=self._chartsheets or None,
                 vba_project=self._vba_project,
                 **per_sheet,
-            ),
-            quiet="write_worksheets: .* always writes an xlsx"
-            if _detect_format(self._target) != "xlsx"
-            else None,
-        )
+            )
+        except OSError:
+            # The target's own write failed, possibly after taking part of the file.
+            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
+            raise
+        finally:
+            _quiet_extension.reset(token)
         self._saved = True
         self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
-
-    @staticmethod
-    def _write(write: Callable[[], None], quiet: Optional[str] = None) -> None:
-        """Run ``write``, dropping the warning ``quiet`` matches, if any.
-
-        The writers already warn at the user's line (see ``_warn``); this only
-        silences the one warning ``output_format`` makes moot. ``catch_warnings``
-        is process-wide, so it is entered only in that rare case.
-        """
-        if quiet is None:
-            write()
-            return
-        with _warnings.catch_warnings():
-            _warnings.filterwarnings("ignore", quiet)
-            write()
 
 
 # ---------------------------------------------------------------------------
