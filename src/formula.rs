@@ -282,9 +282,7 @@ pub fn resolve_formula_columns(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<
         .map_err(|_| value_err("formula_columns must be a dict of {header: formula}".into()))?;
     let mut out = Vec::with_capacity(dict.len());
     for (key, val) in dict.iter() {
-        let header: String = key
-            .extract()
-            .map_err(|_| value_err("formula_columns keys must be header names".into()))?;
+        let header = crate::options::key_str(&key, "formula_columns")?;
         let template: String = val.extract().map_err(|_| {
             value_err(format!(
                 "formula_columns['{header}'] must be a formula string"

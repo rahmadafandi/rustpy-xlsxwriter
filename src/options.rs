@@ -11,6 +11,15 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyDictMethods, PyList, PyTuple};
 
+/// The indefinite article for `word`: "an 'any' rule", "a 'list' rule".
+pub fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 /// The `ValueError` every option parser raises.
 pub fn value_err(msg: String) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyValueError, _>(msg)

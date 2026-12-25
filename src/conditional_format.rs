@@ -176,7 +176,8 @@ where
 {
     get(map, key)?.ok_or_else(|| {
         value_err(format!(
-            "conditional_formats: a '{kind}' rule needs '{key}'"
+            "conditional_formats: {an} '{kind}' rule needs '{key}'",
+            an = crate::options::article(kind)
         ))
     })
 }
@@ -545,15 +546,17 @@ fn date_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatDateRule> {
 
 fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
     reject_unknown_keys(map, "conditional_formats", &KEYS)?;
-    let kind: String = need(map, "type", "conditional format")?;
+    let kind: String = get(map, "type")?
+        .ok_or_else(|| value_err("conditional_formats: every rule needs 'type'".to_string()))?;
     if TYPES.contains(&kind.as_str()) {
         let used = type_keys(&kind);
         for key in map.keys().iter() {
             let name = crate::options::key_str(&key, "conditional_formats")?;
             if name != "type" && !used.contains(&name.as_str()) {
                 return Err(value_err(format!(
-                    "conditional_formats: a '{kind}' rule does not use '{name}' (it takes {})",
-                    used.join(", ")
+                    "conditional_formats: {an} '{kind}' rule does not use '{name}' (it takes {})",
+                    used.join(", "),
+                    an = crate::options::article(&kind)
                 )));
             }
         }

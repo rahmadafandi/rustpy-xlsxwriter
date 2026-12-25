@@ -560,9 +560,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
             value_err("totals_row must be a dict of {column name: aggregate}".into())
         })?;
         for (key, val) in dict.iter() {
-            let column: String = key
-                .extract()
-                .map_err(|_| value_err("totals_row keys must be column names".into()))?;
+            let column = crate::options::key_str(&key, "totals_row")?;
             let name: String = val.extract().map_err(|_| {
                 value_err("totals_row values must be aggregate names or formulas".into())
             })?;

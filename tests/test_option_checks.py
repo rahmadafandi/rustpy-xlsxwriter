@@ -146,7 +146,8 @@ def test_a_bool_is_not_a_number(kwargs, match):
     ],
 )
 def test_a_validation_key_its_type_does_not_read_is_refused(rule, key):
-    with pytest.raises(ValueError, match=f"a '{rule['type']}' rule does not use '{key}'"):
+    an = "an" if rule["type"] == "any" else "a"
+    with pytest.raises(ValueError, match=f"{an} '{rule['type']}' rule does not use '{key}'"):
         _write(data_validations={"a": rule})
 
 

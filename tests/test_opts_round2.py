@@ -243,3 +243,61 @@ def test_page_setup_accepts_lists(tmp_path):
     assert "Sheet1!$A$1:$B$6" in wb and "Sheet1!$1:$2" in wb and "Sheet1!$A:$B" in wb
     write_worksheet(ROWS, str(p), page_setup={"fit_to_pages": [1, 0]})
     assert '<pageSetup fitToHeight="0"' in _xml(p)
+
+
+# --- charts ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["pie", "doughnut"])
+@pytest.mark.parametrize("key", ["x_axis", "y_axis"])
+def test_axis_title_on_pie_is_refused(tmp_path, kind, key):
+    with pytest.raises(ValueError, match=f"has no axes, so '{key}'"):
+        write_worksheet(
+            ROWS, str(tmp_path / "o.xlsx"), charts=[{"type": kind, "series": ["a"], key: "X"}]
+        )
+
+
+def test_empty_chart_title_is_refused(tmp_path):
+    with pytest.raises(ValueError, match=r"charts\[0\]: 'title' is empty"):
+        write_worksheet(
+            ROWS, str(tmp_path / "o.xlsx"), charts=[{"type": "line", "series": ["a"], "title": ""}]
+        )
+
+
+def test_chartsheet_unknown_key_lists_chartsheet_keys(tmp_path):
+    with pytest.raises(ValueError) as err:
+        write_worksheets(
+            [("S", ROWS)],
+            str(tmp_path / "o.xlsx"),
+            chartsheets={"CS": {"source": "S", "type": "line", "series": ["a"], "bogus": 1}},
+        )
+    msg = str(err.value)
+    assert "unknown key 'bogus'" in msg and "source, position" in msg and "row" not in msg
+
+
+# --- message style -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kw", "message"),
+    [
+        ({"autofilter": {1: [1]}}, "autofilter: keys must be strings, not 1"),
+        ({"totals_row": {1: "sum"}}, "totals_row: keys must be strings, not 1"),
+        ({"formula_columns": {1: "=A1"}}, "formula_columns: keys must be strings, not 1"),
+        (
+            {"data_validations": {"a": {"values": ["x"]}}},
+            "data_validations: every rule needs 'type'",
+        ),
+        (
+            {"conditional_formats": {"a": {"value": 1}}},
+            "conditional_formats: every rule needs 'type'",
+        ),
+        (
+            {"data_validations": {"a": {"type": "any", "criteria": ">"}}},
+            "an 'any' rule does not use 'criteria'",
+        ),
+    ],
+)
+def test_option_messages(tmp_path, kw, message):
+    with pytest.raises(ValueError, match=re.escape(message)):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), **kw)

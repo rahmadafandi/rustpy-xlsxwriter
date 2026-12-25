@@ -482,9 +482,7 @@ pub fn parse(
     })?;
     let mut conditions = Vec::new();
     for (key, value) in map.iter() {
-        let column: String = key
-            .extract()
-            .map_err(|_| value_err("autofilter keys must be column names".into()))?;
+        let column = crate::options::key_str(&key, "autofilter")?;
         let (condition, blanks, text, reps, shows_blanks) =
             condition(&value, &column, na_text, inf_text)?;
         conditions.push(Filter {
