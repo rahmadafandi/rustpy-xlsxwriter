@@ -1,18 +1,18 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Supported versions
 
-| Version | Supported          |
-|---------|--------------------|
-| 0.4.x   | Yes                |
-| < 0.4   | No                 |
+Only the latest release on PyPI receives fixes. Upgrade before reporting, in
+case the problem is already fixed.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-If you discover a security vulnerability, please report it responsibly:
+Please do not open a public issue. Email **rahmadafandiii@gmail.com** with:
 
-1. **Do NOT** open a public GitHub issue
-2. Email **rahmadafandiii@gmail.com** with details
-3. Include steps to reproduce if possible
+- what an attacker can do, and with what input;
+- the version, Python version and OS;
+- a minimal reproduction, if you have one.
 
-We will acknowledge receipt within 48 hours and provide a timeline for a fix.
+This is maintained by one person, so expect a reply within a few days. Once a
+fix is released, the report is credited in the release notes unless you would
+rather stay anonymous.
