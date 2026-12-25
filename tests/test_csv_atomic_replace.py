@@ -132,8 +132,8 @@ def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
 
     assert link.is_symlink()
-    # Emptied, not left holding a truncated export.
-    assert real.read_text() == ""
+    # Replaced beside the file it points to, so the old content survives.
+    assert real.read_text() == "old\n"
 
 
 def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
