@@ -32,10 +32,12 @@ anything).
 | `make bench-save` / `make bench-compare` | save a baseline, then compare against it; fails on a 10% slower median |
 | `make bench-xlsxwriter` | `benchmarks/benchmark.py`, the rustpy vs xlsxwriter numbers in the README |
 
-CI runs `make test`, the linters and every script in `examples/` on each pull
-request, and builds the docs with `mkdocs build --strict`, so run them before
-you push. The tests in `test_formula_recalc.py` need LibreOffice (`soffice`) and
-are skipped without it.
+CI runs `make test` (on Linux, Windows and free-threaded 3.14t), the linters,
+`mypy --strict` on the package and `tests/typecheck/usage.py`, and every script
+in `examples/` on each pull request, and builds the docs with
+`mkdocs build --strict`, so run them before you push. The tests in
+`test_formula_recalc.py` need LibreOffice (`soffice`); CI installs it, locally
+they are skipped without it.
 
 ## Layout
 
