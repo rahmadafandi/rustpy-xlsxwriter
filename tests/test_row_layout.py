@@ -451,7 +451,7 @@ def test_banding_keeps_column_formats_on_text_and_bools(tmp_path, path_kind):
     dropping its column format there."""
     data = {"name": ["a", "b", "c"], "ok": [True, False, True]}
     if path_kind == "records":
-        src = [dict(zip(data, row)) for row in zip(*data.values())]
+        src = [dict(zip(data, row, strict=True)) for row in zip(*data.values(), strict=True)]
     elif path_kind == "fallback":
         src = _FakeFrame(data, kinds=["O", "b"])
     else:
@@ -529,7 +529,7 @@ def _dated(kind, n=5):
         "x": list(range(n)),
     }
     if kind == "records":
-        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+        return [dict(zip(cols, row, strict=True)) for row in zip(*cols.values(), strict=True)]
     return pytest.importorskip(kind).DataFrame(cols)
 
 
