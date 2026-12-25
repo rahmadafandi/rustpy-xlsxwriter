@@ -411,6 +411,7 @@ fn write_csv_rows(
         // stream may be used up by now, and the records path would find it
         // empty and write an empty file.
         let dataframe = bound.hasattr("columns")? && bound.hasattr("dtypes")?;
+        let mut streamed = false;
         match write_csv_via_arrow(
             records,
             py,
@@ -422,8 +423,10 @@ fn write_csv_rows(
             selection,
             header,
             reps,
+            &mut streamed,
         ) {
-            Ok(()) => return Ok(()),
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
             // A bad `columns` is the caller's mistake, not a quirk of this
             // path, so it must not fall through to a slower one that would
             // raise the same error later.
@@ -434,7 +437,10 @@ fn write_csv_rows(
             // Ctrl-C and running out of memory are not quirks of this path
             // either.
             Err(e) if crate::errors::must_propagate(py, &e) => return Err(e),
-            Err(e) if !target.can_restart() || !dataframe => return Err(e),
+            // The native exports fail, if at all, before the first batch. A
+            // stream that fails later is the producer's own error, and a
+            // retry would read it again and write the file twice.
+            Err(e) if streamed || !target.can_restart() || !dataframe => return Err(e),
             Err(_) => {}
         }
         // Part of the file may already be on disk, so the restart has to
@@ -659,6 +665,9 @@ fn write_csv_rows(
     Ok(())
 }
 
+/// Write the frame from its Arrow stream. `Ok(false)`, with nothing written,
+/// means the frame has to be written column by column instead. `streamed` is
+/// set once a batch has been read.
 #[allow(clippy::too_many_arguments)]
 fn write_csv_via_arrow(
     records: &Py<PyAny>,
@@ -671,7 +680,8 @@ fn write_csv_via_arrow(
     columns: Option<&Vec<String>>,
     header: bool,
     reps: NumReps<'_>,
-) -> PyResult<()> {
+    streamed: &mut bool,
+) -> PyResult<bool> {
     // An export failure (pyarrow raises ArrowInvalid, a ValueError, for a
     // mixed object column) is a quirk of this path: the caller retries the
     // slower one only for errors that are not ValueError. MemoryError,
@@ -695,6 +705,8 @@ fn write_csv_via_arrow(
         crate::arrow_writer::select_data_columns(records.bind(py), &schema, columns, &[])?;
     // Raises ValueError, which the caller does not retry on the slower paths.
     crate::arrow_writer::check_schema(&schema, indices.as_deref())?;
+    // Both only ever hold for a pandas frame, which can be written column by
+    // column.
     if crate::arrow_writer::check_object_timestamps(
         records.bind(py),
         &schema,
@@ -702,12 +714,7 @@ fn write_csv_via_arrow(
         crate::datetime::iso_range_err,
     )? || object_decimals(records.bind(py), &schema, indices.as_deref())?
     {
-        // Not a ValueError, so the caller writes the frame column by column,
-        // unless the target cannot be rewound.
-        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
-            "pyarrow would export a value of this DataFrame wrongly, and the target \
-             cannot be rewound to write it column by column",
-        ));
+        return Ok(false);
     }
     let headers = apply_selection(headers, indices.as_ref());
     refuse_no_columns(&headers, columns)?;
@@ -720,6 +727,7 @@ fn write_csv_via_arrow(
     let mut row_done = |out: &mut Vec<u8>| target.row_done(out);
     for batch_result in reader {
         let batch = batch_result.map_err(crate::arrow_ffi::batch_read_err)?;
+        *streamed = true;
         // Projection is an Arc clone per column, so the zero-copy path stays
         // zero-copy.
         let batch = match &indices {
@@ -737,7 +745,7 @@ fn write_csv_via_arrow(
             &mut row_done,
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Whether a selected column is a pandas object column of `Decimal`s.
