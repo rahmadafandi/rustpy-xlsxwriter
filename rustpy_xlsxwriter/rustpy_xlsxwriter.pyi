@@ -273,18 +273,27 @@ def write_worksheet(
         freeze_row: Freeze panes above this row number.
         freeze_col: Freeze panes to the left of this column number.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
+        datetime_format: Excel number format for datetimes (default
+            ``"yyyy-mm-ddThh:mm:ss"``).
         index_columns: Column names that should be rendered **bold**. A name
             no column has warns and is skipped.
         autofit: Size each column to its widest value (default ``False``).
             Every row has to be seen, so the sheet is buffered in memory
             instead of written in constant-memory mode; for a very large
             export, set ``column_widths`` instead.
+        bold_headers: Render the header row in **bold** (default ``False``).
         column_width: Uniform width applied to every column. A width above
             255, Excel's maximum, is written as 255; so is one in ``column_widths``.
         column_widths: Per-column width — a dict keyed by header name
             (``{"name": 22}``) or a positional list (``[7, None, 40]``, where
             ``None`` leaves a column alone). Overrides ``column_width`` for
             the columns it names.
+        column_formats: Per-column [`Format`][rustpy_xlsxwriter.Format] — a
+            dict keyed by header name (``{"name": Format().set_bold()}``) or a
+            positional list (``[Format().set_bold(), None]``, where ``None``
+            leaves a column alone).
+        header_format: [`Format`][rustpy_xlsxwriter.Format] applied to every
+            header cell.
         dedupe_strings: Store repeated strings once in the shared-string table
             instead of inline. Shrinks files with heavily repeated text, at the
             cost of buffering the sheet in memory (disables constant-memory
@@ -395,8 +404,11 @@ def write_worksheet(
             - ``duplicate`` / ``unique``
             - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
               ``format``
-            - ``formula`` — ``value``, a formula relative to the column's
-              first data cell (``"=$A2<0"``), and ``format``
+            - ``formula`` — ``value``, a formula written for the column's
+              first data cell, which Excel shifts down the rows, and
+              ``format``. ``{row}`` (or ``{first}``, the same row) becomes the
+              first data row, so ``"=$C{row}>3000"`` stays right whatever
+              ``header_row`` is; a literal ``"=$C2>3000"`` works too
             - ``date`` — ``criteria`` (``yesterday``, ``today``,
               ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
               ``next_week``, ``last_month``, ``this_month``,
@@ -440,15 +452,19 @@ def write_worksheet(
               ``text_length`` raises instead of being truncated, and so does a
               value past a 32-bit integer (negative for ``text_length``), NaN
               or infinity
-            - ``custom`` — ``formula``
+            - ``custom`` — ``formula``, written for the first data cell like a
+              conditional format ``formula`` rule, with ``{row}`` or
+              ``{first}`` for that row (``"=MOD(B{row},10)=0"``)
             - ``any`` — accepts anything, useful only to carry a message
 
-            Any rule also takes ``input_title``, ``input_message``,
-            ``error_title``, ``error_message``, ``error_style``
-            (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-            ``show_dropdown``. Rules cover the data rows only, never the
-            header. An unknown column warns and is skipped; an unknown type or
-            criteria raises.
+            Every type except ``any`` also takes ``input_title``,
+            ``input_message``, ``error_title``, ``error_message``,
+            ``error_style`` (``stop``, ``warning``, ``information``) and
+            ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+            ``any`` takes just ``input_title`` and ``input_message``. Rules
+            cover the data rows only, never the header. An unknown column
+            warns and is skipped; an unknown type or criteria raises, as does
+            a key the type does not use.
         outline: Collapsible row and column groups — the +/- brackets in
             Excel's margin — as one mapping:
 
@@ -706,13 +722,21 @@ def write_worksheets(
         freeze_panes: Per-sheet and/or general freeze-pane config. ``None``
             for a sheet means no pane there, overriding ``"general"``.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
+        datetime_format: Excel number format for datetimes (default
+            ``"yyyy-mm-ddThh:mm:ss"``).
         index_columns: Column names that should be rendered **bold**. A name
             that no sheet has warns and is skipped.
         autofit: Size each column to its widest value (default ``False``). Every
             sheet is then buffered in memory instead of written in
             constant-memory mode.
+        bold_headers: Render every sheet's header row in **bold** (default
+            ``False``).
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
         column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
+        column_formats: Per-column formats per sheet — dict keyed by sheet
+            name (``"general"`` applies to all) mapping to `ColumnFormats`.
+        header_format: Per-sheet header-cell [`Format`][rustpy_xlsxwriter.Format]
+            — dict keyed by sheet name (``"general"`` applies to all).
         dedupe_strings: Per-sheet shared-string deduplication — dict keyed by
             sheet name (``"general"`` applies to all). See
             [`write_worksheet`][rustpy_xlsxwriter.write_worksheet] for the trade-off.
@@ -783,8 +807,11 @@ def write_worksheets(
             - ``duplicate`` / ``unique``
             - ``blank`` / ``no_blanks`` / ``error`` / ``no_errors`` —
               ``format``
-            - ``formula`` — ``value``, a formula relative to the column's
-              first data cell (``"=$A2<0"``), and ``format``
+            - ``formula`` — ``value``, a formula written for the column's
+              first data cell, which Excel shifts down the rows, and
+              ``format``. ``{row}`` (or ``{first}``, the same row) becomes the
+              first data row, so ``"=$C{row}>3000"`` stays right whatever
+              ``header_row`` is; a literal ``"=$C2>3000"`` works too
             - ``date`` — ``criteria`` (``yesterday``, ``today``,
               ``tomorrow``, ``last_7_days``, ``last_week``, ``this_week``,
               ``next_week``, ``last_month``, ``this_month``,
@@ -831,15 +858,19 @@ def write_worksheets(
               ``text_length`` raises instead of being truncated, and so does a
               value past a 32-bit integer (negative for ``text_length``), NaN
               or infinity
-            - ``custom`` — ``formula``
+            - ``custom`` — ``formula``, written for the first data cell like a
+              conditional format ``formula`` rule, with ``{row}`` or
+              ``{first}`` for that row (``"=MOD(B{row},10)=0"``)
             - ``any`` — accepts anything, useful only to carry a message
 
-            Any rule also takes ``input_title``, ``input_message``,
-            ``error_title``, ``error_message``, ``error_style``
-            (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-            ``show_dropdown``. Rules cover the data rows only, never the
-            header. An unknown column warns and is skipped; an unknown type or
-            criteria raises.
+            Every type except ``any`` also takes ``input_title``,
+            ``input_message``, ``error_title``, ``error_message``,
+            ``error_style`` (``stop``, ``warning``, ``information``) and
+            ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+            ``any`` takes just ``input_title`` and ``input_message``. Rules
+            cover the data rows only, never the header. An unknown column
+            warns and is skipped; an unknown type or criteria raises, as does
+            a key the type does not use.
         outline: Per sheet, keyed by sheet name (``"general"`` for all).
             Each value is that sheet's collapsible row and column groups — the
             +/- brackets in Excel's margin — as one mapping:

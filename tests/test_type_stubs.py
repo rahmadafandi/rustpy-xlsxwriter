@@ -143,3 +143,11 @@ def test_typed_usage_sample_runs(tmp_path):
     spec.loader.exec_module(module)
     module.main(tmp_path)
     assert (tmp_path / "builder.xlsx").stat().st_size > 0
+
+
+@pytest.mark.parametrize("name", ["write_worksheet", "write_worksheets", "write_csv"])
+def test_every_parameter_is_documented(name):
+    node = _stub_functions()[name]
+    doc = ast.get_docstring(node)
+    missing = [p for p in _stub_params(node) if f"\n    {p}: " not in doc]
+    assert missing == []

@@ -613,8 +613,9 @@ class FastExcel:
                 ``3_arrows``, with optional ``thresholds``,
                 ``threshold_type``, ``reverse``, ``icons_only``),
                 ``blank``/``no_blanks``/``error``/``no_errors`` (``format``),
-                ``formula`` (``value`` relative to the first data cell, plus
-                ``format``) and ``date`` (``criteria`` such as
+                ``formula`` (``value``, a formula for the first data cell where
+                ``{row}`` or ``{first}`` is that row, as in ``"=$C{row}>3000"``,
+                plus ``format``) and ``date`` (``criteria`` such as
                 ``last_7_days`` or ``this_month``, plus ``format``). A
                 ``data_bar`` also takes ``border_color``, ``negative_color``,
                 ``negative_border_color``, ``axis_color``, ``axis_position``,
@@ -647,13 +648,17 @@ class FastExcel:
                 ``==``/``!=``/``>``/``>=``/``<``/``<=`` with ``value``, or
                 ``between``/``not_between`` with ``min`` and ``max``; a
                 fraction given to the two integer kinds raises rather than
-                being truncated), ``custom`` (``formula``), or ``any``.
+                being truncated), ``custom`` (``formula``, for the first data
+                cell with ``{row}`` or ``{first}`` for that row, as in
+                ``"=MOD(B{row},10)=0"``), or ``any``.
 
-                Any rule also accepts ``input_title``, ``input_message``,
-                ``error_title``, ``error_message``, ``error_style``
-                (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-                ``show_dropdown``. Rules cover the data rows only, never the
-                header; an unknown column warns and is skipped.
+                Every type except ``any`` also takes ``input_title``,
+                ``input_message``, ``error_title``, ``error_message``,
+                ``error_style`` (``stop``, ``warning``, ``information``) and
+                ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+                ``any`` takes just ``input_title`` and ``input_message``. Rules
+                cover the data rows only, never the header; an unknown column
+                warns and is skipped.
             outline: Collapsible row and column groups — the ``+``/``-``
                 brackets in Excel's margin — as one mapping. ``rows`` takes a
                 list of ``{"from": int, "to": int}`` by 0-based sheet row
