@@ -89,6 +89,8 @@ For `write_worksheets`, `columns` is keyed by sheet name; see
 
 ??? note "Rules"
 
+    - `columns=[]` raises `ValueError`, since there would be nothing to
+      write.
     - A name that is not in the data, or one listed twice, raises
       `ValueError`. Unlike the styling options, this one decides the shape of
       the file, so a silent drop would hand back something that looks

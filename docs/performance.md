@@ -61,6 +61,9 @@ workers) because the save runs with the GIL released, while `xlsxwriter` gets
 slower. On the free-threaded build both scale, and RustPy's lead grows to 12x.
 Many concurrent exports favour 3.14t; one big export is a wash.
 
+CSV from a DataFrame or Arrow table also runs with the GIL released, so
+several such exports scale across threads on the standard build too.
+
 ??? note "Why the numbers scale the way they do"
 
     **With the GIL, RustPy still spreads.** It goes from 8.88s to 5.26s, a 1.7x
@@ -193,8 +196,10 @@ Every workbook is written as ZIP64, so the 4 GB limit of a plain zip entry
 (around 150 million cells, a million rows across 185 columns) does not apply.
 There is nothing to switch on, and the cost is a flat 432 bytes per file.
 
-Excel's own limits still apply, and are reported as errors: 1,048,576 rows and
-16,384 columns per sheet, and 32,767 characters per cell.
+Excel's own limits still apply, and raise `ValueError`: 1,048,576 rows and
+16,384 columns per sheet, and 32,767 characters per cell. A string past that
+limit in `cells`, a note, a merge value, a header or `totals_label` is refused
+before any row is written, and the error names where it is.
 
 ??? note "Why ZIP64 is always on"
 
@@ -205,8 +210,9 @@ Excel's own limits still apply, and are reported as errors: 1,048,576 rows and
 ## Replacing an existing file
 
 A workbook written to a path goes to a temporary file beside it, which is
-renamed onto the path once the zip is complete. If the write fails part-way,
-on a full disk say, the file that was there before is still there, and no
+flushed to disk and renamed onto the path once the zip is complete, so a crash
+soon after `save()` returns cannot leave an empty file. If the write fails
+part-way, on a full disk say, the file that was there before is still there, and no
 temporary file is left behind. A mistake in the data, such as a table name
 used twice, is caught before anything is written at all.
 

@@ -14,6 +14,8 @@ and is not.
 | aware `datetime` | [wall-clock time](#dates-times-and-timezones), offset dropped | with offset |
 | date before 1900 | `ValueError` | as is |
 | `timedelta`, `bytes`, complex | [`ValueError`](#column-types-a-dataframe-can-hold) | `ValueError` |
+| list, tuple, dict, set, numpy array | [`ValueError`](#column-types-a-dataframe-can-hold) | `ValueError` |
+| text over 32,767 characters | [`ValueError`](../performance.md#very-large-workbooks) | as is |
 
 ## Records must carry the same keys
 
@@ -250,6 +252,7 @@ the writer does not know is refused.
       written column by column instead, to xlsx and CSV alike. That covers a
       value that is a list, tuple, dict, set or numpy array.
     - A list of records follows the same rules: a `timedelta` (pandas
-      `Timedelta` and numpy `timedelta64` included), `bytes` or complex value
-      raises the same `ValueError`, naming the record and key.
+      `Timedelta` and numpy `timedelta64` included), `bytes`, complex, list,
+      tuple, dict, set or numpy array value raises the same `ValueError`,
+      naming the record and key.
     - A list of records holding `Period` objects writes them as text.

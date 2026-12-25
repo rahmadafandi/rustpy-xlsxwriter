@@ -163,7 +163,8 @@ write_worksheet(rows, "icons.xlsx", conditional_formats={
   three-icon set takes two. Above, an amount under 2000 gets the down arrow,
   2000 to 3000 the sideways one, and 3000 or more the up arrow.
 - `threshold_type` is `percent` (the default), `number`, `percentile` or
-  `formula`.
+  `formula`. A `formula` threshold takes `{row}` and `{first}`, as a
+  [`formula` rule](#blanks-errors-formulas-and-dates) does.
 - `reverse` flips the icon order, and `icons_only` hides the numbers.
 
 ### Blanks, errors, formulas and dates
@@ -199,7 +200,8 @@ A `data_bar` takes:
 ??? note "What raises and what warns"
 
     - An unknown column warns and is skipped: a rule that cannot be placed
-      costs shading, not the export.
+      costs shading, not the export. The warning names the sheet:
+      `conditional_formats on sheet 'S': unknown column 'x', skipped`.
     - An unknown type or criteria raises, since that is a mistake in the code
       rather than in the data.
     - A key the rule's type does not use raises: a `format` on a data bar, a

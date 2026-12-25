@@ -85,6 +85,9 @@ with FastExcel("report.xlsx") as f:
     f.sheet("Users", users)
 ```
 
+A warning raised by `save()`, or when the block ends, points at your own line
+of code, so warning filters and `-W error` treat it as yours.
+
 Every option is listed in the [option cheat sheet](cheat-sheet.md).
 
 ## CSV, TSV and buffers
@@ -108,6 +111,19 @@ data = buf.getvalue()   # bytes, ready for an HTTP response
 
 That is how a web handler returns a file without touching the disk. See
 [CSV and TSV](guide/csv.md) for delimiters and the byte order mark.
+
+??? note "File objects"
+
+    - `FastExcel` takes any object with a `write(bytes)` method, not only
+      `io.BytesIO` or an open file.
+    - A raw file object (`io.RawIOBase`) that takes fewer bytes than offered
+      is handed the rest. Any other writer is called once per chunk and must
+      take all of it, as `io.BufferedIOBase` requires.
+    - A file opened in text mode (`"w"`), or an `io.StringIO`, raises
+      `TypeError` for xlsx and CSV alike: open it with `"wb"`.
+    - A CSV save into a buffer that failed part-way cannot be retried into the
+      same buffer, which already holds part of the file: `save()` raises
+      `RuntimeError`. Build a new `FastExcel`, or save to a fresh buffer.
 
 ## Functions instead of the builder
 
@@ -171,8 +187,15 @@ write_worksheet(users, "out.xlsx", page_setup={"landscap": True})
 
 At run time the same typo raises `ValueError`, since an unknown key is never
 silently ignored. So does a value of the wrong type, including `True` or
-`False` where a number goes, as in `page_setup={"scale": True}`: a bool is
-not a number.
+`False` (or a numpy `bool_`) where a number goes, as in
+`page_setup={"scale": True}`: a bool is not a number. That holds for every
+dict option and for `header_row`, `freeze_row`/`freeze_col`, `freeze_panes`,
+`column_width(s)`, `row_heights`, `row_formats` keys, merge coordinates and
+`compression_level`. A positional `column_widths` list and the numeric
+`Format` setters, such as `set_font_size(True)`, raise `TypeError` instead.
+
+The stubs accept any mapping or sequence for an option. At run time a
+dict-valued option must be a `dict`, and a positional one a `list` or `tuple`.
 
 ## Next steps
 

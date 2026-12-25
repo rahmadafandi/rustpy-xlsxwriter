@@ -77,10 +77,13 @@ handled for you: the "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
 
     A `{name}` placeholder the option does not support, such as a misspelled
     `{rw}`, raises `ValueError` listing the ones it does. That holds for every
-    formula option: `formula_columns` and the conditional format and data
-    validation formulas take `{row}` and `{first}`, and `totals_row` takes
-    `{col}`, `{first}` and `{last}`. Braces inside a
-    quoted string or an array constant such as `{1,2,3}` are left alone.
+    formula option: `formula_columns`, the conditional format formulas
+    (`icon_set` formula thresholds included) and the data validation formulas
+    take `{row}` and `{first}`, and `totals_row` takes `{col}`, `{first}` and
+    `{last}`. A placeholder or brace inside a double-quoted string such as
+    `"{row}"`, a single-quoted sheet name such as `'{row} data'!A1`, a
+    structured reference such as `Table1[{col}]`, or an array constant such
+    as `{1,2,3}` is left as written.
 
     A malformed formula never corrupts the file: it opens and shows an error
     value in the one cell. Validation moves the discovery from "when someone
@@ -151,7 +154,8 @@ A name stands in for a range or a formula anywhere a formula can use one, so
 `=SUM(Prices)` reads as what it means. A plain key is visible from every
 sheet; `"Sheet!name"` scopes it to that sheet. A name Excel would refuse, such
 as one starting with a digit or holding a space, raises `ValueError` before
-the file is written. Defined names are workbook-wide, so with the builder they
+the file is written, as do an empty or unbalanced formula and a
+`"Sheet!name"` whose sheet the workbook does not have. Defined names are workbook-wide, so with the builder they
 go to the `FastExcel(...)` constructor.
 
 ## Hyperlinks

@@ -69,6 +69,9 @@ to set it outright.
     - A sheet with no data rows gets no chart, with a warning.
     - A scatter chart without `categories` is refused up front rather than
       after the rows are written.
+    - An axis title (`x_axis`, `y_axis`, `y2_axis`) on a pie or doughnut
+      chart raises, since those have no axes. An empty `title` or axis title
+      raises too: leave the key out for no title.
 
 ### Styling a series
 
@@ -129,7 +132,8 @@ call is, so a chart can open the workbook ahead of its data:
 
 `chart` takes every key of a `charts` entry except `row`, `col`, `width` and
 `height`, since the chart fills its tab; `source` names the data sheet it
-reads. `write_worksheets` takes the same as
+reads. `chart` must be a dict (typed `ChartBase`); anything else raises
+`TypeError`. `write_worksheets` takes the same as
 `chartsheets={"Overview": {"source": "Sales", "position": 0, ...}}`, where a
 missing `position` puts the tab after the data sheets. A column the source
 lacks, or a source with no data rows, raises `ValueError`.
@@ -173,6 +177,8 @@ write_worksheet(
 A note lands on the column's header cell, where you say what a column means
 without widening it. Pass a dict instead of a string for `author`, `width`
 and `height` (whole pixels, above 0), `visible` or `background_color`.
+An empty note is skipped; one over 32,713 characters, Excel's limit for a
+note, raises `ValueError`.
 
 For a note on each data row, name the column that holds the text:
 
