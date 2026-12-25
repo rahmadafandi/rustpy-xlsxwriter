@@ -234,7 +234,9 @@ fn write_cell(
     if try_cached(value, cached, sink)? {
         return Ok(None);
     }
-    // Off the cached path, so a column of one type pays nothing for it.
+    // Off the cached path, so a column of one type pays for neither. A
+    // container has no CSV text, as on the DataFrame paths.
+    crate::value_cascade::refuse_nested(value, sink.loc)?;
     sink.width = numpy_width(value);
     classify_and_write(value, sink).map(Some)
 }

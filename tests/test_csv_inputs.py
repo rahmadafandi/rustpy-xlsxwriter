@@ -165,3 +165,19 @@ def test_empty_records_with_columns_write_the_header():
     with pytest.raises(ValueError, match=r"^columns: 'a' is listed more than once"):
         _csv([], columns=["a", "a"])
 
+
+@pytest.mark.parametrize(
+    "value, what",
+    [([1], "a list"), ((1,), "a tuple"), ({"x": 1}, "a dict"), ({1}, "a set")],
+)
+def test_a_container_in_a_record_is_refused(value, what):
+    with pytest.raises(ValueError, match=rf"^record 1, key 'v': .*{what}"):
+        _csv([{"v": 1}, {"v": value}])
+    with pytest.raises(ValueError, match=rf"^record 0, key 'v': .*{what}"):
+        _csv([{"v": value}])
+
+
+def test_an_array_in_a_record_is_refused():
+    np = pytest.importorskip("numpy")
+    with pytest.raises(ValueError, match=r"^record 0, key 'v': .*an array"):
+        _csv([{"v": np.array([1, 2])}])
