@@ -578,6 +578,7 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
+        crate::arrow_ffi::refuse_arrow_array(bound)?;
         crate::data_types::refuse_non_rows(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;

@@ -63,3 +63,42 @@ def test_record_resized_while_written():
     record["a"] = Shrinks()
     with pytest.raises(RuntimeError, match="^record 1: the dict changed size"):
         write_csv([{"a": 1, "b": 2}, record], io.BytesIO())
+
+
+@pytest.mark.parametrize("write", [write_csv, write_worksheet])
+def test_chunked_array_is_refused(write):
+    with pytest.raises(TypeError, match="is one column; pass a pyarrow Table or RecordBatch"):
+        write(pa.chunked_array([[1, 2]]), io.BytesIO())
+
+
+def test_array_is_refused():
+    with pytest.raises(
+        TypeError,
+        match="^records: a pyarrow Array is one column; pass a pyarrow Table or RecordBatch$",
+    ):
+        write_csv(pa.array([1, 2]), io.BytesIO())
+
+
+def _failing_stream(exc):
+    schema = pa.schema([("a", pa.int64())])
+
+    def batches():
+        yield pa.record_batch([pa.array([1, 2])], schema=schema)
+        raise exc
+
+    return pa.RecordBatchReader.from_batches(schema, batches())
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        (KeyboardInterrupt("stop"), KeyboardInterrupt),
+        (SystemExit(3), SystemExit),
+        (SystemExit, SystemExit),
+        (ValueError("KeyboardInterrupt"), RuntimeError),
+    ],
+)
+def test_producer_interrupts_keep_their_type(exc, kind):
+    with pytest.raises(BaseException) as info:
+        write_csv(_failing_stream(exc), io.BytesIO())
+    assert info.type is kind

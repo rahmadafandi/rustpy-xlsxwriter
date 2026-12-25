@@ -15,19 +15,44 @@ use pyo3::Py;
 /// running out of memory are raised as themselves, so they stop the write as
 /// they would anywhere else instead of reading as a quirk of the stream.
 pub fn batch_read_err(e: impl std::fmt::Display) -> PyErr {
-    use pyo3::exceptions::{PyKeyboardInterrupt, PyMemoryError, PyRuntimeError};
+    use pyo3::exceptions::{PyKeyboardInterrupt, PyMemoryError, PyRuntimeError, PySystemExit};
     let text = format!("Failed to read Arrow batch: {e}");
     // The C stream's error code is an errno, and pyarrow gives ENOMEM for
-    // MemoryError; Ctrl-C only shows as the traceback's last line.
+    // MemoryError; Ctrl-C and SystemExit only show as the traceback's last
+    // line, `Name` or `Name: message`.
+    let raised = |name: &str| {
+        text.contains("Python exception: Traceback")
+            && text.trim_end().rsplit('\n').next().is_some_and(|last| {
+                last.strip_prefix(name)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+            })
+    };
     if text.contains("Error code: 12.") {
         PyErr::new::<PyMemoryError, _>(text)
-    } else if text.contains("Python exception: Traceback")
-        && text.trim_end().ends_with("\nKeyboardInterrupt")
-    {
+    } else if raised("KeyboardInterrupt") {
         PyErr::new::<PyKeyboardInterrupt, _>(text)
+    } else if raised("SystemExit") {
+        PyErr::new::<PySystemExit, _>(text)
     } else {
         PyErr::new::<PyRuntimeError, _>(text)
     }
+}
+
+/// The error for an Arrow array, which is one column rather than a table.
+pub fn one_column_err(subject: &str) -> PyErr {
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "records: {subject} is one column; pass a pyarrow Table or RecordBatch"
+    ))
+}
+
+/// Refuse an object exposing only `__arrow_c_array__`, such as a pyarrow
+/// Array, before it is iterated as records. A RecordBatch also has a stream
+/// and is read from that.
+pub fn refuse_arrow_array(obj: &Bound<'_, PyAny>) -> PyResult<()> {
+    if obj.hasattr("__arrow_c_array__")? && !obj.hasattr("__arrow_c_stream__")? {
+        return Err(one_column_err("a pyarrow Array"));
+    }
+    Ok(())
 }
 
 /// Call `obj.__arrow_c_stream__()` and consume the returned PyCapsule
@@ -65,6 +90,17 @@ pub fn stream_to_reader(
         }
         cap_ptr as *mut FFI_ArrowArrayStream
     };
+
+    // A stream of plain arrays (a pyarrow ChunkedArray) has a non-struct
+    // schema, which arrow-rs refuses with a C Data interface error.
+    if let Some(get_schema) = unsafe { (*ptr).get_schema() } {
+        let mut schema = arrow_schema::ffi::FFI_ArrowSchema::empty();
+        if unsafe { get_schema(ptr, &mut schema) } == 0 && schema.format() != "+s" {
+            return Err(one_column_err(
+                "an Arrow stream of single arrays, such as a pyarrow ChunkedArray,",
+            ));
+        }
+    }
 
     // 3. Convert FFI stream to Rust RecordBatchReader
     let stream = unsafe { RecordBatchStreamReader::from_raw(ptr) }.map_err(|e: ArrowError| {
