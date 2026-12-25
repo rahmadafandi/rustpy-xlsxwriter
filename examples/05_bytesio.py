@@ -16,9 +16,9 @@ buf = io.BytesIO()
 FastExcel(buf).sheet("Sheet1", [{"Name": "Alice", "Age": 30}]).save()
 
 xlsx_bytes = buf.getvalue()
-print(f"✅ Generated {len(xlsx_bytes)} bytes in memory")
+print(f"Generated {len(xlsx_bytes)} bytes in memory")
 
 # Example: save buffer to file (simulating HTTP response)
 with open(OUT / "from_buffer.xlsx", "wb") as f:
     f.write(xlsx_bytes)
-print("✅ output/from_buffer.xlsx written from buffer")
+print("output/from_buffer.xlsx written from buffer")

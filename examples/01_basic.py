@@ -14,4 +14,4 @@ records = [
 ]
 
 FastExcel(OUT / "basic.xlsx").sheet("Employees", records).save()
-print("✅ output/basic.xlsx created")
+print("output/basic.xlsx created")

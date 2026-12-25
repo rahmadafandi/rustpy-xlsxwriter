@@ -19,7 +19,7 @@ df = pd.DataFrame(
 
 # Basic
 FastExcel(OUT / "dataframe.xlsx").sheet("Results", df).save()
-print("✅ output/dataframe.xlsx created")
+print("output/dataframe.xlsx created")
 
 # With float formatting and bold index columns
 (
@@ -28,4 +28,4 @@ print("✅ output/dataframe.xlsx created")
     .sheet("Results", df)
     .save()
 )
-print("✅ output/dataframe_styled.xlsx created (float_format + bold index)")
+print("output/dataframe_styled.xlsx created (float_format + bold index)")

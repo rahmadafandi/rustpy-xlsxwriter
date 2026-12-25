@@ -51,7 +51,7 @@ with FastExcel(OUT / "full.xlsx", password="admin123") as f:
     f.sheet("Employees", employees)
     f.sheet("Departments", departments)
 
-print("✅ output/full.xlsx created")
+print("output/full.xlsx created")
 print("   - 2 sheets: Employees, Departments")
 print("   - Password protected")
 print("   - Float format: 0.00")

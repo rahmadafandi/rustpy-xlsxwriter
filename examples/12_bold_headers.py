@@ -14,4 +14,4 @@ records = [
 ]
 
 (FastExcel(OUT / "bold_headers.xlsx").format(bold_headers=True).sheet("Results", records).save())
-print("✅ output/bold_headers.xlsx created (bold header row)")
+print("output/bold_headers.xlsx created (bold header row)")

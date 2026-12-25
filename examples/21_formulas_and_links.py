@@ -30,4 +30,4 @@ orders = [
     )
     .save()
 )
-print("✅ output/formulas_and_links.xlsx created")
+print("output/formulas_and_links.xlsx created")

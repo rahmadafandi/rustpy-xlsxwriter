@@ -19,4 +19,4 @@ inventory = [
 ]
 
 (FastExcel(OUT / "multi.xlsx").sheet("Employees", employees).sheet("Inventory", inventory).save())
-print("✅ output/multi.xlsx created with 2 sheets")
+print("output/multi.xlsx created with 2 sheets")

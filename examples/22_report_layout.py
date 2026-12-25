@@ -37,4 +37,4 @@ header = Format().set_bold().set_background_color("#1F4E78").set_font_color("whi
     )
     .save()
 )
-print("✅ output/report_layout.xlsx created")
+print("output/report_layout.xlsx created")

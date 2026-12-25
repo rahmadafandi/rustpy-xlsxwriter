@@ -20,4 +20,4 @@ def generate_rows(n: int):
 
 # 100K rows streamed through a generator
 FastExcel(OUT / "generator.xlsx").sheet("Data", generate_rows(100_000)).save()
-print("✅ output/generator.xlsx created (100K rows via generator)")
+print("output/generator.xlsx created (100K rows via generator)")

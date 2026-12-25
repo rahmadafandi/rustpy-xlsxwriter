@@ -35,4 +35,4 @@ tasks = [
     )
     .save()
 )
-print("✅ output/data_validation.xlsx created (try typing a negative qty in Excel)")
+print("output/data_validation.xlsx created (try typing a negative qty in Excel)")

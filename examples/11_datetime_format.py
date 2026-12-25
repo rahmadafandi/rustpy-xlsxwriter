@@ -16,7 +16,7 @@ records = [
 
 # Default format: yyyy-mm-ddThh:mm:ss
 FastExcel(OUT / "datetime_default.xlsx").sheet("Events", records).save()
-print("✅ output/datetime_default.xlsx (default: yyyy-mm-ddThh:mm:ss)")
+print("output/datetime_default.xlsx (default: yyyy-mm-ddThh:mm:ss)")
 
 # Custom format: dd/mm/yyyy
 (
@@ -25,7 +25,7 @@ print("✅ output/datetime_default.xlsx (default: yyyy-mm-ddThh:mm:ss)")
     .sheet("Events", records)
     .save()
 )
-print("✅ output/datetime_custom.xlsx (custom: dd/mm/yyyy hh:mm)")
+print("output/datetime_custom.xlsx (custom: dd/mm/yyyy hh:mm)")
 
 # Date objects (not datetime)
 date_records = [
@@ -39,4 +39,4 @@ date_records = [
     .sheet("Birthdays", date_records)
     .save()
 )
-print("✅ output/dates.xlsx (date objects with dd-mmm-yyyy format)")
+print("output/dates.xlsx (date objects with dd-mmm-yyyy format)")

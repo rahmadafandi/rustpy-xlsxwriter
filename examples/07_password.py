@@ -19,4 +19,4 @@ records = [
     .sheet("Accounts", records)
     .save()
 )
-print("✅ output/protected.xlsx created (password protected)")
+print("output/protected.xlsx created (password protected)")

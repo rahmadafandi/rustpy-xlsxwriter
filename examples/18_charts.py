@@ -36,4 +36,4 @@ charts = [
 ]
 
 FastExcel(OUT / "charts.xlsx").sheet("Sales", rows, charts=charts).save()
-print("✅ output/charts.xlsx created (a column chart and a line chart)")
+print("output/charts.xlsx created (a column chart and a line chart)")

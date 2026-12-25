@@ -25,4 +25,4 @@ sales = [
     )
     .save()
 )
-print("✅ output/tables.xlsx created (table Sales with a totals row)")
+print("output/tables.xlsx created (table Sales with a totals row)")

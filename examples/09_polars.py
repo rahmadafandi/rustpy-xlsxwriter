@@ -19,7 +19,7 @@ df = pl.DataFrame(
 
 # Basic
 FastExcel(OUT / "polars.xlsx").sheet("Results", df).save()
-print("✅ output/polars.xlsx created")
+print("output/polars.xlsx created")
 
 # With styling
 (
@@ -28,4 +28,4 @@ print("✅ output/polars.xlsx created")
     .sheet("Results", df)
     .save()
 )
-print("✅ output/polars_styled.xlsx created (float_format + bold headers + bold index)")
+print("output/polars_styled.xlsx created (float_format + bold headers + bold index)")

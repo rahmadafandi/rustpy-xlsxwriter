@@ -22,7 +22,7 @@ with FastExcel(OUT / "context.xlsx") as f:
     f.freeze(row=1)
     f.sheet("Users", records)
 
-print("✅ output/context.xlsx created (auto-saved via context manager)")
+print("output/context.xlsx created (auto-saved via context manager)")
 
 # Exception safety: file is NOT saved if an error occurs
 try:
@@ -34,4 +34,4 @@ except ValueError:
 
 
 assert not (OUT / "should_not_exist.xlsx").exists()
-print("✅ Confirmed: file not created when exception occurred")
+print("Confirmed: file not created when exception occurred")

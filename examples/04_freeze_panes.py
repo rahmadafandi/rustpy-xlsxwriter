@@ -11,11 +11,11 @@ records = [{"ID": i, "Name": f"Item {i}", "Value": i * 1.5} for i in range(100)]
 
 # Freeze first row (headers stay visible)
 FastExcel(OUT / "freeze_row.xlsx").freeze(row=1).sheet("Data", records).save()
-print("✅ output/freeze_row.xlsx created (frozen header row)")
+print("output/freeze_row.xlsx created (frozen header row)")
 
 # Freeze first row + first column
 (FastExcel(OUT / "freeze_both.xlsx").freeze(row=1, col=1).sheet("Data", records).save())
-print("✅ output/freeze_both.xlsx created (frozen row + column)")
+print("output/freeze_both.xlsx created (frozen row + column)")
 
 # Per-sheet freeze config
 (
@@ -26,4 +26,4 @@ print("✅ output/freeze_both.xlsx created (frozen row + column)")
     .sheet("Summary", records[:10])
     .save()
 )
-print("✅ output/freeze_custom.xlsx created (per-sheet freeze config)")
+print("output/freeze_custom.xlsx created (per-sheet freeze config)")
