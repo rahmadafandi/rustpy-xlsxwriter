@@ -1233,18 +1233,27 @@ fn warn_csv_path(py: Python, function: &str, target: &Py<PyAny>) -> PyResult<()>
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-    if let Some(ext @ ("csv" | "tsv")) = ext.as_deref() {
-        crate::errors::warn_py(
-            py,
-            &format!(
-                "{function}: '{}' ends in .{ext}, but {function} always writes an xlsx \
-                 workbook; use write_csv, or FastExcel, which picks the format from the \
-                 extension",
-                path.display()
-            ),
-        )?;
+    let Some(ext @ ("csv" | "tsv")) = ext.as_deref() else {
+        return Ok(());
+    };
+    // FastExcel sets this while it writes: it picked the format itself.
+    let quiet = py
+        .import("rustpy_xlsxwriter")
+        .and_then(|m| m.getattr("_quiet_extension"))
+        .and_then(|v| v.call_method0("get"))
+        .is_ok_and(|v| v.is_truthy().unwrap_or(false));
+    if quiet {
+        return Ok(());
     }
-    Ok(())
+    crate::errors::warn_py(
+        py,
+        &format!(
+            "{function}: '{}' ends in .{ext}, but {function} always writes an xlsx \
+             workbook; use write_csv, or FastExcel, which picks the format from the \
+             extension",
+            path.display()
+        ),
+    )
 }
 
 /// Refuse a path target ending in `.xlsm` without a `vba_project`: the file
