@@ -137,14 +137,20 @@ impl std::fmt::Display for Loc<'_> {
 /// the length is only looked at once a write has failed.
 #[cold]
 pub fn string_err(err: PyErr, val: &str, loc: Loc<'_>) -> PyErr {
+    check_text(val, loc).err().unwrap_or(err)
+}
+
+/// Refuse a string past Excel's 32,767 characters per cell, naming `at`.
+/// For text outside the data, checked once as it is read.
+pub fn check_text(val: &str, at: impl std::fmt::Display) -> PyResult<()> {
     if val.len() <= 32_767 || val.chars().count() <= 32_767 {
-        return err;
+        return Ok(());
     }
-    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-        "{loc}: a string of {} characters is past Excel's limit of 32,767 per cell. \
+    Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+        "{at}: a string of {} characters is past Excel's limit of 32,767 per cell. \
          Shorten it, or split it across cells.",
         val.chars().count()
-    ))
+    )))
 }
 
 /// Whether `e` must reach the caller as raised rather than send a write down
