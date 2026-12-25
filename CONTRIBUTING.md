@@ -79,9 +79,9 @@ docs/                   mkdocs site
 
 ## Issues and pull requests
 
-- Open a [bug report](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.md)
+- Open a [bug report](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.yml)
   with your Python version, OS and a minimal reproduction, or a
-  [feature request](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.md)
+  [feature request](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.yml)
   describing the use case.
 - For a pull request, branch from `master`, add tests for the change, and
   describe what it does and why in the PR body.

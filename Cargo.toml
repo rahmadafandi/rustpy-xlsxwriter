@@ -11,7 +11,6 @@ license = "MIT"
 keywords = ["excel", "xlsx", "csv", "python", "pyo3"]
 categories = ["api-bindings", "encoding"]
 readme = "README.md"
-homepage = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
 repository = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
 # Shipped as a Python wheel through maturin, never to crates.io.
 publish = false
