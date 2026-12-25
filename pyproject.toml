@@ -37,7 +37,7 @@ Issues = "https://github.com/rahmadafandi/rustpy-xlsxwriter/issues"
 # the Arrow path is exercised against.
 tests = [
     "pytest",
-    "pytest-codspeed",
+    "pytest-benchmark",
     "XlsxWriter",
     "faker",
     "openpyxl",
@@ -59,8 +59,8 @@ dev = [
 features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 markers = [
-    "benchmark: performance benchmarks under benchmarks/, run on demand",
     "recalc: opens output in LibreOffice to verify computed formula results",
 ]
 

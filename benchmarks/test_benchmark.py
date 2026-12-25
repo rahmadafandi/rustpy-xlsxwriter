@@ -1,317 +1,85 @@
+"""Regression benchmarks for rustpy-xlsxwriter alone, with pytest-benchmark.
+
+They time small, fixed workloads into a memory buffer, so a run takes seconds
+and the numbers move only when the code does. The comparison against
+xlsxwriter in the README comes from ``benchmark.py`` instead.
+
+    make bench-save      # record a baseline, e.g. on master
+    make bench-compare   # rerun and compare against the last saved run
 """
-Benchmark tests — separated from unit tests.
 
-Run with: pytest benchmarks/ --codspeed
-"""
+import datetime as dt
+import io
 
-import os
-import random
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List
-
-import numpy as np
-import pandas as pd
-import polars as pl
 import pytest
-from faker import Faker
 
-from rustpy_xlsxwriter import FastExcel, write_csv
+from rustpy_xlsxwriter import FastExcel, Format, write_csv
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+ROWS = 50_000
 
 
-def _generate_large_records(count: int) -> List[Dict[str, Any]]:
-    """Generate large record set with parallel chunking."""
-    fake = Faker()
-    fake.seed_instance(42)
-    random.seed(42)
-
-    chunk_size = 10_000
-    num_chunks = (count + chunk_size - 1) // chunk_size
-
-    def _make_record(f: Faker) -> Dict[str, Any]:
-        return {
-            "name": f.name(),
-            "email": f.email(),
-            "address": f.address() if random.random() > 0.2 else None,
-            "phone": f.phone_number() if random.random() > 0.2 else None,
-            "date": f.date() if random.random() > 0.2 else None,
-            "numeric_int": random.randint(-1000, 1000),
-            "numeric_float": round(random.uniform(-100.0, 100.0), 2),
-            "text": f.text(max_nb_chars=50) if random.random() > 0.2 else None,
-            "boolean": random.choice([True, False, None]),
-            "datetime": f.date_time() if random.random() > 0.2 else None,
-            "timestamp": f.date_time() if random.random() > 0.2 else None,
-            "time": f.time() if random.random() > 0.2 else None,
-            "dict": {"name": f.name(), "email": f.email()},
-        }
-
-    def _chunk(idx: int) -> List[Dict[str, Any]]:
-        f = Faker()
-        f.seed_instance(42 + idx)
-        size = min(chunk_size, count - idx * chunk_size)
-        base = [_make_record(f) for _ in range(20)]
-        return (base * (size // len(base) + 1))[:size]
-
-    with ThreadPoolExecutor() as pool:
-        chunks = list(pool.map(_chunk, range(num_chunks)))
-    return [r for c in chunks for r in c]
-
-
-def _generate_large_dataframe(count: int) -> pd.DataFrame:
-    """Generate large DataFrame with mixed typed columns."""
-    np.random.seed(42)
-    return pd.DataFrame(
+def _records(n: int) -> list:
+    base = dt.datetime(2024, 1, 1)
+    return [
         {
-            "int_col": np.random.randint(0, 1000, count),
-            "float_col": np.random.uniform(0, 100, count),
-            "str_col": [f"row_{i}" for i in range(count)],
-            "bool_col": np.random.choice([True, False], count),
+            "id": i,
+            "name": f"customer {i}",
+            "amount": i * 1.25,
+            "active": i % 3 == 0,
+            "joined": base + dt.timedelta(minutes=i),
+            "note": None if i % 5 else "follow up",
         }
-    )
+        for i in range(n)
+    ]
 
 
-def _xlsxwriter_write_records(records: List[Dict[str, Any]], path: str) -> None:
-    """Baseline: write records using native Python XlsxWriter."""
-    import xlsxwriter
-
-    wb = xlsxwriter.Workbook(path, {"constant_memory": True})
-    ws = wb.add_worksheet()
-
-    headers = list(records[0].keys())
-    for col, h in enumerate(headers):
-        ws.write(0, col, h)
-
-    for i, rec in enumerate(records, start=1):
-        for col, h in enumerate(headers):
-            val = rec[h]
-            if isinstance(val, dict):
-                ws.write_string(i, col, str(val))
-            else:
-                ws.write(i, col, val)
-
-    wb.close()
+@pytest.fixture(scope="module")
+def records():
+    return _records(ROWS)
 
 
-def _xlsxwriter_write_dataframe(df: pd.DataFrame, path: str) -> None:
-    """Baseline: write DataFrame using native Python XlsxWriter."""
-    import xlsxwriter
-
-    wb = xlsxwriter.Workbook(path, {"constant_memory": True})
-    ws = wb.add_worksheet()
-
-    headers = list(df.columns)
-    for col, h in enumerate(headers):
-        ws.write(0, col, h)
-
-    for i, row in enumerate(df.itertuples(index=False, name=None), start=1):
-        for col, val in enumerate(row):
-            if isinstance(val, bool):
-                ws.write_boolean(i, col, val)
-            elif isinstance(val, (int, float, np.integer, np.floating)):
-                ws.write_number(i, col, float(val))
-            else:
-                ws.write_string(i, col, str(val))
-
-    wb.close()
+@pytest.fixture(scope="module")
+def pandas_df(records):
+    pd = pytest.importorskip("pandas")
+    return pd.DataFrame(records)
 
 
-# ---------------------------------------------------------------------------
-# Records benchmarks
-# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def polars_df(records):
+    pl = pytest.importorskip("polars")
+    return pl.DataFrame(records)
 
 
-@pytest.mark.benchmark
-def test_records_500k_rustpy(tmp_path):
-    """Benchmark: 500K rows records via rustpy-xlsxwriter."""
-    records = _generate_large_records(500_000)
-    path = str(tmp_path / "records_500k.xlsx")
-    FastExcel(path, password="password").sheet("Benchmark", records).save()
-    assert os.path.exists(path)
+def _xlsx(data, **sheet_options) -> None:
+    FastExcel(io.BytesIO()).sheet("Data", data, **sheet_options).save()
 
 
-@pytest.mark.benchmark
-def test_records_500k_xlsxwriter(tmp_path):
-    """Baseline: 500K rows records via Python XlsxWriter."""
-    records = _generate_large_records(500_000)
-    path = str(tmp_path / "records_500k_baseline.xlsx")
-    _xlsxwriter_write_records(records, path)
-    assert os.path.exists(path)
+@pytest.mark.benchmark(group="xlsx")
+def test_xlsx_records(benchmark, records):
+    benchmark(_xlsx, records)
 
 
-@pytest.mark.benchmark
-def test_records_1m_rustpy(tmp_path):
-    """Benchmark: 1M rows records via rustpy-xlsxwriter."""
-    records = _generate_large_records(1_000_000)
-    path = str(tmp_path / "records_1m.xlsx")
-    FastExcel(path, password="password").sheet("Benchmark", records).save()
-    assert os.path.exists(path)
+@pytest.mark.benchmark(group="xlsx")
+def test_xlsx_records_styled(benchmark, records):
+    money = Format().set_num_format("#,##0.00").set_bold()
+    benchmark(_xlsx, records, banded_rows="#F2F2F2", column_formats={"amount": money})
 
 
-@pytest.mark.benchmark
-def test_records_1m_xlsxwriter(tmp_path):
-    """Baseline: 1M rows records via Python XlsxWriter."""
-    records = _generate_large_records(1_000_000)
-    path = str(tmp_path / "records_1m_baseline.xlsx")
-    _xlsxwriter_write_records(records, path)
-    assert os.path.exists(path)
+@pytest.mark.benchmark(group="xlsx")
+def test_xlsx_pandas(benchmark, pandas_df):
+    benchmark(_xlsx, pandas_df)
 
 
-# ---------------------------------------------------------------------------
-# DataFrame benchmarks
-# ---------------------------------------------------------------------------
+@pytest.mark.benchmark(group="xlsx")
+def test_xlsx_polars(benchmark, polars_df):
+    benchmark(_xlsx, polars_df)
 
 
-@pytest.mark.benchmark
-def test_dataframe_500k_rustpy(tmp_path):
-    """Benchmark: 500K rows DataFrame via rustpy-xlsxwriter."""
-    df = _generate_large_dataframe(500_000)
-    path = str(tmp_path / "df_500k.xlsx")
-    FastExcel(path, autofit=False).sheet("Benchmark", df).save()
-    assert os.path.exists(path)
+@pytest.mark.benchmark(group="csv")
+def test_csv_records(benchmark, records):
+    benchmark(lambda: write_csv(records, io.BytesIO()))
 
 
-@pytest.mark.benchmark
-def test_dataframe_500k_xlsxwriter(tmp_path):
-    """Baseline: 500K rows DataFrame via Python XlsxWriter."""
-    df = _generate_large_dataframe(500_000)
-    path = str(tmp_path / "df_500k_baseline.xlsx")
-    _xlsxwriter_write_dataframe(df, path)
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_dataframe_1m_rustpy(tmp_path):
-    """Benchmark: 1M rows DataFrame via rustpy-xlsxwriter."""
-    df = _generate_large_dataframe(1_000_000)
-    path = str(tmp_path / "df_1m.xlsx")
-    FastExcel(path, autofit=False).sheet("Benchmark", df).save()
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_dataframe_1m_xlsxwriter(tmp_path):
-    """Baseline: 1M rows DataFrame via Python XlsxWriter."""
-    df = _generate_large_dataframe(1_000_000)
-    path = str(tmp_path / "df_1m_baseline.xlsx")
-    _xlsxwriter_write_dataframe(df, path)
-    assert os.path.exists(path)
-
-
-# ---------------------------------------------------------------------------
-# Polars DataFrame benchmarks
-# ---------------------------------------------------------------------------
-
-
-def _generate_large_polars_dataframe(count: int) -> pl.DataFrame:
-    """Generate large Polars DataFrame with mixed typed columns."""
-    np.random.seed(42)
-    return pl.DataFrame(
-        {
-            "int_col": np.random.randint(0, 1000, count),
-            "float_col": np.random.uniform(0, 100, count),
-            "str_col": [f"row_{i}" for i in range(count)],
-            "bool_col": np.random.choice([True, False], count),
-        }
-    )
-
-
-def _xlsxwriter_write_polars(df_pl: pl.DataFrame, path: str) -> None:
-    """Baseline: write Polars DataFrame using native Python XlsxWriter."""
-    import xlsxwriter
-
-    wb = xlsxwriter.Workbook(path, {"constant_memory": True})
-    ws = wb.add_worksheet()
-
-    headers = df_pl.columns
-    for col, h in enumerate(headers):
-        ws.write(0, col, h)
-
-    for i, row in enumerate(df_pl.iter_rows(), start=1):
-        for col, val in enumerate(row):
-            if val is None:
-                pass
-            elif isinstance(val, bool):
-                ws.write_boolean(i, col, val)
-            elif isinstance(val, (int, float, np.integer, np.floating)):
-                ws.write_number(i, col, float(val))
-            else:
-                ws.write_string(i, col, str(val))
-
-    wb.close()
-
-
-@pytest.mark.benchmark
-def test_polars_500k_rustpy(tmp_path):
-    """Benchmark: 500K rows Polars DataFrame via rustpy-xlsxwriter."""
-    df = _generate_large_polars_dataframe(500_000)
-    path = str(tmp_path / "polars_500k.xlsx")
-    FastExcel(path, autofit=False).sheet("Benchmark", df).save()
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_polars_500k_xlsxwriter(tmp_path):
-    """Baseline: 500K rows Polars DataFrame via Python XlsxWriter."""
-    df = _generate_large_polars_dataframe(500_000)
-    path = str(tmp_path / "polars_500k_baseline.xlsx")
-    _xlsxwriter_write_polars(df, path)
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_polars_1m_rustpy(tmp_path):
-    """Benchmark: 1M rows Polars DataFrame via rustpy-xlsxwriter."""
-    df = _generate_large_polars_dataframe(1_000_000)
-    path = str(tmp_path / "polars_1m.xlsx")
-    FastExcel(path, autofit=False).sheet("Benchmark", df).save()
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_polars_1m_xlsxwriter(tmp_path):
-    """Baseline: 1M rows Polars DataFrame via Python XlsxWriter."""
-    df = _generate_large_polars_dataframe(1_000_000)
-    path = str(tmp_path / "polars_1m_baseline.xlsx")
-    _xlsxwriter_write_polars(df, path)
-    assert os.path.exists(path)
-
-
-# ---------------------------------------------------------------------------
-# CSV benchmarks
-# ---------------------------------------------------------------------------
-
-
-def _generate_csv_rows(count: int):
-    """Generate rows for CSV benchmark."""
-    for i in range(count):
-        yield {"id": i, "name": f"user_{i}", "score": i * 0.1, "active": i % 2 == 0}
-
-
-def _python_csv_write(count: int, path: str) -> None:
-    """Baseline: write CSV using Python csv module."""
-    import csv
-
-    with open(path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["id", "name", "score", "active"])
-        writer.writeheader()
-        for row in _generate_csv_rows(count):
-            writer.writerow(row)
-
-
-@pytest.mark.benchmark
-def test_csv_1m_rustpy(tmp_path):
-    """Benchmark: 1M rows CSV via rustpy write_csv."""
-    path = str(tmp_path / "bench_1m.csv")
-    write_csv(_generate_csv_rows(1_000_000), path)
-    assert os.path.exists(path)
-
-
-@pytest.mark.benchmark
-def test_csv_1m_python(tmp_path):
-    """Baseline: 1M rows CSV via Python csv module."""
-    path = str(tmp_path / "bench_1m_baseline.csv")
-    _python_csv_write(1_000_000, path)
-    assert os.path.exists(path)
+@pytest.mark.benchmark(group="csv")
+def test_csv_pandas(benchmark, pandas_df):
+    benchmark(lambda: write_csv(pandas_df, io.BytesIO()))

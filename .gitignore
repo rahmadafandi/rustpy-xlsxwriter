@@ -16,7 +16,6 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .benchmarks/
-.codspeed/
 
 # Coverage
 .coverage

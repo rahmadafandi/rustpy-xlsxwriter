@@ -1,4 +1,4 @@
-.PHONY: develop release test lint format docs bench clean
+.PHONY: develop release test lint format docs bench bench-save bench-compare bench-xlsxwriter clean
 
 develop:
 	maturin develop
@@ -24,7 +24,16 @@ docs:
 	mkdocs serve
 
 bench:
+	pytest benchmarks/
+
+bench-save:
+	pytest benchmarks/ --benchmark-autosave --benchmark-min-rounds=10
+
+bench-compare:
+	pytest benchmarks/ --benchmark-compare --benchmark-compare-fail=median:10% --benchmark-min-rounds=10
+
+bench-xlsxwriter:
 	python benchmarks/benchmark.py
 
 clean:
-	rm -rf target site .pytest_cache .ruff_cache
+	rm -rf target site examples/output .pytest_cache .ruff_cache

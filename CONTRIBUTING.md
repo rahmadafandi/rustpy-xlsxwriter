@@ -27,7 +27,9 @@ fast to compile) or `make release` (optimised, needed for timing anything).
 | `make lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`, `cargo clippy -D warnings` |
 | `make format` | the same tools, fixing what they can |
 | `make docs` | `mkdocs serve`, the docs site on `localhost:8000` |
-| `make bench` | `benchmarks/benchmark.py`, the numbers in the README |
+| `make bench` | the regression benchmarks in `benchmarks/test_benchmark.py` |
+| `make bench-save` / `make bench-compare` | save a baseline, then compare against it; fails on a 10% slower median |
+| `make bench-xlsxwriter` | `benchmarks/benchmark.py`, the rustpy vs xlsxwriter numbers in the README |
 
 CI runs `make test`, the linters and every script in `examples/` on each pull
 request, and builds the docs with `mkdocs build --strict`, so run them before
@@ -48,7 +50,7 @@ rustpy_xlsxwriter/      Python package
   __init__.py           FastExcel builder and the public API
   rustpy_xlsxwriter.pyi type stubs for the extension
 tests/                  pytest suite, one file per feature
-benchmarks/             benchmark.py and the pytest-codspeed benchmarks
+benchmarks/             regression benchmarks and the README comparison
 examples/               runnable scripts, see examples/README.md
 docs/                   mkdocs site
 ```
