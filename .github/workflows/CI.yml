@@ -469,10 +469,11 @@ jobs:
         with:
           components: llvm-tools-preview
       - name: Install
+        # No LLVM_PROFILE_FILE here: the instrumented build scripts and
+        # proc-macros would write their own profiles into prof/.
         run: pip install -e ".[tests]"
         env:
           RUSTFLAGS: "-Cinstrument-coverage"
-          LLVM_PROFILE_FILE: "${{ github.workspace }}/prof/%p-%m.profraw"
       - name: Run the suite under instrumentation
         run: pytest tests/ -q
         env:
