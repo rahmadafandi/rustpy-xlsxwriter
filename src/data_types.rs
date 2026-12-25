@@ -12,7 +12,7 @@
 use indexmap::IndexMap;
 use pyo3::conversion::{FromPyObject, IntoPyObjectExt};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict};
+use pyo3::types::{PyAny, PyBytes, PyDict, PyString};
 use pyo3::Borrowed;
 use pyo3::Py;
 
@@ -28,6 +28,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        refuse_non_rows(&ob)?;
         crate::dataframe::refuse_unsupported_data(&ob)?;
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
@@ -40,6 +41,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
         }
         Ok(WorksheetData::Records(ob.into_py_any(ob.py())?))
     }
+}
+
+/// Refuse a dict, str or bytes as a sheet's data. Each is iterable, so it
+/// would otherwise fail on its first item with a message about records.
+pub fn refuse_non_rows(ob: &Bound<'_, PyAny>) -> PyResult<()> {
+    let message = if ob.is_instance_of::<PyDict>() {
+        "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
+    } else if ob.is_instance_of::<PyString>() || ob.is_instance_of::<PyBytes>() {
+        "text is not a list of rows: pass a list of dicts, a DataFrame or an Arrow table"
+    } else {
+        return Ok(());
+    };
+    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(message))
 }
 
 /// Row/col offsets used when calling `set_freeze_panes`.
