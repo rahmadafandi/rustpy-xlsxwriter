@@ -103,6 +103,9 @@ impl CsvSink {
     /// Pass `output` on. Needs no GIL: a file object's `write` takes it for
     /// the call only.
     fn send(&mut self, output: &[u8]) -> PyResult<()> {
+        // Once a chunk, so Ctrl-C stops a long write; the temporary goes
+        // with the error and the old file stays.
+        Python::attach(|py| py.check_signals())?;
         match self {
             CsvSink::Path { path, open } => {
                 let f = match open {
@@ -264,13 +267,32 @@ fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyR
     ))
 }
 
+/// The xlsx writer's wording for a record that is not a dict.
+fn not_a_dict(index: usize, row: &Bound<'_, PyAny>) -> PyErr {
+    let name = row
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".into(), |n| n.to_string());
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "record {index}: items in records must be dictionaries, not {name}"
+    ))
+}
+
+/// The xlsx writer's wording for a record key that is not a str.
+fn key_not_str(index: usize, key: &Bound<'_, PyAny>) -> PyErr {
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "record {index}: keys must be strings, not {}",
+        key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
+    ))
+}
+
 /// Name the key a record carries that the header has no column for.
 ///
 /// Only called once a record is known to have an unmatched key.
 fn unknown_column(row: &Bound<'_, pyo3::types::PyDict>, headers: &[String], index: usize) -> PyErr {
     for key in row.keys().iter() {
         let Ok(name) = key.extract::<String>() else {
-            return PyErr::new::<pyo3::exceptions::PyTypeError, _>("Record keys must be strings");
+            return key_not_str(index, &key);
         };
         if !headers.contains(&name) {
             return value_err(format!(
@@ -320,11 +342,12 @@ pub fn write_csv(
     delimiter: Option<String>,
     sanitize_formulas: bool,
     bom: bool,
-    columns: Option<Vec<String>>,
+    columns: Option<Bound<'_, PyAny>>,
     header: bool,
     na_rep: Option<String>,
     inf_value: Option<String>,
 ) -> PyResult<()> {
+    let columns = crate::columns::extract_names(columns.as_ref())?;
     let delim = delimiter.unwrap_or_else(|| ",".to_string());
     let delim_bytes = delim.as_bytes();
     if delim_bytes.len() != 1 {
@@ -556,25 +579,22 @@ fn write_csv_rows(
         // The first record's key objects, for the pointer check below.
         let mut header_keys: Vec<Py<pyo3::types::PyString>> = Vec::new();
 
+        crate::arrow_ffi::refuse_arrow_array(bound)?;
         crate::data_types::refuse_non_rows(bound)?;
         let rows: pyo3::Bound<'_, pyo3::types::PyIterator> =
             bound.try_iter().map_err(not_iterable)?;
         for (index, row_res) in rows.enumerate() {
             let row_obj = row_res?;
-            let row_dict = row_obj.cast::<pyo3::types::PyDict>().map_err(|_| {
-                PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                    "Items in records must be dictionaries",
-                )
-            })?;
+            let row_dict = row_obj
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|_| not_a_dict(index, &row_obj))?;
 
             if !headers_written {
                 let mut keys: Vec<String> = Vec::new();
                 for key in row_dict.keys().iter() {
-                    let key = key.cast_into::<pyo3::types::PyString>().map_err(|_| {
-                        PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                            "Record keys must be strings",
-                        )
-                    })?;
+                    let key = key
+                        .cast_into::<pyo3::types::PyString>()
+                        .map_err(|e| key_not_str(index, &e.into_inner()))?;
                     keys.push(key.to_str()?.to_owned());
                     header_keys.push(key.unbind());
                 }
@@ -618,6 +638,13 @@ fn write_csv_rows(
                         if col_types[col] == ColType::Unknown {
                             col_types[col] = detected;
                         }
+                    }
+                    // Checked before the iterator's next step, which panics
+                    // on a resized dict.
+                    if row_dict.len() != headers.len() {
+                        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+                            "record {index}: the dict changed size while it was being written"
+                        )));
                     }
                 }
                 ok
