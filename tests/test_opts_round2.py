@@ -301,3 +301,19 @@ def test_chartsheet_unknown_key_lists_chartsheet_keys(tmp_path):
 def test_option_messages(tmp_path, kw, message):
     with pytest.raises(ValueError, match=re.escape(message)):
         write_worksheet(ROWS, str(tmp_path / "o.xlsx"), **kw)
+
+
+# --- notes -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("note", ["", {"text": ""}])
+def test_empty_header_note_is_skipped(tmp_path, note):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(ROWS, str(p), notes={"a": note})
+    assert not any("comments" in n for n in zipfile.ZipFile(p).namelist())
+
+
+@pytest.mark.parametrize("note", ["x" * 40000, {"text": "x" * 40000}])
+def test_overlong_header_note_names_the_note(tmp_path, note):
+    with pytest.raises(ValueError, match=r"notes\['a'\]: the note is 40000 characters"):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), notes={"a": note})
