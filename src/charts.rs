@@ -774,7 +774,7 @@ impl Spec {
         let category_col = self.categories.as_ref().map(find).transpose()?;
         let (sheet, header_row) = (source.sheet, source.header_row);
         let first = header_row + 1;
-        let last = header_row + source.data_rows.max(1);
+        let last = header_row + source.data_rows;
 
         let mut chart = Chart::new(self.kind);
         // A line has no fill, so its colour goes on the line itself.
