@@ -35,7 +35,9 @@ def test_write_worksheet_refuses_a_bool_number(tmp_path, kwargs):
 
 @pytest.mark.parametrize("spec", [{"a": True}, [True]])
 def test_column_widths_refuse_a_bool(tmp_path, spec):
-    with pytest.raises(TypeError, match=r"column_widths\[.*a width is a number, not bool"):
+    with pytest.raises(
+        ValueError, match=r"column_widths\[.*has the wrong type: expected a number, not bool"
+    ):
         write_worksheet(ROWS, str(tmp_path / "b.xlsx"), column_widths=spec)
 
 

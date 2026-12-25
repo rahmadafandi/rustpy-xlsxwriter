@@ -15,9 +15,10 @@ fn is_valid_width(w: f64) -> bool {
     w.is_finite() && w >= 0.0
 }
 
-/// A width, or a `TypeError` naming where it was given.
+/// A width, or a `ValueError` naming where it was given. A bool, numpy's
+/// too, is not a number here.
 fn width_of(val: &Bound<'_, PyAny>, at: &str) -> PyResult<f64> {
-    let number = (!val.is_instance_of::<pyo3::types::PyBool>())
+    let number = (!crate::options::is_bool(val))
         .then(|| val.extract().ok())
         .flatten();
     number.ok_or_else(|| {
@@ -26,8 +27,8 @@ fn width_of(val: &Bound<'_, PyAny>, at: &str) -> PyResult<f64> {
             .name()
             .map(|n| n.to_string())
             .unwrap_or_default();
-        PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-            "{at}: a width is a number, not {name}"
+        crate::options::value_err(format!(
+            "{at} has the wrong type: expected a number, not {name}"
         ))
     })
 }
@@ -58,7 +59,10 @@ pub fn apply_column_widths(
                     .map_err(xlsx_err)?;
             }
         } else {
-            warn_py(py, &format!("column_width: invalid width {w}, skipped"))?;
+            warn_py(
+                py,
+                &format!("column_width on sheet '{sheet}': invalid width {w}, skipped"),
+            )?;
         }
     }
 
