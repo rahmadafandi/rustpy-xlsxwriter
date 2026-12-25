@@ -271,39 +271,78 @@ jobs:
     needs: [version]
     # Every other job only proves the extension compiles. This one is the only
     # place the tests, the linters and the examples actually run. The tests
-    # run on the oldest and newest supported Python; the rest runs once.
-    name: test (${{ matrix.python }})
+    # run on the oldest and newest supported Python, on Windows and on the
+    # free-threaded build; the rest runs once, on the `lint` leg.
+    name: test (${{ matrix.python }}${{ matrix.os == 'windows-latest' && ', windows' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.10', '3.14']
-    runs-on: ubuntu-latest
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: ubuntu-latest
+            python: '3.14'
+            lint: true
+          - os: windows-latest
+            python: '3.14'
+          - os: ubuntu-latest
+            python: '3.14t'
+            freethreaded: true
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - uses: dtolnay/rust-toolchain@1.93
+        # The toolchain in .tool-versions, so clippy and rustfmt match local runs.
+        if: matrix.lint
+        with:
+          components: clippy, rustfmt
       - name: Install
+        if: ${{ !matrix.freethreaded }}
         # Builds the extension through the maturin backend and pulls the
         # DataFrame backends the Arrow paths are exercised against.
         run: pip install -e ".[tests]"
+      - name: Install (free-threaded)
+        if: matrix.freethreaded
+        # Not every backend ships a free-threaded wheel (polars does not yet).
+        # Install what has one; a stub then skips the tests that need the rest.
+        run: |
+          pip install -e . pytest faker openpyxl
+          stubs="$RUNNER_TEMP/stubs"
+          mkdir -p "$stubs"
+          for p in numpy pandas pyarrow polars; do
+            if ! pip install --only-binary :all: "$p"; then
+              echo "::warning::$p has no free-threaded wheel; its tests are skipped"
+              printf 'import pytest\n\npytest.skip("no free-threaded wheel", allow_module_level=True)\n' \
+                > "$stubs/$p.py"
+            fi
+          done
+          echo "PYTHONPATH=$stubs" >> "$GITHUB_ENV"
+          python -c "import sys, rustpy_xlsxwriter; assert not sys._is_gil_enabled(), 'the extension re-enabled the GIL'"
       - name: Test
         run: pytest tests/ -ra
+      - name: Benchmarks
+        if: matrix.lint
+        # Runs each benchmark once without timing, so one cannot break unseen.
+        run: |
+          pip install pytest-benchmark
+          pytest benchmarks/ --benchmark-disable -q
       - name: Clippy
-        if: matrix.python == '3.14'
-        # 3.5k lines of FFI and parsing that CodeQL's Python analysis cannot see.
+        if: matrix.lint
         run: cargo clippy --all-targets -- -D warnings
       - name: Rustfmt
-        if: matrix.python == '3.14'
+        if: matrix.lint
         run: cargo fmt --check
       - name: Ruff
-        if: matrix.python == '3.14'
+        if: matrix.lint
         run: |
-          pip install ruff
+          pip install ruff==0.17.8
           ruff check .
           ruff format --check .
       - name: Examples
-        if: matrix.python == '3.14'
+        if: matrix.lint
         # Run every example so one cannot rot against an API change.
         run: |
           for f in examples/*.py; do
@@ -320,9 +359,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.88"
+      - uses: dtolnay/rust-toolchain@1.88
       - run: cargo check --all-targets
 
   coverage:
