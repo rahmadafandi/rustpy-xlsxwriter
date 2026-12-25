@@ -105,7 +105,9 @@ class TestUnknownSheetKeys:
             write_worksheets([("S", small_records)], io.BytesIO(), column_width={"Typo": 10})
 
     def test_a_case_only_mismatch_says_so(self, small_records):
-        with pytest.warns(UserWarning, match="freeze_panes names no sheet: 'data'.*did you mean 'Data'"):
+        with pytest.warns(
+            UserWarning, match="freeze_panes names no sheet: 'data'.*did you mean 'Data'"
+        ):
             write_worksheets(
                 [("Data", small_records)], io.BytesIO(), freeze_panes={"data": {"row": 1}}
             )
@@ -161,4 +163,6 @@ class TestFreezePanesValidation:
 
     def test_non_dict_value_raises(self, tmp_path, small_records):
         with pytest.raises(ValueError, match="must be a dict"):
-            write_worksheets([("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": 1})
+            write_worksheets(
+                [("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": 1}
+            )

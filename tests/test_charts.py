@@ -22,9 +22,7 @@ ROWS = [
 
 def _write(tmp_path, charts, rows=None, **kwargs):
     path = tmp_path / "c.xlsx"
-    write_worksheet(
-        rows if rows is not None else ROWS, str(path), charts=charts, **kwargs
-    )
+    write_worksheet(rows if rows is not None else ROWS, str(path), charts=charts, **kwargs)
     return path
 
 
@@ -57,17 +55,13 @@ def test_series_name_links_to_the_header_cell(tmp_path):
 
 
 def test_explicit_series_name_replaces_the_link(tmp_path):
-    path = _write(
-        tmp_path, [{"type": "column", "series": [{"values": "q1", "name": "Quarter 1"}]}]
-    )
+    path = _write(tmp_path, [{"type": "column", "series": [{"values": "q1", "name": "Quarter 1"}]}])
     assert _refs(path) == ["Sheet1!$B$2:$B$4"]
     assert "Quarter 1" in _chart(path)
 
 
 def test_categories(tmp_path):
-    refs = _refs(
-        _write(tmp_path, [{"type": "column", "series": ["q1"], "categories": "region"}])
-    )
+    refs = _refs(_write(tmp_path, [{"type": "column", "series": ["q1"], "categories": "region"}]))
     assert refs == ["Sheet1!$B$1", "Sheet1!$A$2:$A$4", "Sheet1!$B$2:$B$4"]
 
 
@@ -87,7 +81,10 @@ def test_ranges_follow_header_row(tmp_path):
 
 
 def test_no_data_rows_writes_no_chart(tmp_path):
-    with pytest.warns(UserWarning, match=r"charts\[0\] on sheet 'Sheet1': the sheet has no data rows, chart skipped"):
+    with pytest.warns(
+        UserWarning,
+        match=r"charts\[0\] on sheet 'Sheet1': the sheet has no data rows, chart skipped",
+    ):
         path = _write(tmp_path, [COLUMN], rows=pd.DataFrame({"q1": []}))
     assert not _has_chart(path)
 
@@ -102,7 +99,10 @@ def test_no_data_rows_still_checks_the_columns(tmp_path):
     [
         ({"height": 0}, "'height' must be above 0"),
         ({"width": 0}, "'width' must be above 0"),
-        ({"height": 100_000_000}, "'height' makes it 100000000 px, which reaches past Excel's last row"),
+        (
+            {"height": 100_000_000},
+            "'height' makes it 100000000 px, which reaches past Excel's last row",
+        ),
         ({"row": 2_000_000}, "'row' must be 0 to 1048575, not 2000000"),
         ({"col": 16_384}, "'col' must be 0 to 16383, not 16384"),
         ({"row": 1_048_570}, "its default height makes it 288 px"),
@@ -129,16 +129,16 @@ def test_multi_sheet_ranges_name_their_own_sheet(tmp_path):
 
 def test_default_placement_clears_the_data(tmp_path):
     """Three data columns, so the chart starts at E — one column clear."""
-    drawing = zipfile.ZipFile(_write(tmp_path, [COLUMN])).read(
-        "xl/drawings/drawing1.xml"
-    ).decode()
+    drawing = zipfile.ZipFile(_write(tmp_path, [COLUMN])).read("xl/drawings/drawing1.xml").decode()
     assert "<xdr:col>4</xdr:col>" in drawing
 
 
 def test_explicit_placement(tmp_path):
-    drawing = zipfile.ZipFile(_write(tmp_path, [{**COLUMN, "row": 10, "col": 1}])).read(
-        "xl/drawings/drawing1.xml"
-    ).decode()
+    drawing = (
+        zipfile.ZipFile(_write(tmp_path, [{**COLUMN, "row": 10, "col": 1}]))
+        .read("xl/drawings/drawing1.xml")
+        .decode()
+    )
     assert "<xdr:col>1</xdr:col>" in drawing
     assert "<xdr:row>10</xdr:row>" in drawing
 
@@ -146,8 +146,11 @@ def test_explicit_placement(tmp_path):
 def test_title_and_axis_names(tmp_path):
     text = re.findall(
         r"<a:t>(.*?)</a:t>",
-        _chart(_write(tmp_path, [{**COLUMN, "title": "Sales", "x_axis": "Region",
-                                  "y_axis": "Revenue"}])),
+        _chart(
+            _write(
+                tmp_path, [{**COLUMN, "title": "Sales", "x_axis": "Region", "y_axis": "Revenue"}]
+            )
+        ),
     )
     assert {"Sales", "Region", "Revenue"} <= set(text)
 
@@ -187,9 +190,7 @@ def test_scatter_needs_categories(tmp_path):
 
 
 def test_scatter_with_categories(tmp_path):
-    path = _write(
-        tmp_path, [{"type": "scatter", "series": ["q1"], "categories": "q2"}]
-    )
+    path = _write(tmp_path, [{"type": "scatter", "series": ["q1"], "categories": "q2"}])
     assert "<c:scatterChart>" in _chart(path)
 
 
@@ -275,10 +276,17 @@ def test_builder(tmp_path):
 def test_unplaced_charts_stack_instead_of_replacing_each_other(tmp_path):
     path = _write(
         tmp_path,
-        [{"type": "line", "series": ["q1"]}, {"type": "line", "series": ["q2"], "height": 400}, {"type": "line", "series": ["q1"]}],
+        [
+            {"type": "line", "series": ["q1"]},
+            {"type": "line", "series": ["q2"], "height": 400},
+            {"type": "line", "series": ["q1"]},
+        ],
     )
     drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
-    rows = re.findall(r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>", drawing)
+    rows = re.findall(
+        r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>",
+        drawing,
+    )
     # 288 px is 15 rows of 20 px, plus a row of gap; 400 px is 20.
     assert rows == ["0", "16", "37"]
 
@@ -290,7 +298,13 @@ def test_two_charts_at_one_cell_are_refused(tmp_path):
 
 
 def test_an_unplaced_chart_steps_past_one_placed_in_its_column(tmp_path):
-    path = _write(tmp_path, [{"type": "line", "series": ["q1"]}, {"type": "line", "series": ["q2"], "row": 0, "col": 4}])
+    path = _write(
+        tmp_path,
+        [
+            {"type": "line", "series": ["q1"]},
+            {"type": "line", "series": ["q2"], "row": 0, "col": 4},
+        ],
+    )
     drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
     assert len(re.findall(r"<xdr:graphicFrame", drawing)) == 2
 
@@ -322,7 +336,13 @@ def test_an_unplaced_chart_steps_past_one_placed_by_row_only(tmp_path):
         [{"type": "column", "series": ["q1"], "row": 0}, {"type": "line", "series": ["q2"]}],
     )
     drawing = zipfile.ZipFile(path).read("xl/drawings/drawing1.xml").decode()
-    rows = sorted(int(r) for r in re.findall(r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>", drawing))
+    rows = sorted(
+        int(r)
+        for r in re.findall(
+            r"<xdr:from><xdr:col>\d+</xdr:col><xdr:colOff>\d+</xdr:colOff><xdr:row>(\d+)</xdr:row>",
+            drawing,
+        )
+    )
     assert rows == [0, 16]
 
 

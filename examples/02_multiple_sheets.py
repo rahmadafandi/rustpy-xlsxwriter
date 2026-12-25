@@ -13,10 +13,5 @@ inventory = [
     {"Product": "Tablet", "Price": 450.00, "Stock": 80},
 ]
 
-(
-    FastExcel("output_multi.xlsx")
-    .sheet("Employees", employees)
-    .sheet("Inventory", inventory)
-    .save()
-)
+(FastExcel("output_multi.xlsx").sheet("Employees", employees).sheet("Inventory", inventory).save())
 print("✅ output_multi.xlsx created with 2 sheets")

@@ -75,9 +75,7 @@ def test_supported_aggregates(tmp_path, aggregate, expected):
 
 def test_unknown_aggregate_raises(tmp_path):
     with pytest.raises(ValueError, match="unknown aggregate 'summ'"):
-        write_worksheet(
-            _records(), str(tmp_path / "bad.xlsx"), totals_row={"amount": "summ"}
-        )
+        write_worksheet(_records(), str(tmp_path / "bad.xlsx"), totals_row={"amount": "summ"})
 
 
 def test_unknown_column_warns_and_skips(tmp_path):

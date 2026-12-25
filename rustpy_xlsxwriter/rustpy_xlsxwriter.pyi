@@ -61,41 +61,39 @@ optionally followed by a :class:`Format`."""
 
 # The dict-shaped options have their keys spelled out in ``_types``, so a
 # checker catches a misspelled one instead of leaving it to ``save()``.
-from ._types import (
-    Chart as Chart,
-    ChartErrorBars as ChartErrorBars,
-    ChartSeries as ChartSeries,
-    ChartTrendline as ChartTrendline,
-    Charts as Charts,
-    Chartsheet as Chartsheet,
-    ConditionalFormats as ConditionalFormats,
-    ConditionalRule as ConditionalRule,
-    DataValidation as DataValidation,
-    DataValidations as DataValidations,
-    DocProperties as DocProperties,
-    Image as Image,
-    Images as Images,
-    Textbox as Textbox,
-    Textboxes as Textboxes,
-    Button as Button,
-    Buttons as Buttons,
-    Margins as Margins,
-    Note as Note,
-    Notes as Notes,
-    CellSpec as CellSpec,
-    Cells as Cells,
-    Outline as Outline,
-    OutlineColumnGroup as OutlineColumnGroup,
-    OutlineRowGroup as OutlineRowGroup,
-    PageSetup as PageSetup,
-    Protection as Protection,
-    SheetView as SheetView,
-    Sparkline as Sparkline,
-    Sparklines as Sparklines,
-    FilterRule as FilterRule,
-    FilterSpec as FilterSpec,
-    TableOptions as TableOptions,
-)
+from ._types import Button as Button
+from ._types import Buttons as Buttons
+from ._types import Cells as Cells
+from ._types import CellSpec as CellSpec
+from ._types import Chart as Chart
+from ._types import ChartErrorBars as ChartErrorBars
+from ._types import Charts as Charts
+from ._types import ChartSeries as ChartSeries
+from ._types import Chartsheet as Chartsheet
+from ._types import ChartTrendline as ChartTrendline
+from ._types import ConditionalFormats as ConditionalFormats
+from ._types import ConditionalRule as ConditionalRule
+from ._types import DataValidation as DataValidation
+from ._types import DataValidations as DataValidations
+from ._types import DocProperties as DocProperties
+from ._types import FilterRule as FilterRule
+from ._types import FilterSpec as FilterSpec
+from ._types import Image as Image
+from ._types import Images as Images
+from ._types import Margins as Margins
+from ._types import Note as Note
+from ._types import Notes as Notes
+from ._types import Outline as Outline
+from ._types import OutlineColumnGroup as OutlineColumnGroup
+from ._types import OutlineRowGroup as OutlineRowGroup
+from ._types import PageSetup as PageSetup
+from ._types import Protection as Protection
+from ._types import SheetView as SheetView
+from ._types import Sparkline as Sparkline
+from ._types import Sparklines as Sparklines
+from ._types import TableOptions as TableOptions
+from ._types import Textbox as Textbox
+from ._types import Textboxes as Textboxes
 
 IgnoreErrors = Union[List[str], Dict[str, str]]
 """Error indicators to suppress, by column."""

@@ -61,7 +61,9 @@ def test_reverse_and_icons_only_reach_the_newer_icon_sets(icons):
     write_worksheet(
         [{"s": 1}, {"s": 2}],
         buf,
-        conditional_formats={"s": {"type": "icon_set", "icons": icons, "reverse": True, "icons_only": True}},
+        conditional_formats={
+            "s": {"type": "icon_set", "icons": icons, "reverse": True, "icons_only": True}
+        },
     )
     tag = re.search(r"<x14:iconSet [^>]*>", _xml(buf)).group(0)
     assert 'showValue="0"' in tag

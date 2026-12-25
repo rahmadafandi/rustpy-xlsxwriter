@@ -25,8 +25,8 @@ not.
 """
 
 import os
-import tempfile
 import random
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
@@ -59,9 +59,9 @@ TMP_DIR = os.path.join(tempfile.gettempdir(), "rustpy_benchmark")
 def generate_records(count: int) -> List[Dict[str, Any]]:
     # Reuse the fixture builder to avoid a second copy of the schema.
     import sys
+
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tests"))
     from conftest import _make_record  # type: ignore
-
     from faker import Faker
 
     random.seed(42)
@@ -244,11 +244,11 @@ def main() -> None:
         p1 = os.path.join(TMP_DIR, f"records_{n}_rustpy.xlsx")
         p2 = os.path.join(TMP_DIR, f"records_{n}_xlsxwriter.xlsx")
 
-        print(f"  rustpy-xlsxwriter...", end=" ", flush=True)
+        print("  rustpy-xlsxwriter...", end=" ", flush=True)
         t_r = bench("", lambda: FastExcel(p1, autofit=False).sheet("B", records).save())
         print(f"{t_r:.2f}s")
 
-        print(f"  xlsxwriter...", end=" ", flush=True)
+        print("  xlsxwriter...", end=" ", flush=True)
         t_x = bench("", lambda: xlsxwriter_write_records(records, p2))
         print(f"{t_x:.2f}s")
 
@@ -265,11 +265,11 @@ def main() -> None:
         p1 = os.path.join(TMP_DIR, f"pandas_{n}_rustpy.xlsx")
         p2 = os.path.join(TMP_DIR, f"pandas_{n}_xlsxwriter.xlsx")
 
-        print(f"  rustpy-xlsxwriter...", end=" ", flush=True)
+        print("  rustpy-xlsxwriter...", end=" ", flush=True)
         t_r = bench("", lambda: FastExcel(p1, autofit=False).sheet("B", df).save())
         print(f"{t_r:.2f}s")
 
-        print(f"  xlsxwriter...", end=" ", flush=True)
+        print("  xlsxwriter...", end=" ", flush=True)
         t_x = bench("", lambda: xlsxwriter_write_dataframe(df, p2))
         print(f"{t_x:.2f}s")
 
@@ -286,11 +286,11 @@ def main() -> None:
         p1 = os.path.join(TMP_DIR, f"polars_{n}_rustpy.xlsx")
         p2 = os.path.join(TMP_DIR, f"polars_{n}_xlsxwriter.xlsx")
 
-        print(f"  rustpy-xlsxwriter...", end=" ", flush=True)
+        print("  rustpy-xlsxwriter...", end=" ", flush=True)
         t_r = bench("", lambda: FastExcel(p1, autofit=False).sheet("B", df_pl).save())
         print(f"{t_r:.2f}s")
 
-        print(f"  xlsxwriter...", end=" ", flush=True)
+        print("  xlsxwriter...", end=" ", flush=True)
         t_x = bench("", lambda: xlsxwriter_write_polars(df_pl, p2))
         print(f"{t_x:.2f}s")
 
@@ -310,19 +310,17 @@ def main() -> None:
         p1 = os.path.join(TMP_DIR, f"csv_{n}_rustpy.csv")
         p2 = os.path.join(TMP_DIR, f"csv_{n}_python.csv")
 
-        print(f"  rustpy write_csv...", end=" ", flush=True)
+        print("  rustpy write_csv...", end=" ", flush=True)
         t_r = bench("", lambda: write_csv(_gen_csv_rows(), p1))
         print(f"{t_r:.2f}s")
 
-        print(f"  python csv...", end=" ", flush=True)
+        print("  python csv...", end=" ", flush=True)
 
         def _python_csv():
             import csv
 
             with open(p2, "w", newline="") as f:
-                writer = csv.DictWriter(
-                    f, fieldnames=["id", "name", "score", "active"]
-                )
+                writer = csv.DictWriter(f, fieldnames=["id", "name", "score", "active"])
                 writer.writeheader()
                 for row in _gen_csv_rows():
                     writer.writerow(row)
@@ -340,7 +338,7 @@ def main() -> None:
     print(f"{'Type':<10} {'Rows':>10} {'RustPy':>10} {'Baseline':>12} {'Speedup':>10}")
     print("-" * 65)
     for typ, label, t_r, t_x in results:
-        print(f"{typ:<10} {label:>10} {t_r:>9.2f}s {t_x:>11.2f}s {t_x/t_r:>8.1f}x")
+        print(f"{typ:<10} {label:>10} {t_r:>9.2f}s {t_x:>11.2f}s {t_x / t_r:>8.1f}x")
     print("=" * 65)
 
     # cleanup tmp dir

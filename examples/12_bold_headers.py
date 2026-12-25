@@ -8,10 +8,5 @@ records = [
     {"Name": "Charlie", "Score": 72.3, "Grade": "B-"},
 ]
 
-(
-    FastExcel("output_bold_headers.xlsx")
-    .format(bold_headers=True)
-    .sheet("Results", records)
-    .save()
-)
+(FastExcel("output_bold_headers.xlsx").format(bold_headers=True).sheet("Results", records).save())
 print("✅ output_bold_headers.xlsx created (bold header row)")

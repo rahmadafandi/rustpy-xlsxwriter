@@ -17,9 +17,7 @@ from rustpy_xlsxwriter import write_csv, write_worksheet
 pd = pytest.importorskip("pandas")
 pa = pytest.importorskip("pyarrow")
 
-PERIODS = pd.DataFrame(
-    {"month": pd.period_range("2026-01", periods=2, freq="M"), "n": [1, 2]}
-)
+PERIODS = pd.DataFrame({"month": pd.period_range("2026-01", periods=2, freq="M"), "n": [1, 2]})
 
 
 def _xlsx(df, **kwargs):

@@ -27,10 +27,12 @@ print("output_direct.csv created")
 write_csv(records, "output_semicolon.csv", delimiter=";")
 print("output_semicolon.csv created (semicolon delimiter)")
 
+
 # Works with generators too
 def large_data():
     for i in range(100_000):
         yield {"id": i, "value": f"row_{i}"}
+
 
 FastExcel("output_large.csv").sheet("Data", large_data()).save()
 print("output_large.csv created (100K rows via generator)")

@@ -13,9 +13,7 @@ def load(path):
 class TestColumnFormatsRecords:
     def test_bold_by_name(self, tmp_path):
         p = tmp_path / "bold.xlsx"
-        write_worksheet(
-            RECORDS, p, column_formats={"name": Format().set_bold()}, autofit=False
-        )
+        write_worksheet(RECORDS, p, column_formats={"name": Format().set_bold()}, autofit=False)
         ws = load(p)
         assert ws["A2"].font.bold is True
         assert ws["B2"].font.bold in (False, None)
@@ -23,7 +21,8 @@ class TestColumnFormatsRecords:
     def test_bg_color_by_list(self, tmp_path):
         p = tmp_path / "bg.xlsx"
         write_worksheet(
-            RECORDS, p,
+            RECORDS,
+            p,
             column_formats=[Format().set_background_color("#FFFF00"), None],
             autofit=False,
         )
@@ -33,7 +32,9 @@ class TestColumnFormatsRecords:
     def test_named_color(self, tmp_path):
         p = tmp_path / "named.xlsx"
         write_worksheet(
-            RECORDS, p, column_formats={"name": Format().set_font_color("red")},
+            RECORDS,
+            p,
+            column_formats={"name": Format().set_font_color("red")},
             autofit=False,
         )
         ws = load(p)
@@ -52,7 +53,9 @@ class TestHeaderFormat:
     def test_header_format_applied(self, tmp_path):
         p = tmp_path / "hdr.xlsx"
         write_worksheet(
-            RECORDS, p, header_format=Format().set_bold().set_font_color("#0000FF"),
+            RECORDS,
+            p,
+            header_format=Format().set_bold().set_font_color("#0000FF"),
             autofit=False,
         )
         ws = load(p)
@@ -63,7 +66,9 @@ class TestHeaderFormat:
     def test_header_format_beats_bold_headers(self, tmp_path):
         p = tmp_path / "hdr2.xlsx"
         write_worksheet(
-            RECORDS, p, bold_headers=True,
+            RECORDS,
+            p,
+            bold_headers=True,
             header_format=Format().set_italic(),
             autofit=False,
         )
@@ -76,7 +81,9 @@ class TestNumericPrecedence:
         p = tmp_path / "num.xlsx"
         rows = [{"a": 1.5}, {"a": 2.5}]
         write_worksheet(
-            rows, p, float_format="0.000",
+            rows,
+            p,
+            float_format="0.000",
             column_formats={"a": Format().set_num_format("0.00%")},
             autofit=False,
         )
@@ -97,9 +104,9 @@ class TestDataFrameFormats:
         p = tmp_path / "pd.xlsx"
         df = pd.DataFrame({"x": [1.0, 2.0], "y": ["a", "b"]})
         write_worksheet(
-            df, p,
-            column_formats={"x": Format().set_num_format("0.00%"),
-                            "y": Format().set_bold()},
+            df,
+            p,
+            column_formats={"x": Format().set_num_format("0.00%"), "y": Format().set_bold()},
             header_format=Format().set_bold(),
             autofit=False,
         )
@@ -113,7 +120,9 @@ class TestDataFrameFormats:
         p = tmp_path / "pl.xlsx"
         df = pl.DataFrame({"x": [1.0, 2.0], "y": ["a", "b"]})
         write_worksheet(
-            df, p, column_formats=[Format().set_num_format("0.00%"), Format().set_bold()],
+            df,
+            p,
+            column_formats=[Format().set_num_format("0.00%"), Format().set_bold()],
             autofit=False,
         )
         ws = load(p)
@@ -125,8 +134,14 @@ class TestDataFrameFormats:
 class TestAllSetters:
     def test_font_attrs(self, tmp_path):
         p = tmp_path / "font.xlsx"
-        f = (Format().set_font_name("Arial").set_font_size(14)
-             .set_italic().set_font_strikethrough().set_underline("single"))
+        f = (
+            Format()
+            .set_font_name("Arial")
+            .set_font_size(14)
+            .set_italic()
+            .set_font_strikethrough()
+            .set_underline("single")
+        )
         write_worksheet(RECORDS, p, column_formats={"name": f}, autofit=False)
         c = load(p)["A2"]
         assert c.font.name == "Arial"
@@ -137,8 +152,7 @@ class TestAllSetters:
 
     def test_border_sides(self, tmp_path):
         p = tmp_path / "border.xlsx"
-        f = (Format().set_border("thin").set_border_top("double")
-             .set_border_color("#FF0000"))
+        f = Format().set_border("thin").set_border_top("double").set_border_color("#FF0000")
         write_worksheet(RECORDS, p, column_formats={"name": f}, autofit=False)
         c = load(p)["A2"]
         assert c.border.top.style == "double"
@@ -173,30 +187,36 @@ class TestMultiSheetFormats:
 
     def test_keyed(self, tmp_path):
         from rustpy_xlsxwriter import write_worksheets
+
         p = tmp_path / "multi.xlsx"
         write_worksheets(
             [("Raw", RECORDS), ("Meta", RECORDS)],
-            p, autofit=False,
+            p,
+            autofit=False,
             column_formats={"Meta": {"name": Format().set_bold()}},
             header_format={"general": Format().set_italic()},
         )
         raw = self._ws(p, "Raw")
         meta = self._ws(p, "Meta")
-        assert raw["A1"].font.italic is True     # general header_format applies to all
+        assert raw["A1"].font.italic is True  # general header_format applies to all
         assert meta["A1"].font.italic is True
-        assert meta["A2"].font.bold is True      # Meta-specific column_formats
+        assert meta["A2"].font.bold is True  # Meta-specific column_formats
         assert raw["A2"].font.bold in (False, None)  # Raw has no column_formats
 
 
 class TestBuilderFormats:
     def test_builder(self, tmp_path):
         from rustpy_xlsxwriter import FastExcel
+
         p = tmp_path / "b.xlsx"
         (
             FastExcel(p, autofit=False)
-            .sheet("S", RECORDS,
-                   column_formats={"name": Format().set_bold()},
-                   header_format=Format().set_italic())
+            .sheet(
+                "S",
+                RECORDS,
+                column_formats={"name": Format().set_bold()},
+                header_format=Format().set_italic(),
+            )
             .save()
         )
         ws = openpyxl.load_workbook(str(p)).active
@@ -205,6 +225,7 @@ class TestBuilderFormats:
 
     def test_builder_multi(self, tmp_path):
         from rustpy_xlsxwriter import FastExcel
+
         p = tmp_path / "bm.xlsx"
         (
             FastExcel(p, autofit=False)
@@ -252,9 +273,7 @@ class TestFormatErrors:
     def test_unknown_column_warns(self, tmp_path):
         p = tmp_path / "warn.xlsx"
         with pytest.warns(UserWarning, match="unknown column 'nope'"):
-            write_worksheet(
-                RECORDS, p, column_formats={"nope": Format().set_bold()}, autofit=False
-            )
+            write_worksheet(RECORDS, p, column_formats={"nope": Format().set_bold()}, autofit=False)
 
     def test_reused_format_two_columns(self, tmp_path):
         p = tmp_path / "reuse.xlsx"

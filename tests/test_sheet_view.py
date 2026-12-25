@@ -136,14 +136,12 @@ def _ignored(path):
 
 def test_list_form_means_number_stored_as_text(tmp_path):
     """The case this exists for: an ID column of digits kept as text."""
-    assert _ignored(_write(tmp_path, ignore_errors=["sku"])) == [
-        ("A2:A3", "numberStoredAsText")
-    ]
+    assert _ignored(_write(tmp_path, ignore_errors=["sku"])) == [("A2:A3", "numberStoredAsText")]
 
 
 def test_range_covers_the_data_rows_only(tmp_path):
     """Never the header — its text is not a mistyped number."""
-    (sqref, _), = _ignored(_write(tmp_path, ignore_errors=["sku"], header_row=2))
+    ((sqref, _),) = _ignored(_write(tmp_path, ignore_errors=["sku"], header_row=2))
     assert sqref == "A4:A5"
 
 
@@ -194,9 +192,7 @@ def test_bad_shape_is_rejected(tmp_path):
 
 def test_builder_passes_both(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, sheet_view={"zoom": 150}, ignore_errors=["sku"]
-    ).save()
+    FastExcel(path).sheet("S", ROWS, sheet_view={"zoom": 150}, ignore_errors=["sku"]).save()
     assert openpyxl.load_workbook(path).active.sheet_view.zoomScale == 150
     assert _ignored(path) == [("A2:A3", "numberStoredAsText")]
 
@@ -210,8 +206,7 @@ def test_a_selected_sheet_opens_alone_when_the_first_is_hidden(tmp_path):
     )
     z = zipfile.ZipFile(path)
     selected = [
-        n for n in (1, 2, 3)
-        if 'tabSelected="1"' in z.read(f"xl/worksheets/sheet{n}.xml").decode()
+        n for n in (1, 2, 3) if 'tabSelected="1"' in z.read(f"xl/worksheets/sheet{n}.xml").decode()
     ]
     assert selected == [3]
     assert 'activeTab="2"' in z.read("xl/workbook.xml").decode()

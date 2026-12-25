@@ -10,10 +10,9 @@ is the only way to reach the other two branches.
 import io
 
 import pytest
+from conftest import StubSeries
 
 from rustpy_xlsxwriter import FastExcel, write_csv
-
-from conftest import StubSeries
 
 ROWS = [
     {"name": "a", "score": 1.5, "count": 1},
@@ -197,9 +196,7 @@ def test_builder_tsv_with_options(tmp_path):
 
 def test_builder_rejects_unknown_column():
     with pytest.raises(ValueError, match="columns: 'nope'"):
-        FastExcel(io.BytesIO(), output_format="csv", columns=["nope"]).sheet(
-            "S", ROWS
-        ).save()
+        FastExcel(io.BytesIO(), output_format="csv", columns=["nope"]).sheet("S", ROWS).save()
 
 
 # --- delimiter --------------------------------------------------------------
@@ -262,7 +259,9 @@ def test_the_representations_are_not_guarded():
     write_csv(rows, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
     assert buf.getvalue() == b"a,b\n-INF,-\n"
     buf = io.BytesIO()
-    frame = pl.DataFrame({"a": [float("-inf")], "b": [None]}, schema={"a": pl.Float64, "b": pl.Float64})
+    frame = pl.DataFrame(
+        {"a": [float("-inf")], "b": [None]}, schema={"a": pl.Float64, "b": pl.Float64}
+    )
     write_csv(frame, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
     assert buf.getvalue() == b"a,b\n-INF,-\n"
 

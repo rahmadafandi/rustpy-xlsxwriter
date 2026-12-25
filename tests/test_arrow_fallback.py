@@ -14,10 +14,9 @@ import io
 
 import openpyxl
 import pytest
+from conftest import Positional, StubSeries
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
-
-from conftest import Positional, StubSeries
 
 _Series = StubSeries
 
@@ -112,9 +111,7 @@ def test_fallback_honours_formatting_options(tmp_path):
 
 def test_fallback_handles_datetimes(tmp_path):
     path = tmp_path / "dates.xlsx"
-    frame = _BrokenArrowFrame(
-        {"when": [datetime.datetime(2026, 1, d) for d in (1, 2)]}, ["M"]
-    )
+    frame = _BrokenArrowFrame({"when": [datetime.datetime(2026, 1, d) for d in (1, 2)]}, ["M"])
     write_worksheet(frame, str(path))
 
     ws = openpyxl.load_workbook(path).active
@@ -303,7 +300,9 @@ def test_polars_fallback_leaves_a_time_column_general(tmp_path):
     """The datetime column format showed its header and empty cells as
     dates; the cells carry the time format, as on the other paths."""
     path = tmp_path / "time.xlsx"
-    write_worksheet(_BrokenArrowPolarsFrame({"t": [datetime.time(1, 2, 3), None]}, ["T"]), str(path))
+    write_worksheet(
+        _BrokenArrowPolarsFrame({"t": [datetime.time(1, 2, 3), None]}, ["T"]), str(path)
+    )
     ws = openpyxl.load_workbook(path).active
     assert ws.column_dimensions["A"].number_format == "General"
     assert ws["A2"].value == datetime.time(1, 2, 3)

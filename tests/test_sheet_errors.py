@@ -11,15 +11,15 @@ writing a million rows: `header_row=1_048_573` leaves room for two records.
 """
 
 import pytest
+from conftest import Positional, StubSeries
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
-
-from conftest import Positional, StubSeries
 
 NEAR_END = 1_048_573  # header on row 1,048,574; data rows 1,048,575-1,048,576
 
 
 _Series = StubSeries
+
 
 class _Dtype:
     kind = "i"
@@ -110,14 +110,14 @@ def test_row_limit_names_the_failing_sheet_of_several(tmp_path):
         ("Overflow", [{"a": 1}, {"a": 2}, {"a": 3}]),
     ]
     with pytest.raises(RuntimeError, match="sheet 'Overflow': record 2"):
-        write_worksheets(
-            sheets, str(tmp_path / "out.xlsx"), header_row={"Overflow": NEAR_END}
-        )
+        write_worksheets(sheets, str(tmp_path / "out.xlsx"), header_row={"Overflow": NEAR_END})
 
 
 def test_column_limit_names_the_sheet(tmp_path):
     record = {f"c{i}": i for i in range(16_385)}
-    with pytest.raises(RuntimeError, match="sheet 'Wide' has 16385 columns, past Excel's limit of 16384"):
+    with pytest.raises(
+        RuntimeError, match="sheet 'Wide' has 16385 columns, past Excel's limit of 16384"
+    ):
         write_worksheet([record], str(tmp_path / "out.xlsx"), sheet_name="Wide")
 
 

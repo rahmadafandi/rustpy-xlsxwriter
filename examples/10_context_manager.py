@@ -4,6 +4,8 @@ The file is automatically saved when exiting the `with` block.
 If an exception occurs, the file is NOT saved.
 """
 
+import os
+
 from rustpy_xlsxwriter import FastExcel
 
 records = [
@@ -27,7 +29,6 @@ try:
 except ValueError:
     pass
 
-import os
 
 assert not os.path.exists("output_should_not_exist.xlsx")
 print("✅ Confirmed: file not created when exception occurred")

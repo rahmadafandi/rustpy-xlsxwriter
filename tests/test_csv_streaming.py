@@ -299,7 +299,9 @@ def test_the_fallback_streams_in_blocks_of_rows(tmp_path, lib):
     if lib == "pandas":
         frame = mod.DataFrame({"f": [i * 0.5 for i in range(n)], "m": [1, "x"] * (n // 2)})
     else:
-        frame = _NoArrow(mod.DataFrame({"f": [i * 0.5 for i in range(n)], "m": ["1", "x"] * (n // 2)}))
+        frame = _NoArrow(
+            mod.DataFrame({"f": [i * 0.5 for i in range(n)], "m": ["1", "x"] * (n // 2)})
+        )
     path = tmp_path / "out.csv"
     write_csv(frame, path)
     lines = path.read_text().splitlines()

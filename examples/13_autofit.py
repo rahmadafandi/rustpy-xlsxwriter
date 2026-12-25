@@ -13,9 +13,7 @@ def generate_rows(n: int):
 
 
 # Opt in: columns adjust to content width
-FastExcel("output_autofit_on.xlsx", autofit=True).sheet(
-    "Data", generate_rows(100)
-).save()
+FastExcel("output_autofit_on.xlsx", autofit=True).sheet("Data", generate_rows(100)).save()
 print("output_autofit_on.xlsx (autofit enabled, columns fit content)")
 
 # Default: Excel's own widths, and nothing scans the data

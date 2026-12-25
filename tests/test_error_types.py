@@ -9,9 +9,9 @@ import io
 import os
 
 import pytest
+from test_notes_images import _png
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
-from test_notes_images import _png
 
 ROWS = [{"a": 1}]
 PNG = _png()
@@ -168,7 +168,9 @@ def test_a_reused_sheet_name_is_shown_as_written():
 
 
 def test_a_name_reused_in_another_case_names_both():
-    with pytest.raises(RuntimeError, match="'sales' has already been used \\(as 'Sales'; .*ignoring case"):
+    with pytest.raises(
+        RuntimeError, match="'sales' has already been used \\(as 'Sales'; .*ignoring case"
+    ):
         FastExcel(io.BytesIO()).sheet("Sales", ROWS).sheet("sales", ROWS).save()
 
 
@@ -177,7 +179,8 @@ def test_a_chartsheet_reusing_a_data_sheet_name_is_shown_as_written():
 
     with pytest.raises(RuntimeError, match="'SALES' has already been used \\(as 'Sales'"):
         write_worksheets(
-            [("Sales", ROWS)], io.BytesIO(),
+            [("Sales", ROWS)],
+            io.BytesIO(),
             chartsheets={"SALES": {"source": "Sales", "type": "line", "series": ["a"]}},
         )
 
@@ -210,9 +213,7 @@ def test_bad_option_values_raise_value_error(kwargs, match):
 
 def test_autofilter_over_table_with_buttons_off_says_to_drop_autofilter():
     with pytest.raises(ValueError, match="drop autofilter$"):
-        write_worksheet(
-            [{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True
-        )
+        write_worksheet([{"a": 1}], io.BytesIO(), table={"autofilter": False}, autofilter=True)
 
 
 @pytest.mark.parametrize(
@@ -299,10 +300,12 @@ def test_a_second_save_to_a_buffer_is_refused():
 
 @pytest.mark.parametrize(
     "formula",
-    ["=[@[Item '#]]*2", "=SUM(Table1[[#This Row],[Item '#]])", "=COUNTA([Screen 15\"])"],
+    ["=[@[Item '#]]*2", "=SUM(Table1[[#This Row],[Item '#]])", '=COUNTA([Screen 15"])'],
 )
 def test_structured_references_pass_the_formula_check(formula):
-    write_worksheet([{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula})
+    write_worksheet(
+        [{"Item #": 1, 'Screen 15"': 2}], io.BytesIO(), table=True, formula_columns={"c": formula}
+    )
 
 
 def test_an_unknown_top_criteria_is_named_before_the_value():
@@ -317,7 +320,12 @@ def test_an_unknown_top_criteria_is_named_before_the_value():
 def test_a_polars_datetime_past_chrono_raises_value_error():
     import polars as pl
 
-    d = pl.Series("d", [2**62]).cast(pl.Datetime("ms")).dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Jakarta")
+    d = (
+        pl.Series("d", [2**62])
+        .cast(pl.Datetime("ms"))
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone("Asia/Jakarta")
+    )
     with pytest.raises(ValueError, match="column 'd'"):
         write_worksheet(pl.DataFrame([d]), io.BytesIO())
 
@@ -326,7 +334,11 @@ def test_a_polars_datetime_past_chrono_raises_value_error():
     "kwargs",
     [
         {"compression_level": 2**70},
-        {"conditional_formats": {"a": {"type": "text", "criteria": "contains", "value": "z" * 300}}},
+        {
+            "conditional_formats": {
+                "a": {"type": "text", "criteria": "contains", "value": "z" * 300}
+            }
+        },
         {"sheet_view": {"tab_color": "nope"}},
         {"freeze_row": 2_000_000},
         {"totals_row": {"a": "sum"}, "totals_label": "Total"},

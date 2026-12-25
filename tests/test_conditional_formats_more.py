@@ -94,8 +94,16 @@ def test_the_wrong_number_of_thresholds_is_refused():
 
 def test_a_bool_threshold_is_refused():
     with pytest.raises(ValueError, match="'thresholds' must be numbers, not True"):
-        _write({"score": {"type": "icon_set", "icons": "3_arrows", "thresholds": [True, 10],
-                          "threshold_type": "number"}})
+        _write(
+            {
+                "score": {
+                    "type": "icon_set",
+                    "icons": "3_arrows",
+                    "thresholds": [True, 10],
+                    "threshold_type": "number",
+                }
+            }
+        )
 
 
 def test_an_unknown_icon_set_is_refused():
@@ -144,7 +152,10 @@ def test_a_formula_rule_needs_a_formula():
 def test_date_rule():
     rows = [{"when": "2026-12-01"}]
     ((_, rule),) = _rules(
-        _write({"when": {"type": "date", "criteria": "last_7_days", "format": Format().set_bold()}}, rows)
+        _write(
+            {"when": {"type": "date", "criteria": "last_7_days", "format": Format().set_bold()}},
+            rows,
+        )
     )
     assert rule.type == "timePeriod"
     assert rule.timePeriod == "last7Days"

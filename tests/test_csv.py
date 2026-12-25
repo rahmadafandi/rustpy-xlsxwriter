@@ -99,7 +99,7 @@ class TestCSVDataTypes:
 
     def test_csv_escaping(self, tmp_path):
         path = str(tmp_path / "out.csv")
-        records = [{"A": 'has,comma', "B": 'has"quote', "C": "has\nnewline"}]
+        records = [{"A": "has,comma", "B": 'has"quote', "C": "has\nnewline"}]
         FastExcel(path).sheet("S", records).save()
 
         content = open(path).read()
@@ -193,9 +193,7 @@ class TestCSVArrowPath:
                 "f": [1.5, 2.5, 3.5],
                 "s": ["a", "b", "c"],
                 "b": [True, False, True],
-                "ts": pd.to_datetime(
-                    ["2024-01-02 03:04:05", "2025-06-07 08:09:10", pd.NaT]
-                ),
+                "ts": pd.to_datetime(["2024-01-02 03:04:05", "2025-06-07 08:09:10", pd.NaT]),
             }
         )
         write_csv(df, path)
@@ -228,7 +226,7 @@ class TestCSVArrowPath:
 
     def test_pandas_escape_in_arrow_path(self, tmp_path):
         path = str(tmp_path / "arrow_esc.csv")
-        df = pd.DataFrame({"A": ['has,comma', 'has"quote']})
+        df = pd.DataFrame({"A": ["has,comma", 'has"quote']})
         write_csv(df, path)
 
         content = open(path).read()

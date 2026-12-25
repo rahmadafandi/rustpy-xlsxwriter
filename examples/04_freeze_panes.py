@@ -9,12 +9,7 @@ FastExcel("output_freeze_row.xlsx").freeze(row=1).sheet("Data", records).save()
 print("✅ output_freeze_row.xlsx created (frozen header row)")
 
 # Freeze first row + first column
-(
-    FastExcel("output_freeze_both.xlsx")
-    .freeze(row=1, col=1)
-    .sheet("Data", records)
-    .save()
-)
+(FastExcel("output_freeze_both.xlsx").freeze(row=1, col=1).sheet("Data", records).save())
 print("✅ output_freeze_both.xlsx created (frozen row + column)")
 
 # Per-sheet freeze config

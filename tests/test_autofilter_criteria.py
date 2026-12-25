@@ -116,11 +116,27 @@ def test_an_unknown_column_warns_and_keeps_the_buttons():
         ({"amount": {"criteria": ">"}}, "needs 'criteria' and 'value'"),
         ({"amount": []}, "an empty list"),
         ({"amount": [True]}, "only strings and numbers"),
-        ({"amount": {"criteria": ">", "value": 1, "and": {"criteria": "<", "value": 9},
-                     "or": {"criteria": "<", "value": 9}}}, "'and' or 'or', not both"),
-        ({"amount": {"criteria": ">", "value": 1, "and": {"criteria": "<", "value": 9,
-                                                          "and": {"criteria": "<", "value": 5}}}},
-         "at most two conditions"),
+        (
+            {
+                "amount": {
+                    "criteria": ">",
+                    "value": 1,
+                    "and": {"criteria": "<", "value": 9},
+                    "or": {"criteria": "<", "value": 9},
+                }
+            },
+            "'and' or 'or', not both",
+        ),
+        (
+            {
+                "amount": {
+                    "criteria": ">",
+                    "value": 1,
+                    "and": {"criteria": "<", "value": 9, "and": {"criteria": "<", "value": 5}},
+                }
+            },
+            "at most two conditions",
+        ),
         ({"amount": {"criteria": ">", "value": 1, "with": 2}}, "unknown key 'with'"),
         ({"amount": "big"}, "a list of values or a condition dict"),
     ],
@@ -206,8 +222,12 @@ def _dated(kind):
 @pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
 @pytest.mark.parametrize(
     "spec",
-    [{"d": {"criteria": ">", "value": 45293}}, {"d": ["2024-01-02"]},
-     {"b": ["TRUE"]}, {"b": {"criteria": "!=", "value": "FALSE"}}],
+    [
+        {"d": {"criteria": ">", "value": 45293}},
+        {"d": ["2024-01-02"]},
+        {"b": ["TRUE"]},
+        {"b": {"criteria": "!=", "value": "FALSE"}},
+    ],
 )
 def test_a_condition_on_a_date_or_bool_column_is_refused(kind, spec):
     """The crate hides at save every row whose cell is a date or a bool."""
@@ -228,9 +248,13 @@ def _dated_with_blank(kind):
 @pytest.mark.parametrize("kind", ["records", "pandas", "polars"])
 @pytest.mark.parametrize(
     ("spec", "hidden"),
-    [({"d": [None]}, [2, 4]), ({"d": [float("nan")]}, [2, 4]), ({"b": [None]}, [2, 4]),
-     ({"d": {"criteria": "!=", "value": " "}}, [3]),
-     ({"b": {"criteria": "not_equal_to", "value": " "}}, [3])],
+    [
+        ({"d": [None]}, [2, 4]),
+        ({"d": [float("nan")]}, [2, 4]),
+        ({"b": [None]}, [2, 4]),
+        ({"d": {"criteria": "!=", "value": " "}}, [3]),
+        ({"b": {"criteria": "not_equal_to", "value": " "}}, [3]),
+    ],
 )
 def test_blanks_or_non_blanks_on_a_date_or_bool_column_are_allowed(kind, spec, hidden):
     """The crate matches blanks and non-blanks against date and bool cells."""
@@ -289,9 +313,13 @@ def _numbers(kind):
 @pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
 @pytest.mark.parametrize(
     "spec",
-    [{"criteria": "!=", "value": " "}, {"criteria": "!=", "value": "x"},
-     {"criteria": ">", "value": 0, "and": {"criteria": "does_not_contain", "value": "x"}},
-     {"criteria": "==", "value": "1"}, ["1", 3]],
+    [
+        {"criteria": "!=", "value": " "},
+        {"criteria": "!=", "value": "x"},
+        {"criteria": ">", "value": 0, "and": {"criteria": "does_not_contain", "value": "x"}},
+        {"criteria": "==", "value": "1"},
+        ["1", 3],
+    ],
 )
 def test_a_text_condition_on_a_number_column_is_refused(kind, spec):
     """The crate never matches a number cell against text, so it would hide
@@ -303,9 +331,13 @@ def test_a_text_condition_on_a_number_column_is_refused(kind, spec):
 @pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
 @pytest.mark.parametrize(
     ("spec", "hidden"),
-    [({"n": [1, 3]}, [3]), ({"n": [None]}, [2, 4]), ({"n": ["x"]}, [2, 3, 4]),
-     ({"n": {"criteria": "==", "value": "x"}}, [2, 3, 4]),
-     ({"t": {"criteria": "!=", "value": " "}}, [3])],
+    [
+        ({"n": [1, 3]}, [3]),
+        ({"n": [None]}, [2, 4]),
+        ({"n": ["x"]}, [2, 3, 4]),
+        ({"n": {"criteria": "==", "value": "x"}}, [2, 3, 4]),
+        ({"t": {"criteria": "!=", "value": " "}}, [3]),
+    ],
 )
 def test_numbers_and_text_that_cannot_equal_a_number_still_filter(kind, spec, hidden):
     assert _hidden(_write(spec, rows=_numbers(kind))) == hidden
@@ -375,8 +407,14 @@ def test_an_inf_comparison_on_numbers_explains_the_inf_value_text():
 
 @pytest.mark.parametrize(
     "criteria",
-    ["begins_with", "does_not_begin_with", "ends_with", "does_not_end_with", "contains",
-     "does_not_contain"],
+    [
+        "begins_with",
+        "does_not_begin_with",
+        "ends_with",
+        "does_not_end_with",
+        "contains",
+        "does_not_contain",
+    ],
 )
 def test_a_text_criteria_with_a_number_value_is_refused_on_numbers(criteria):
     """The crate matches a number cell only by value, so `contains 5` would
@@ -405,10 +443,12 @@ def _big_ints(kind):
 @pytest.mark.parametrize("kind", ["records", "pandas", "polars", "fallback"])
 @pytest.mark.parametrize(
     ("spec", "hidden"),
-    [({"criteria": "!=", "value": 2**60}, [2]),
-     ({"criteria": "begins_with", "value": str(2**60 + 1)}, [2, 4]),
-     ({"criteria": "!=", "value": " "}, []),
-     ([str(2**60 + 1)], [2, 4])],
+    [
+        ({"criteria": "!=", "value": 2**60}, [2]),
+        ({"criteria": "begins_with", "value": str(2**60 + 1)}, [2, 4]),
+        ({"criteria": "!=", "value": " "}, []),
+        ([str(2**60 + 1)], [2, 4]),
+    ],
 )
 def test_ints_past_2_53_are_text_so_text_conditions_filter(kind, spec, hidden):
     with warnings.catch_warnings():
@@ -438,8 +478,10 @@ def test_an_empty_fallback_frame_refuses_like_arrow():
 
     pd = pytest.importorskip("pandas")
     spec = {"d": {"criteria": ">", "value": 3}}
-    for frame in (_FakeFrame({"d": []}, kinds=["M"]),
-                  pd.DataFrame({"d": pd.Series([], dtype="datetime64[ns]")})):
+    for frame in (
+        _FakeFrame({"d": []}, kinds=["M"]),
+        pd.DataFrame({"d": pd.Series([], dtype="datetime64[ns]")}),
+    ):
         with pytest.raises(ValueError, match="dates, times or booleans"):
             _write(spec, rows=frame)
 

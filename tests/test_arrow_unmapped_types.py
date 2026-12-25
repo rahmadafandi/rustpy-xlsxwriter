@@ -110,9 +110,7 @@ def _pa_frame(arrow_type, values):
     library produces from plain Python values."""
     import pyarrow as pa
 
-    return pa.table({"v": pa.array(values, type=arrow_type)}).to_pandas(
-        types_mapper=pd.ArrowDtype
-    )
+    return pa.table({"v": pa.array(values, type=arrow_type)}).to_pandas(types_mapper=pd.ArrowDtype)
 
 
 @pytest.mark.parametrize(
@@ -314,7 +312,9 @@ def test_float16_follows_the_float_options(tmp_path):
 
     np = pytest.importorskip("numpy")
     table = pa.table({"h": pa.array(np.array([1.5, np.nan, np.inf], dtype=np.float16))})
-    cells = [row[0] for row in _cells(tmp_path, table, na_rep="NA", inf_value="INF", float_format="0.00")]
+    cells = [
+        row[0] for row in _cells(tmp_path, table, na_rep="NA", inf_value="INF", float_format="0.00")
+    ]
     assert [c.value for c in cells] == [1.5, "NA", "INF"]
     assert cells[0].number_format == "0.00"
 

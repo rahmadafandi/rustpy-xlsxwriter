@@ -1,10 +1,9 @@
 import io
 
 import openpyxl
+from conftest import XLSX_MAGIC
 
 from rustpy_xlsxwriter import write_worksheet, write_worksheets
-
-from conftest import XLSX_MAGIC
 
 
 class TestWriteWorksheet:

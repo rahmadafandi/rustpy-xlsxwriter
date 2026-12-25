@@ -53,6 +53,12 @@ You can also use the lower-level functional API directly::
 
 from __future__ import annotations
 
+import os as _os
+import sys as _sys
+import warnings as _warnings
+from collections.abc import Iterator as _Iterator
+from importlib.metadata import metadata as _metadata
+from importlib.metadata import version as _version
 from typing import (
     Any,
     BinaryIO,
@@ -63,41 +69,34 @@ from typing import (
     Union,
 )
 
-import os as _os
-from collections.abc import Iterator as _Iterator
-import warnings as _warnings
-from importlib.metadata import metadata as _metadata
-from importlib.metadata import version as _version
-import sys as _sys
-
 from ._timezones import frame_kind as _frame_kind
 
 # Re-exported unchanged: the extension resolves str and os.PathLike targets
 # itself, so wrapping these in Python would only hide their signatures from
 # type checkers, which read them from ``rustpy_xlsxwriter.pyi``.
 from ._types import (
+    Button,
+    Buttons,
+    Cells,
+    CellSpec,
     Chart,
     ChartErrorBars,
-    ChartSeries,
-    ChartTrendline,
     Charts,
+    ChartSeries,
     Chartsheet,
+    ChartTrendline,
     ConditionalFormats,
     ConditionalRule,
     DataValidation,
     DataValidations,
     DocProperties,
+    FilterRule,
+    FilterSpec,
     Image,
     Images,
-    Textbox,
-    Textboxes,
-    Button,
-    Buttons,
     Margins,
     Note,
     Notes,
-    CellSpec,
-    Cells,
     Outline,
     OutlineColumnGroup,
     OutlineRowGroup,
@@ -106,9 +105,9 @@ from ._types import (
     SheetView,
     Sparkline,
     Sparklines,
-    FilterRule,
-    FilterSpec,
     TableOptions,
+    Textbox,
+    Textboxes,
 )
 from .rustpy_xlsxwriter import (
     Format,
@@ -127,7 +126,7 @@ def _project_url(label: str) -> str:
     prefix = f"{label}, "
     for entry in _META.get_all("Project-URL") or ():
         if entry.startswith(prefix):
-            return entry[len(prefix):]
+            return entry[len(prefix) :]
     return ""
 
 
@@ -865,7 +864,9 @@ class FastExcel:
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         if not isinstance(chart, dict):
-            raise ValueError(f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}")
+            raise ValueError(
+                f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}"
+            )
         position = len(self._sheets) + len(self._chartsheets)
         given = [key for key in ("source", "position") if key in chart]
         if given:
@@ -898,6 +899,7 @@ class FastExcel:
             "chartsheet": self._chartsheets,
             "vba_project": self._vba_project,
         }
+
         # An empty container does nothing in xlsx either. Not ``if value``: an
         # array-like such as ``df.columns`` has no truth value.
         def does_something(value: Any) -> bool:
@@ -961,8 +963,9 @@ class FastExcel:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
             raise RuntimeError(
-                "an earlier save() may have read a sheet's data from an iterator or Arrow stream, so "
-                "saving again could write that sheet empty; build a new FastExcel with fresh data."
+                "an earlier save() may have read a sheet's data from an iterator or Arrow "
+                "stream, so saving again could write that sheet empty; build a new FastExcel "
+                "with fresh data."
             )
         if self._wrote_buffer:
             raise RuntimeError(

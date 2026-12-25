@@ -26,10 +26,7 @@ ROWS_EACH = 400
 
 def _rows(worker):
     """Rows whose values identify the worker that wrote them."""
-    return [
-        {"worker": worker, "n": i, "label": f"w{worker}-r{i}"}
-        for i in range(ROWS_EACH)
-    ]
+    return [{"worker": worker, "n": i, "label": f"w{worker}-r{i}"} for i in range(ROWS_EACH)]
 
 
 def _read(path):
@@ -42,6 +39,7 @@ def _read(path):
 
 def test_parallel_writes_do_not_mix(tmp_path):
     """Each file holds its own rows and no other worker's."""
+
     def job(worker):
         path = tmp_path / f"w{worker}.xlsx"
         write_worksheet(_rows(worker), str(path))
@@ -58,6 +56,7 @@ def test_parallel_writes_do_not_mix(tmp_path):
 
 def test_parallel_writes_to_buffers(tmp_path):
     """The buffer path hands bytes back to Python after the detached save."""
+
     def job(worker):
         buf = io.BytesIO()
         write_worksheet(_rows(worker), buf)
@@ -75,6 +74,7 @@ def test_parallel_writes_to_buffers(tmp_path):
 
 def test_parallel_csv_writes(tmp_path):
     """CSV takes the same target-writing path at the end."""
+
     def job(worker):
         buf = io.BytesIO()
         write_csv(_rows(worker), buf)
@@ -108,6 +108,7 @@ def test_a_shared_format_is_safe_across_threads(tmp_path):
 
 def test_parallel_builder_writes(tmp_path):
     """The same through FastExcel, which carries more per-sheet state."""
+
     def job(worker):
         path = tmp_path / f"b{worker}.xlsx"
         (
@@ -129,12 +130,11 @@ def test_parallel_builder_writes(tmp_path):
 
 def test_an_exception_in_one_thread_does_not_disturb_the_others(tmp_path):
     """A failing write must not leave the GIL or another writer in a bad state."""
+
     def job(worker):
         if worker == 3:
             with pytest.raises(ValueError):
-                write_worksheet(
-                    _rows(worker), str(tmp_path / "bad.xlsx"), sheet_name="a" * 40
-                )
+                write_worksheet(_rows(worker), str(tmp_path / "bad.xlsx"), sheet_name="a" * 40)
             return None
         path = tmp_path / f"ok{worker}.xlsx"
         write_worksheet(_rows(worker), str(path))
@@ -145,9 +145,7 @@ def test_an_exception_in_one_thread_does_not_disturb_the_others(tmp_path):
 
     assert len(done) == WORKERS - 1
     for worker, path in done:
-        assert _read(path) == [
-            (worker, i, f"w{worker}-r{i}") for i in range(ROWS_EACH)
-        ]
+        assert _read(path) == [(worker, i, f"w{worker}-r{i}") for i in range(ROWS_EACH)]
 
 
 def test_many_rounds(tmp_path):
