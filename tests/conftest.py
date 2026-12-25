@@ -98,7 +98,8 @@ def _make_record(fake: Faker) -> Dict[str, Any]:
         "datetime": fake.date_time() if random.random() > 0.2 else None,
         "timestamp": fake.date_time() if random.random() > 0.2 else None,
         "time": fake.time() if random.random() > 0.2 else None,
-        "dict": {"name": fake.name(), "email": fake.email()},
+        # Records refuse nested values; this is the text they used to become.
+        "dict": str({"name": fake.name(), "email": fake.email()}),
     }
 
 
