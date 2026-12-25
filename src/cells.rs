@@ -8,23 +8,26 @@
 //! so a cell meant for below it cannot be told from one beside it.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
+use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString, PyTime};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
-use crate::datetime::{py_date_to_excel, py_datetime_to_excel};
-use crate::errors::warn_py;
-use crate::errors::xlsx_err;
-use crate::excel_write::{write_num, NumReps, MAX_EXACT_INT};
+use crate::datetime::{py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
+use crate::errors::{warn_py, xlsx_err, LAST_COL, LAST_ROW};
+use crate::excel_write::{write_num, write_opt, NumReps, MAX_EXACT_INT};
 use crate::options::{extract_as, value_err};
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
+
+const DATE_FORMAT: &str = "yyyy-mm-dd";
+const DATETIME_FORMAT: &str = "yyyy-mm-dd hh:mm:ss";
 
 pub enum Value {
     Text(String),
     Number(f64),
     Bool(bool),
-    /// With `true` for a date without a time of day.
-    DateTime(ExcelDateTime, bool),
+    /// With the number format it shows in unless the cell has its own:
+    /// a date, a datetime or a time of day.
+    DateTime(ExcelDateTime, &'static str),
     Formula(String),
     Rich(Py<crate::rich_text::RichText>),
     Blank,
@@ -53,7 +56,7 @@ fn parse_ref(reference: &str) -> Option<(u32, u16)> {
         .fold(0u32, |n, b| n * 26 + u32::from(b - b'A' + 1))
         - 1;
     let row: u32 = digits.parse().ok()?;
-    ((1..=1_048_576).contains(&row) && col < 16_384).then(|| (row - 1, col as u16))
+    ((1..=LAST_ROW + 1).contains(&row) && col as usize <= LAST_COL).then(|| (row - 1, col as u16))
 }
 
 /// The value, or `None` for a type no cell takes as itself.
@@ -72,11 +75,17 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     let out_of_range = || value_err(format!("{at} is outside Excel's date range"));
     if let Ok(dt) = v.cast::<PyDateTime>() {
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(dt, false)));
+        return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
     }
     if let Ok(d) = v.cast::<PyDate>() {
         let d = py_date_to_excel(d)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(d, true)));
+        return Ok(Some(Value::DateTime(d, DATE_FORMAT)));
+    }
+    if let Ok(t) = v.cast::<PyTime>() {
+        return Ok(Some(Value::DateTime(
+            py_time_to_excel(t)?,
+            crate::format::TIME_FORMAT,
+        )));
     }
     // As the data writes it: microseconds is all a `datetime` holds.
     if v.get_type().name()?.to_cow()? == "datetime64" {
@@ -86,7 +95,7 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         }
         let dt = item.cast::<PyDateTime>().map_err(|_| out_of_range())?;
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
-        return Ok(Some(Value::DateTime(dt, false)));
+        return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
     }
     if let Ok(r) = v.cast::<crate::rich_text::RichText>() {
         return Ok(Some(Value::Rich(r.clone().unbind())));
@@ -134,7 +143,7 @@ pub fn value(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Value> {
             .map(|n| n.to_string())
             .unwrap_or_default();
         value_err(format!(
-            "{at} takes text, RichText, a number, a bool, a date or None, not {name}"
+            "{at} takes text, RichText, a number, a bool, a date, a time or None, not {name}"
         ))
     })
 }
@@ -316,26 +325,13 @@ pub fn write(
         _ => fmt,
     };
     match value {
-        Value::Text(s) => match fmt {
-            Some(f) => worksheet.write_string_with_format(row, col, s, f),
-            None => worksheet.write_string(row, col, s),
-        },
+        Value::Text(s) => write_opt(worksheet, row, col, s, fmt),
         // NaN and infinity as in the data: blank, or `na_rep` and
         // `inf_value`.
-        Value::Number(n) => {
-            write_num(worksheet, row, col, *n, fmt, reps)?;
-            Ok(&mut *worksheet)
-        }
-        Value::Bool(b) => match fmt {
-            Some(f) => worksheet.write_boolean_with_format(row, col, *b, f),
-            None => worksheet.write_boolean(row, col, *b),
-        },
-        Value::DateTime(dt, is_date) => {
-            let default = Format::new().set_num_format(if *is_date {
-                "yyyy-mm-dd"
-            } else {
-                "yyyy-mm-dd hh:mm:ss"
-            });
+        Value::Number(n) => write_num(worksheet, row, col, *n, fmt, reps),
+        Value::Bool(b) => write_opt(worksheet, row, col, *b, fmt),
+        Value::DateTime(dt, num_format) => {
+            let default = Format::new().set_num_format(*num_format);
             // A given format without a number format, say only alignment,
             // keeps the date one rather than showing the serial number.
             let fmt = match (fmt, row_fmt) {
@@ -343,23 +339,18 @@ pub fn write(
                 (None, Some(r)) => default.merge(r),
                 (None, None) => default,
             };
-            worksheet.write_datetime_with_format(row, col, dt, &fmt)
+            write_opt(worksheet, row, col, dt, Some(&fmt))
         }
-        Value::Formula(f) => match fmt {
-            Some(fm) => worksheet.write_formula_with_format(row, col, Formula::new(f), fm),
-            None => worksheet.write_formula(row, col, Formula::new(f)),
-        },
-        Value::Rich(r) => {
-            r.get().write(worksheet, row, col, fmt)?;
-            Ok(&mut *worksheet)
-        }
+        Value::Formula(f) => write_opt(worksheet, row, col, Formula::new(f), fmt),
+        Value::Rich(r) => r.get().write(worksheet, row, col, fmt),
         Value::Blank => match fmt {
-            Some(f) => worksheet.write_blank(row, col, f),
-            None => Ok(&mut *worksheet),
+            Some(f) => worksheet
+                .write_blank(row, col, f)
+                .map(|_| ())
+                .map_err(xlsx_err),
+            None => Ok(()),
         },
     }
-    .map_err(xlsx_err)?;
-    Ok(())
 }
 
 #[cfg(test)]

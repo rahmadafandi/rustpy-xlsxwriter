@@ -660,8 +660,9 @@ class FastExcel:
                            "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
                     ```
 
-                A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
-                read as a formula, so a formula goes under ``formula``. The dict form
+                A value is text, ``RichText``, a number, a bool, a date, a time or
+                ``None``; text is never read as a formula, so a formula goes under
+                ``formula``. The dict form
                 also takes ``format`` and ``note``. Cells on or above the header row
                 keep constant-memory mode; one below it is written after the data and
                 needs the sheet buffered.
