@@ -16,8 +16,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Note, Worksheet};
 
+use crate::errors::xlsx_err;
 use crate::options::{color_at, column_index, extract_as, key_str, opt_at, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 6] = [
     "text",
@@ -250,7 +250,7 @@ pub fn insert_text_py(
     if !value.is_instance_of::<pyo3::types::PyString>()
         && !value.is_none()
         && !value.extract::<f64>().is_ok_and(f64::is_nan)
-        && !crate::helpers::is_pandas_missing(value)?
+        && !crate::value_cascade::is_pandas_missing(value)?
     {
         return Err(value_err(format!(
             "note_columns: '{source}' must be a text column, but holds {}; cast it to str first",
@@ -270,7 +270,7 @@ pub fn insert_py(
 ) -> PyResult<()> {
     if value.is_none()
         || value.extract::<f64>().is_ok_and(f64::is_nan)
-        || crate::helpers::is_pandas_missing(value)?
+        || crate::value_cascade::is_pandas_missing(value)?
     {
         return Ok(());
     }

@@ -42,10 +42,14 @@ are skipped without it.
 ```
 src/                    Rust extension (PyO3 + rust_xlsxwriter)
   lib.rs                module entry point: the Python-visible functions
-  worksheet.rs          the write path for one sheet, Excel side
+  worksheet.rs          the write path for one sheet, Excel side (records)
+  dataframe.rs          the per-column DataFrame path
   arrow_*.rs            DataFrames through the Arrow C Data Interface
   csv_writer.rs         CSV and TSV
-  cell.rs, format.rs    per-value type cascade, cell formats
+  value_cascade.rs      per-value type detection for records
+  excel_write.rs        typed cell writers and headers
+  format.rs             cell formats
+  datetime.rs, errors.rs, workbook_io.rs, ...  shared helpers by concern
   <option>.rs           one file per sheet option: charts.rs, table.rs, ...
 rustpy_xlsxwriter/      Python package
   __init__.py           FastExcel builder and the public API

@@ -545,7 +545,7 @@ pub fn apply_column_formats(
         if let Some(f) = plain.for_col(col).col(col) {
             worksheet
                 .set_column_format(col as u16, f)
-                .map_err(crate::worksheet::xlsx_err)?;
+                .map_err(crate::errors::xlsx_err)?;
         }
     }
     Ok(())

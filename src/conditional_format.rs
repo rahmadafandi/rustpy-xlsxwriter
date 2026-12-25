@@ -3,7 +3,7 @@
 //! Rules are given per column name and applied to that column's data rows —
 //! never the header — which means the range is only known once the last row
 //! has been written. So, like the autofilter and the totals row, these are
-//! applied after the data rather than in [`crate::helpers::SheetLayout::apply`].
+//! applied after the data rather than in [`crate::layout::SheetLayout::apply`].
 //! That is safe under constant-memory mode: a conditional format is worksheet
 //! metadata written at save time, not a cell write, so no flushed row is
 //! revisited.

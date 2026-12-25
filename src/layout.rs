@@ -11,10 +11,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Format, Worksheet};
 
+use crate::errors::xlsx_err;
+use crate::excel_write::NumReps;
 use crate::formula::{excel_function, formula_problem, TotalsCell};
-use crate::helpers::NumReps;
 use crate::options::value_err;
-use crate::worksheet::xlsx_err;
 
 /// Row-level layout for one sheet, resolved from Python before any cell is
 /// written.
@@ -88,8 +88,8 @@ pub struct SheetLayout {
     /// An Excel table over the header and data; see [`crate::table`]. Applied
     /// after the data, since its range depends on the final row count.
     pub table: Option<rust_xlsxwriter::Table>,
-    /// Integers past 2^53 written as text; see [`crate::helpers::BigInts`].
-    pub big_ints: crate::helpers::BigInts,
+    /// Integers past 2^53 written as text; see [`crate::excel_write::BigInts`].
+    pub big_ints: crate::excel_write::BigInts,
 }
 
 impl SheetLayout {
@@ -154,7 +154,7 @@ impl SheetLayout {
             let given = fmt.as_ref();
             let row_fmt = self.row_format(*r1);
             // A merge's own format replaces its row's, so the row's goes in.
-            let fmt = crate::helpers::with_row_format(given.unwrap_or(&blank), row_fmt);
+            let fmt = crate::excel_write::with_row_format(given.unwrap_or(&blank), row_fmt);
             // The crate merges only with a string; any other value replaces
             // it in the first cell, which its row still being open allows in
             // constant-memory mode too.
@@ -426,7 +426,7 @@ drop one of them or move the aggregate to another column"
         let totals_fmt = self
             .totals_format
             .as_ref()
-            .map(|f| crate::helpers::with_row_format(f, self.row_format(row)));
+            .map(|f| crate::excel_write::with_row_format(f, self.row_format(row)));
 
         for (name, function) in &self.totals {
             let Some(col) = headers.iter().position(|h| h == name) else {

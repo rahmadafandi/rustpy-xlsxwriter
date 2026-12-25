@@ -93,7 +93,7 @@ fn custom_property(
 ) -> PyResult<DocProperties> {
     // NaT is a datetime subclass whose fields fail deep in the conversion;
     // a missing value is refused like `None`, naming the property.
-    if crate::helpers::is_pandas_missing(value)? {
+    if crate::value_cascade::is_pandas_missing(value)? {
         return Err(unsupported_property(&name, value));
     }
     // bool before int: a Python bool is an int. `extract` takes numpy's
@@ -130,14 +130,14 @@ fn custom_property(
     let excel = if let Ok(d) = value.cast::<PyDateTime>() {
         // An aware value next to year 1 or 9999 can leave Python's range in UTC.
         match property_datetime(d) {
-            Ok(d) => Some(crate::helpers::py_datetime_to_excel(&d)?),
+            Ok(d) => Some(crate::datetime::py_datetime_to_excel(&d)?),
             Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) => {
                 Some(None)
             }
             Err(e) => return Err(e),
         }
     } else if let Ok(d) = value.cast::<PyDate>() {
-        Some(crate::helpers::py_date_to_excel(d)?)
+        Some(crate::datetime::py_date_to_excel(d)?)
     } else {
         None
     };

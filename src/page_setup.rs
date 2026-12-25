@@ -12,8 +12,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::Worksheet;
 
+use crate::errors::xlsx_err;
 use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
 
 /// Excel's own defaults, in inches, used for any margin left unset.
 const DEFAULT_MARGINS: [f64; 6] = [0.7, 0.7, 0.75, 0.75, 0.3, 0.3];

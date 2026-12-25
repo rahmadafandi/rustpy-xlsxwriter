@@ -13,7 +13,8 @@ use pyo3::types::{
 };
 
 use crate::arrow_writer::{CONVERT_ADVICE, DURATION_ADVICE};
-use crate::helpers::{is_builtin_date, is_pandas_missing, ColType, Loc};
+use crate::datetime::is_builtin_date;
+use crate::errors::Loc;
 
 /// A sink for one Python scalar. Implementors encode the per-target action for
 /// each detected type (formatting, escaping, etc.); the cascade itself only
@@ -391,4 +392,28 @@ pub fn try_cached<W: CellWriter>(
         ColType::Unknown => {}
     }
     Ok(false)
+}
+
+/// Column type used for first-row caching in Records path and
+/// as the return tag from [`classify_and_write`].
+#[repr(u8)]
+#[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
+pub enum ColType {
+    #[default]
+    Unknown = 0,
+    String = 1,
+    Float = 2,
+    Bool = 3,
+    Int = 4,
+    DateTime = 5,
+    Date = 6,
+    Time = 7,
+    Decimal = 8,
+}
+
+/// pandas' missing markers, `pd.NA` and `pd.NaT`, matched by type name so
+/// pandas is never imported.
+pub fn is_pandas_missing(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let ty = value.get_type();
+    Ok(matches!(&*ty.name()?.to_cow()?, "NAType" | "NaTType"))
 }

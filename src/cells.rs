@@ -11,11 +11,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
-use crate::helpers::{
-    py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
-};
+use crate::datetime::{py_date_to_excel, py_datetime_to_excel};
+use crate::errors::warn_py;
+use crate::errors::xlsx_err;
+use crate::excel_write::{write_num, NumReps, MAX_EXACT_INT};
 use crate::options::{extract_as, value_err};
-use crate::worksheet::xlsx_err;
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
 
@@ -59,7 +59,7 @@ fn parse_ref(reference: &str) -> Option<(u32, u16)> {
 /// The value, or `None` for a type no cell takes as itself.
 fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     // `pd.NaT` is a datetime whose fields are NaN, so it is caught here.
-    if v.is_none() || crate::helpers::is_pandas_missing(v)? {
+    if v.is_none() || crate::value_cascade::is_pandas_missing(v)? {
         return Ok(Some(Value::Blank));
     }
     if let Ok(s) = v.cast::<PyString>() {
@@ -80,7 +80,7 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     }
     // As the data writes it: microseconds is all a `datetime` holds.
     if v.get_type().name()?.to_cow()? == "datetime64" {
-        let item = crate::cell::datetime64_item(v)?.ok_or_else(out_of_range)?;
+        let item = crate::value_cascade::datetime64_item(v)?.ok_or_else(out_of_range)?;
         if item.is_none() {
             return Ok(Some(Value::Blank));
         }
@@ -93,7 +93,7 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     }
     // A numpy duration passes `__index__` and a complex `float()`, which
     // would write a count or drop the imaginary part; the data refuses both.
-    if matches!(crate::cell::numpy_kind(v), Some('c' | 'm')) {
+    if matches!(crate::value_cascade::numpy_kind(v), Some('c' | 'm')) {
         return Ok(None);
     }
     // Past 2^53 a float would change the digits, so it goes in as text, as
