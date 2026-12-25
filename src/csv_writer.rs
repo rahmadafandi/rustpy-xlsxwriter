@@ -330,7 +330,7 @@ pub fn write_csv(
     na_rep: Option<String>,
     inf_value: Option<String>,
 ) -> PyResult<()> {
-    let columns = crate::columns::extract_names(columns.as_ref())?;
+    let columns = crate::columns::extract_names(columns.as_ref(), "columns")?;
     let delim = delimiter.unwrap_or_else(|| ",".to_string());
     let delim_bytes = delim.as_bytes();
     if delim_bytes.len() != 1 {

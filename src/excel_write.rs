@@ -261,7 +261,8 @@ pub fn resolve_url_columns(
             })
             .collect::<PyResult<_>>()?
     } else {
-        spec.extract::<Vec<String>>()?
+        crate::columns::extract_names(Some(spec), "url_columns")?
+            .unwrap_or_default()
             .into_iter()
             .map(|name| (name, None))
             .collect()

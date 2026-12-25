@@ -41,18 +41,22 @@ pub fn refuse_repeats(names: &[String]) -> PyResult<()> {
 
 /// The `columns` argument as names. A str is refused: iterated, it would
 /// read as one column per character.
-pub fn extract_names(columns: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<String>>> {
+pub fn extract_names(
+    columns: Option<&Bound<'_, PyAny>>,
+    what: &str,
+) -> PyResult<Option<Vec<String>>> {
     match columns {
         None => Ok(None),
+        Some(c) if c.is_none() => Ok(None),
         Some(c) if c.is_instance_of::<pyo3::types::PyString>() => {
-            Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                "columns: a list of column names, not a str",
-            ))
+            Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+                "{what}: a list of column names, not a str"
+            )))
         }
         Some(c) => c
             .extract()
             .map(Some)
-            .map_err(|e| PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!("columns: {e}"))),
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!("{what}: {e}"))),
     }
 }
 

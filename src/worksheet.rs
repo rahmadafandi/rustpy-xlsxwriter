@@ -1187,15 +1187,7 @@ fn write_worksheet_content(
 /// A list of column names. A str is a sequence of str to a type checker,
 /// so it is refused by name rather than as an unextractable `Vec`.
 fn column_names(v: Option<Bound<'_, PyAny>>, what: &str) -> PyResult<Option<Vec<String>>> {
-    let Some(v) = v.filter(|v| !v.is_none()) else {
-        return Ok(None);
-    };
-    if v.is_instance_of::<PyString>() {
-        return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-            "{what}: a list of column names, not a str"
-        )));
-    }
-    Ok(Some(v.extract()?))
+    crate::columns::extract_names(v.as_ref(), what)
 }
 
 /// Name the sheet in an error about a data value, which names only the

@@ -46,3 +46,8 @@ def test_datetime64_ns_in_records_keeps_its_nanoseconds_in_csv():
     buf = io.BytesIO()
     write_csv([{"t": np.datetime64("2026-01-01T00:00:00.123456789", "ns")}], buf)
     assert buf.getvalue().decode().splitlines()[1] == "2026-01-01T00:00:00.123456789"
+
+
+def test_url_columns_given_a_str_is_refused_by_name():
+    with pytest.raises(TypeError, match=r"^url_columns: a list of column names, not a str"):
+        write_worksheet([{"a": "https://example.com"}], io.BytesIO(), url_columns="a")
