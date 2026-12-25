@@ -219,6 +219,13 @@ impl Cells {
                 (_, Some(f)) => {
                     let f: String = extract_as(&f, "formula", &what)?;
                     crate::formula::check_formula(&f, &what)?;
+                    if let Some(token) = crate::formula::unknown_placeholder(&f, &[]) {
+                        return Err(value_err(format!(
+                            "{what}: '{token}' would be written as it is; placeholders such \
+                             as {{row}} are filled only in formula_columns, totals_row, \
+                             conditional_formats and data_validations. Formula: {f}"
+                        )));
+                    }
                     Value::Formula(f)
                 }
                 (Some(v), None) => value(&v, &what)?,
