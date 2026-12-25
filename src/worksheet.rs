@@ -5,15 +5,13 @@ use rust_xlsxwriter::Format;
 use std::collections::HashMap;
 
 use crate::data_types::{FreezePanesConfig, WorksheetData};
-use crate::dataframe::{map_pandas_kind, polars_kind, write_dataframe};
+use crate::dataframe::write_dataframe;
 use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
 use crate::errors::{
     aware_column_err, check_column_count, row_limit_err, xlsx_err, LAST_COL, LAST_ROW,
 };
 use crate::errors::{string_err, Loc};
-use crate::excel_write::{
-    write_all_headers, write_bool_opt, write_num, write_string_opt, write_url_or_text,
-};
+use crate::excel_write::{write_all_headers, write_num, write_opt, write_url_or_text};
 use crate::value_cascade::ColType;
 use crate::value_cascade::{classify_and_write, try_cached, CellWriter};
 use crate::workbook_io::save_workbook;
@@ -201,7 +199,7 @@ impl<'a> ExcelCell<'a> {
             .map_err(|e| string_err(e, s, self.loc()));
         }
         // The column format wins on a band row too, as it does for numbers.
-        write_string_opt(
+        write_opt(
             self.worksheet,
             self.row,
             self.col,
@@ -234,7 +232,7 @@ impl CellWriter for ExcelCell<'_> {
 
     fn write_bool(&mut self, b: bool) -> PyResult<()> {
         self.unfilterable.mark(self.col);
-        write_bool_opt(
+        write_opt(
             self.worksheet,
             self.row,
             self.col,
@@ -365,6 +363,31 @@ fn write_worksheet_content(
     let first_data_row = layout.first_data_row();
     let header_row = layout.header_row;
     let banding = layout.band_color.is_some();
+    let write_df = |worksheet: &mut rust_xlsxwriter::Worksheet,
+                    df: &Py<PyAny>,
+                    polars: bool,
+                    final_headers: &mut Vec<String>,
+                    data_rows: &mut u32| {
+        write_dataframe(
+            worksheet,
+            py,
+            df,
+            final_headers,
+            data_rows,
+            column_formats,
+            float_fmt.as_ref(),
+            &datetime_fmt,
+            bold_headers,
+            &bold_fmt,
+            index_columns,
+            header_format,
+            layout,
+            url_columns,
+            &formula_cols,
+            columns,
+            polars,
+        )
+    };
 
     match records {
         WorksheetData::ArrowDataFrame(stream_obj) => {
@@ -575,54 +598,13 @@ fn write_worksheet_content(
                 if !df.hasattr("columns")? || !df.hasattr("dtypes")? {
                     return Err(stream_err);
                 }
-                if polars {
-                    write_dataframe(
-                        worksheet,
-                        py,
-                        stream_obj,
-                        &mut final_headers,
-                        &mut data_rows,
-                        column_formats,
-                        float_fmt.as_ref(),
-                        &datetime_fmt,
-                        bold_headers,
-                        &bold_fmt,
-                        index_columns,
-                        header_format,
-                        layout,
-                        url_columns,
-                        &formula_cols,
-                        columns,
-                        true,
-                        "to_list",
-                        |dtype| Ok(polars_kind(&dtype.to_string())),
-                    )?;
-                } else {
-                    write_dataframe(
-                        worksheet,
-                        py,
-                        stream_obj,
-                        &mut final_headers,
-                        &mut data_rows,
-                        column_formats,
-                        float_fmt.as_ref(),
-                        &datetime_fmt,
-                        bold_headers,
-                        &bold_fmt,
-                        index_columns,
-                        header_format,
-                        layout,
-                        url_columns,
-                        &formula_cols,
-                        columns,
-                        false,
-                        "tolist",
-                        |dtype| {
-                            let kind: String = dtype.getattr("kind")?.extract()?;
-                            Ok(map_pandas_kind(kind.chars().next().unwrap_or('O')))
-                        },
-                    )?;
-                }
+                write_df(
+                    worksheet,
+                    stream_obj,
+                    polars,
+                    &mut final_headers,
+                    &mut data_rows,
+                )?;
             }
         }
 
@@ -899,54 +881,10 @@ fn write_worksheet_content(
         }
 
         WorksheetData::PandasDataFrame(df) => {
-            write_dataframe(
-                worksheet,
-                py,
-                df,
-                &mut final_headers,
-                &mut data_rows,
-                column_formats,
-                float_fmt.as_ref(),
-                &datetime_fmt,
-                bold_headers,
-                &bold_fmt,
-                index_columns,
-                header_format,
-                layout,
-                url_columns,
-                &formula_cols,
-                columns,
-                false,
-                "tolist",
-                |dtype| {
-                    let kind: String = dtype.getattr("kind")?.extract()?;
-                    Ok(map_pandas_kind(kind.chars().next().unwrap_or('O')))
-                },
-            )?;
+            write_df(worksheet, df, false, &mut final_headers, &mut data_rows)?;
         }
-
         WorksheetData::PolarsDataFrame(df) => {
-            write_dataframe(
-                worksheet,
-                py,
-                df,
-                &mut final_headers,
-                &mut data_rows,
-                column_formats,
-                float_fmt.as_ref(),
-                &datetime_fmt,
-                bold_headers,
-                &bold_fmt,
-                index_columns,
-                header_format,
-                layout,
-                url_columns,
-                &formula_cols,
-                columns,
-                true,
-                "to_list",
-                |dtype| Ok(polars_kind(&dtype.to_string())),
-            )?;
+            write_df(worksheet, df, true, &mut final_headers, &mut data_rows)?;
         }
     }
 
