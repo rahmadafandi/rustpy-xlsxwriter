@@ -155,3 +155,13 @@ def test_a_writer_that_takes_part_of_each_write_gets_all_of_it(make):
     expected = _csv(rows)
     assert bytes(target.buf).decode().splitlines() == expected
 
+
+def test_empty_records_with_columns_write_the_header():
+    assert _csv([], columns=["a", "b"]) == ["a,b"]
+    assert _csv(iter([]), columns=["a"]) == ["a"]
+    assert _csv([], columns=["a"], header=False) == []
+    with pytest.raises(ValueError, match=r"^columns: the list is empty"):
+        _csv([], columns=[])
+    with pytest.raises(ValueError, match=r"^columns: 'a' is listed more than once"):
+        _csv([], columns=["a", "a"])
+

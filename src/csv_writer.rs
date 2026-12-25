@@ -661,6 +661,15 @@ fn write_csv_rows(
             end_csv_row(output, row_start, headers.len());
             target.row_done(output)?;
         }
+        // No record to take the header from: the named columns are the
+        // header, as for an empty frame and in the xlsx writer.
+        if let (false, Some(names)) = (headers_written, selection) {
+            refuse_no_columns(names, selection)?;
+            crate::columns::refuse_repeats(names)?;
+            if header {
+                write_csv_row_strings(output, names, delim_byte, sanitize_formulas);
+            }
+        }
     }
     Ok(())
 }
