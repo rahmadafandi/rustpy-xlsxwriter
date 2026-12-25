@@ -14,9 +14,11 @@ FastExcel("output.tsv").sheet("Sheet1", rows).save()
 write_csv(rows, "semicolon.csv", delimiter=";")        # any other delimiter
 ```
 
+The examples below reuse `rows` and the imports above.
+
 The same inputs as for Excel work here: records, generators, DataFrames and
-Arrow tables. DataFrames go through Arrow, about 12x faster than
-`DataFrame.to_csv()`.
+Arrow tables; DataFrames go through Arrow. A CSV or TSV file holds a single
+sheet, so a second `.sheet()` call raises `ValueError`.
 
 ## Choosing the format
 
@@ -80,8 +82,8 @@ with open("subset.csv", "ab") as fh:
 ## Formula injection
 
 `sanitize_formulas=True` prefixes a single quote to any text field that starts
-with `=`, `+`, `-` or `@`, so a spreadsheet opens it as text instead of
-running it as a formula. Use it for CSV files built from user input:
+with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet opens it
+as text instead of running it as a formula. Use it for CSV files built from user input:
 
 ```python
 write_csv([{"comment": "=HYPERLINK(\"http://evil\")"}], "safe.csv", sanitize_formulas=True)
