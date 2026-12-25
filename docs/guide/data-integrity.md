@@ -120,12 +120,11 @@ which `Decimal(text)` reads back exactly. A `Decimal` NaN or infinity takes
 
 ??? note "Decimal columns in a DataFrame"
 
-    A DataFrame decimal column is written to CSV with as many fractional
-    digits as its scale. That includes a pandas object column of `Decimal`
-    values, which pyarrow gives the largest scale among them:
-    `[Decimal("1.10"), Decimal("2.5"), Decimal("1E+2")]` is written `1.10`,
-    `2.50` and `100.00`, and `-0.00` loses its sign. Pass a list of dicts for
-    each value's own text.
+    A DataFrame decimal column (an Arrow `decimal128`, say) is written to CSV
+    with as many fractional digits as its scale, so `2.5` at scale 2 becomes
+    `2.50`. A pandas object column of `Decimal` values keeps each value's own
+    text instead, as a list of dicts does: `[Decimal("1.10"),
+    Decimal("2.5"), Decimal("1E+2")]` is written `1.10`, `2.5` and `1E+2`.
 
 ## Dates, times and timezones
 

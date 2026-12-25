@@ -44,14 +44,15 @@ write_worksheet(
 )
 ```
 
-1.  A list keeps the rows holding one of its values, matched the way Excel
+1.  A list (or any sequence, such as a tuple) keeps the rows holding one of its values, matched the way Excel
     matches them: ignoring case and surrounding spaces. `None` (or NaN,
     `pd.NA`, `pd.NaT`) in the list keeps blank cells.
 2.  A condition: `criteria` and `value`.
 3.  Excel allows one more condition per column, under `and` or `or`.
 
 Filters on several columns all apply. Criteria are `==`, `!=`, `>`, `>=`,
-`<`, `<=`, `begins_with`, `does_not_begin_with`, `ends_with`,
+`<`, `<=` (or the word forms `equal_to`, `greater_than_or_equal_to` and so
+on), `begins_with`, `does_not_begin_with`, `ends_with`,
 `does_not_end_with`, `contains` and `does_not_contain`. Only strings and
 numbers can be filter values.
 

@@ -96,6 +96,8 @@ For `write_worksheets`, `columns` is keyed by sheet name; see
       `formula_columns` follow them, so a `{row}` formula's column letters
       count from the selection.
     - A column whose type cannot be written is only refused if it is selected.
+    - Empty records with `columns` still write that header row, so a table,
+      totals row or autofilter behaves as it does for an empty DataFrame.
 
 ## Generator streaming
 

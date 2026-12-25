@@ -117,9 +117,11 @@ take that one sheet out of constant-memory mode and buffer it in memory:
 | [`table=...`](guide/tables.md#excel-tables) | Excel stores the header and totals cells as part of the table, whose size is known only at the end |
 | [`autofilter={...}`](guide/autofilter.md#filtering-rows) with filter conditions | deciding which rows to hide needs every row's values |
 | [`cells={...}`](guide/formatting.md#single-cells) below the header row | the cell is written after the data |
+| [`autofit=True`](guide/formatting.md#column-widths) | each column is sized from its widest value, so every row has to be seen |
 
-Other sheets in the same workbook stay in constant-memory mode. Under
-constant-memory mode `autofit=True` sizing is approximate.
+Other sheets in the same workbook stay in constant-memory mode. `autofit` is
+workbook-wide, so it buffers every sheet: for a very large export, set
+`column_widths` instead.
 
 ## String deduplication
 

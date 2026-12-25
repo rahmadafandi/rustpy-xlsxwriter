@@ -35,6 +35,10 @@ FastExcel(buf, output_format="csv").sheet("Sheet1", rows).save()
 csv_bytes = buf.getvalue()
 ```
 
+A file object with a `.name`, such as one from `open("out.csv", "wb")`,
+takes its format from that name. A file opened in text mode (`"w"`) raises
+`TypeError`: open it with `"wb"`.
+
 For a delimiter other than `,` or tab, call `write_csv` directly.
 
 ??? note "Quoting and delimiter rules"
@@ -103,7 +107,18 @@ FastExcel("styled.csv").format(float_format="0.00").sheet("S", rows).save()
 # UserWarning: CSV/TSV output ignores Excel-only options: float_format. ...
 ```
 
-The data is still written correctly; only the styling is gone.
+The data is still written correctly; only the styling is gone. The reverse
+warns too: `header=False`, `bom=True` or `sanitize_formulas=True` on an xlsx
+target is ignored, and the builder says so.
+
+??? note "Numbers, dates and empty column lists"
+
+    - A float32 column is written with its short text, `0.1` rather than
+      `0.10000000149011612`.
+    - An Arrow `date64` value that falls on a whole day is written as a date.
+    - `columns=[]`, or data that has no columns, raises `ValueError`, since
+      there would be nothing to write. An empty list of records still writes
+      an empty file.
 
 ## Large files
 

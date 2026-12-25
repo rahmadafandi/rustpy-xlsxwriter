@@ -240,11 +240,11 @@ class FastExcel:
                 the file. The cell data is stored in plaintext and the
                 protection is trivially removed; do not rely on it to keep
                 data confidential.
-            autofit: Automatically adjust column widths (default ``False``).
-                Under constant-memory mode (the default for every Excel sheet,
-                unless ``sheet(..., dedupe_strings=True)`` opts out) autofit
-                sizing is approximate. Excel's own default widths are used
-                when this is off.
+            autofit: Size each column to its widest value (default ``False``).
+                Every row has to be seen, so each sheet is buffered in memory
+                instead of written in constant-memory mode; for a very large
+                export, set ``column_widths`` instead. Excel's own default
+                widths are used when this is off.
             sanitize_formulas: CSV/TSV only. When ``True``, string fields that
                 begin with ``= + - @``, a tab or a carriage return are
                 prefixed with a single quote so

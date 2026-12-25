@@ -268,10 +268,10 @@ def write_worksheet(
         float_format: Excel number format for floats (e.g. ``"0.00"``).
         index_columns: Column names that should be rendered **bold**. A name
             no column has warns and is skipped.
-        autofit: Automatically adjust column widths (default ``False``).
-            Under constant-memory mode (the default, unless
-            ``dedupe_strings`` or a buffered option opts out) the sizing is
-            approximate.
+        autofit: Size each column to its widest value (default ``False``).
+            Every row has to be seen, so the sheet is buffered in memory
+            instead of written in constant-memory mode; for a very large
+            export, set ``column_widths`` instead.
         column_width: Uniform width applied to every column. A width above
             255, Excel's maximum, is written as 255; so is one in ``column_widths``.
         column_widths: Per-column width — a dict keyed by header name
@@ -701,7 +701,9 @@ def write_worksheets(
         float_format: Excel number format for floats (e.g. ``"0.00"``).
         index_columns: Column names that should be rendered **bold**. A name
             that no sheet has warns and is skipped.
-        autofit: Automatically adjust column widths (default ``False``).
+        autofit: Size each column to its widest value (default ``False``). Every
+            sheet is then buffered in memory instead of written in
+            constant-memory mode.
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
         column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
         dedupe_strings: Per-sheet shared-string deduplication — dict keyed by
