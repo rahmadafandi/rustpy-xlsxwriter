@@ -196,27 +196,13 @@ pub fn select_data_columns(
     ))
 }
 
-/// `true` when `obj` is a pandas object or a subclass of one.
-fn is_pandas(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
-    for cls in obj.get_type().mro().iter() {
-        let module = cls.getattr(pyo3::intern!(obj.py(), "__module__"))?;
-        if module
-            .extract::<&str>()
-            .is_ok_and(|m| m.starts_with("pandas"))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// The index columns pandas listed in the schema's `pandas` metadata. A
 /// `RangeIndex` is listed as a dict and is not a column, so only names count.
 fn pandas_index_columns(source: &Bound<'_, PyAny>, schema: &Schema) -> PyResult<Vec<String>> {
     let Some(meta) = schema.metadata().get("pandas") else {
         return Ok(Vec::new());
     };
-    if !is_pandas(source)? {
+    if !crate::dataframe::is_pandas_frame(source)? {
         return Ok(Vec::new());
     }
     let py = source.py();
