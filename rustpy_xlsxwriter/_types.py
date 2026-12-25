@@ -20,26 +20,36 @@ from __future__ import annotations
 
 import datetime
 import os
-from typing import List, Mapping, Protocol, Sequence, Tuple, TypedDict, Union
+from typing import Any, Mapping, Optional, Protocol, Sequence, Tuple, TypedDict, Union
 
 # At runtime too, so ``typing.get_type_hints`` resolves the rules that name them.
 from .rustpy_xlsxwriter import Format, RichText
 
 __all__ = [
+    "BinaryWriter",
     "Button",
+    "Buttons",
     "CellSpec",
+    "Cells",
     "Chart",
     "ChartBase",
     "ChartErrorBars",
     "ChartSeries",
     "ChartTrendline",
+    "Charts",
     "Chartsheet",
+    "ConditionalFormats",
     "ConditionalRule",
     "DataValidation",
+    "DataValidations",
     "DocProperties",
+    "FilterRule",
+    "FilterSpec",
     "Image",
+    "Images",
     "Margins",
     "Note",
+    "Notes",
     "Outline",
     "OutlineColumnGroup",
     "OutlineRowGroup",
@@ -47,9 +57,10 @@ __all__ = [
     "Protection",
     "SheetView",
     "Sparkline",
-    "FilterRule",
+    "Sparklines",
     "TableOptions",
     "Textbox",
+    "Textboxes",
 ]
 
 
@@ -130,10 +141,10 @@ class PageSetup(TypedDict, total=False):
     landscape: bool
     paper_size: int
     margins: Margins
-    print_area: Tuple[int, int, int, int]
-    repeat_rows: Union[int, Tuple[int, int]]
-    repeat_columns: Union[int, Tuple[int, int]]
-    fit_to_pages: Tuple[int, int]
+    print_area: Sequence[int]
+    repeat_rows: Union[int, Sequence[int]]
+    repeat_columns: Union[int, Sequence[int]]
+    fit_to_pages: Sequence[int]
     scale: int
     center_horizontally: bool
     center_vertically: bool
@@ -174,8 +185,8 @@ OutlineColumnGroup = TypedDict(
 class Outline(TypedDict, total=False):
     """Collapsible row and column groups, passed as ``outline``."""
 
-    rows: List[OutlineRowGroup]
-    columns: List[OutlineColumnGroup]
+    rows: Sequence[OutlineRowGroup]
+    columns: Sequence[OutlineColumnGroup]
     symbols_above: bool
     symbols_to_left: bool
 
@@ -263,7 +274,7 @@ class ChartSeries(TypedDict, total=False):
     values: str
     name: str
     color: str
-    point_colors: List[str]
+    point_colors: Sequence[str]
     trendline: Union[str, ChartTrendline]
     error_bars: Union[str, ChartErrorBars]
     secondary_axis: bool
@@ -350,7 +361,7 @@ class DataValidation(TypedDict, total=False):
     value: float
     min: float
     max: float
-    values: List[str]
+    values: Sequence[str]
     formula: str
     input_title: str
     input_message: str
@@ -410,13 +421,13 @@ class CellSpec(TypedDict, total=False):
 Notes = Mapping[str, Union[str, Note]]
 """Notes keyed by column name."""
 
-Images = List[Image]
+Images = Sequence[Image]
 """Images anchored to a cell."""
 
-Textboxes = List[Textbox]
+Textboxes = Sequence[Textbox]
 """Textboxes floating above the grid."""
 
-Buttons = List[Button]
+Buttons = Sequence[Button]
 """Buttons that run a macro."""
 
 Cells = Mapping[
@@ -436,7 +447,7 @@ Cells = Mapping[
 ]
 """Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
 
-Charts = List[Chart]
+Charts = Sequence[Chart]
 """Charts anchored to a cell."""
 
 Sparklines = Mapping[str, Sparkline]
@@ -447,3 +458,20 @@ DataValidations = Mapping[str, DataValidation]
 
 ConditionalFormats = Mapping[str, Union[ConditionalRule, Sequence[ConditionalRule]]]
 """Conditional formats keyed by column name."""
+
+# Not in ``__all__``: the stub re-exports these with the other aliases it owns.
+
+MergeRange = Union[
+    Tuple[int, int, int, int, Any],
+    Tuple[int, int, int, int, Any, Optional[Format]],
+]
+"""One merged cell range: ``(first_row, first_col, last_row, last_col, value)``,
+optionally followed by a [`Format`][rustpy_xlsxwriter.Format]."""
+
+UrlColumns = Union[Sequence[str], Mapping[str, str]]
+"""Link columns — a list of column names, or ``{url column: display-text column}``.
+A bare ``str`` is refused at runtime: wrap a single column name in a list."""
+
+IgnoreErrors = Union[Sequence[str], Mapping[str, str]]
+"""Error indicators to suppress, by column. A bare ``str`` is refused at runtime:
+wrap a single column name in a list."""

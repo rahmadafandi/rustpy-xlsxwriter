@@ -113,6 +113,7 @@ def arrow_ready(frame: Any) -> Any:
 
 def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
     import polars as pl
+    from polars.exceptions import PanicException
 
     if positions is None:
         positions = [
@@ -130,9 +131,10 @@ def _polars(frame: Any, positions: Optional[List[int]]) -> Any:
             columns.append(
                 frame.to_series(i).alias("_").dt.replace_time_zone(None).alias(frame.columns[i])
             )
-        except (KeyboardInterrupt, SystemExit):
+        except MemoryError:
             raise
-        except BaseException as exc:  # polars aborts with a PanicException on some values
+        # polars aborts with a PanicException, a BaseException, on some values.
+        except (Exception, PanicException) as exc:
             raise ValueError(
                 f"column '{frame.columns[i]}' holds a datetime whose local time cannot be "
                 f"worked out: {exc}"
@@ -344,6 +346,7 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
     if frame_kind(frame) == "pandas" or not hasattr(frame, "get_column"):
         return
     import polars as pl
+    from polars.exceptions import PanicException
 
     names, dtypes = frame.columns, frame.dtypes
     for i in positions:
@@ -362,9 +365,9 @@ def refuse_polars_far_years(frame: Any, positions: List[int]) -> None:
                 y.null_count() > nulls or (y.min() is not None and (y.min() < 1 or y.max() > 9999))
                 for y in years
             )
-        except (KeyboardInterrupt, SystemExit):
+        except MemoryError:
             raise
-        except BaseException:
+        except (Exception, PanicException):
             far = True
         if far:
             raise ValueError(

@@ -61,13 +61,6 @@ ColumnWidths = Union[Mapping[str, float], Sequence[Optional[float]]]
 ColumnFormats = Union[Mapping[str, "Format"], Sequence[Optional["Format"]]]
 """Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""
 
-MergeRange = Union[
-    Tuple[int, int, int, int, Any],
-    Tuple[int, int, int, int, Any, Optional["Format"]],
-]
-"""One merged cell range: ``(first_row, first_col, last_row, last_col, value)``,
-optionally followed by a [`Format`][rustpy_xlsxwriter.Format]."""
-
 # The dict-shaped options have their keys spelled out in ``_types``, so a
 # checker catches a misspelled one instead of leaving it to ``save()``.
 from ._types import Button as Button
@@ -88,9 +81,11 @@ from ._types import DataValidations as DataValidations
 from ._types import DocProperties as DocProperties
 from ._types import FilterRule as FilterRule
 from ._types import FilterSpec as FilterSpec
+from ._types import IgnoreErrors as IgnoreErrors
 from ._types import Image as Image
 from ._types import Images as Images
 from ._types import Margins as Margins
+from ._types import MergeRange as MergeRange
 from ._types import Note as Note
 from ._types import Notes as Notes
 from ._types import Outline as Outline
@@ -104,12 +99,7 @@ from ._types import Sparklines as Sparklines
 from ._types import TableOptions as TableOptions
 from ._types import Textbox as Textbox
 from ._types import Textboxes as Textboxes
-
-IgnoreErrors = Union[List[str], Mapping[str, str]]
-"""Error indicators to suppress, by column."""
-
-UrlColumns = Union[List[str], Mapping[str, str]]
-"""Link columns — a list of column names, or ``{url column: display-text column}``."""
+from ._types import UrlColumns as UrlColumns
 
 SheetData = Union[Records, DataFrame]
 """Data accepted per sheet – either `Records` or a `DataFrame`."""
