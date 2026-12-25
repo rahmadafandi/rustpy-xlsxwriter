@@ -55,3 +55,23 @@ def test_a_record_that_is_not_a_dict_names_its_index(tmp_path):
 def test_a_record_key_that_is_not_a_str_names_its_index(tmp_path):
     with pytest.raises(TypeError, match="record 1: keys must be strings, not 1"):
         write_worksheet([{"a": 1}, {1: 2}], str(tmp_path / "b.xlsx"))
+
+
+def test_an_xlsm_target_without_a_vba_project_is_refused(tmp_path):
+    from rustpy_xlsxwriter import write_worksheets
+
+    target = tmp_path / "out.xlsm"
+    with pytest.raises(ValueError, match=r"ends in \.xlsm.*no vba_project"):
+        write_worksheet(ROWS, str(target))
+    with pytest.raises(ValueError, match=r"ends in \.xlsm.*no vba_project"):
+        write_worksheets([("S", ROWS)], target)
+    assert not target.exists()
+
+
+def test_empty_columns_is_refused(tmp_path):
+    from rustpy_xlsxwriter import write_worksheets
+
+    with pytest.raises(ValueError, match="^columns: the list is empty"):
+        write_worksheet(ROWS, str(tmp_path / "b.xlsx"), columns=[])
+    with pytest.raises(ValueError, match="^columns on sheet 'S': the list is empty"):
+        write_worksheets([("S", ROWS)], str(tmp_path / "b.xlsx"), columns={"S": []})
