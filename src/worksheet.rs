@@ -1373,8 +1373,11 @@ pub fn write_worksheets(
         )?;
 
         // Tables and filter criteria need the buffered writer; see
-        // `SheetLayout::needs_buffered_rows`.
-        let worksheet = if dedupe || layout.needs_buffered_rows() {
+        // `SheetLayout::needs_buffered_rows`. So does autofit: in
+        // constant-memory mode the crate sizes columns from the last row only.
+        // ponytail: autofit buffers the whole sheet; track per-column widths
+        // in the cell writers if memory on huge autofit sheets matters.
+        let worksheet = if dedupe || autofit || layout.needs_buffered_rows() {
             workbook.add_worksheet()
         } else {
             workbook
@@ -1583,9 +1586,9 @@ pub fn write_worksheet(
     crate::workbook_io::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
-    // Tables and filter criteria need the buffered writer; see
-    // `SheetLayout::needs_buffered_rows`.
-    let worksheet = if dedupe_strings || layout.needs_buffered_rows() {
+    // Tables, filter criteria and autofit need the buffered writer; see the
+    // multi-sheet writer above.
+    let worksheet = if dedupe_strings || autofit || layout.needs_buffered_rows() {
         workbook.add_worksheet()
     } else {
         workbook
