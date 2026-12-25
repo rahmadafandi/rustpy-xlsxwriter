@@ -10,6 +10,7 @@ import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -20,10 +21,6 @@ def _write(tmp_path, **kwargs):
     path = tmp_path / "v.xlsx"
     write_worksheet(ROWS, str(path), **kwargs)
     return path
-
-
-def _xml(path):
-    return zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
 
 
 # --- sheet_view -------------------------------------------------------------
@@ -131,7 +128,7 @@ def test_zoom_outside_excels_range_raises(tmp_path, zoom):
 
 def _ignored(path):
     """``(sqref, attribute)`` for every ignoredError entry."""
-    return re.findall(r'<ignoredError sqref="([^"]+)" (\w+)="1"', _xml(path))
+    return re.findall(r'<ignoredError sqref="([^"]+)" (\w+)="1"', sheet_xml(path))
 
 
 def test_list_form_means_number_stored_as_text(tmp_path):
@@ -168,13 +165,13 @@ def test_several_columns_share_one_entry(tmp_path):
 def test_no_data_rows_writes_nothing(tmp_path):
     path = tmp_path / "e.xlsx"
     write_worksheet([], str(path), ignore_errors=["sku"])
-    assert "ignoredError" not in _xml(path)
+    assert "ignoredError" not in sheet_xml(path)
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
     with pytest.warns(UserWarning, match="ignore_errors on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, ignore_errors=["nope"])
-    assert "ignoredError" not in _xml(path)
+    assert "ignoredError" not in sheet_xml(path)
 
 
 def test_unknown_error_name_raises(tmp_path):

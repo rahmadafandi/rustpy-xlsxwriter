@@ -5,14 +5,11 @@ import warnings
 import zipfile
 
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import write_worksheet, write_worksheets
 
 ROWS = [{"a": 1, "b": 2}, {"a": 3, "b": 4}]
-
-
-def _xml(path, part="xl/worksheets/sheet1.xml"):
-    return zipfile.ZipFile(path).read(part).decode()
 
 
 # --- placeholders ------------------------------------------------------------
@@ -21,13 +18,13 @@ def _xml(path, part="xl/worksheets/sheet1.xml"):
 def test_placeholder_inside_string_literal_is_left_alone(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), formula_columns={"c": '=IF(A{row}>0,"{row}","")'})
-    assert re.findall(r"<f>[^<]*</f>", _xml(p))[0] == '<f>IF(A2&gt;0,"{row}","")</f>'
+    assert re.findall(r"<f>[^<]*</f>", sheet_xml(p))[0] == '<f>IF(A2&gt;0,"{row}","")</f>'
 
 
 def test_last_inside_string_literal_is_not_refused(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), formula_columns={"c": '=A{row}&"{last}"'})
-    assert '<f>A2&amp;"{last}"</f>' in _xml(p)
+    assert '<f>A2&amp;"{last}"</f>' in sheet_xml(p)
 
 
 @pytest.mark.parametrize(
@@ -51,7 +48,7 @@ def test_cf_and_dv_formulas_keep_literal_placeholders(tmp_path):
         conditional_formats={"a": {"type": "formula", "value": '=$A{row}="{row}"'}},
         data_validations={"b": {"type": "custom", "formula": '=B{row}<>"{first}"'}},
     )
-    xml = _xml(p)
+    xml = sheet_xml(p)
     assert '<formula>$A2="{row}"</formula>' in xml
     assert '<formula1>B2&lt;&gt;"{first}"</formula1>' in xml
 
@@ -59,7 +56,7 @@ def test_cf_and_dv_formulas_keep_literal_placeholders(tmp_path):
 def test_totals_formula_keeps_literal_placeholders(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), totals_row={"a": '=SUM({col}{first}:{col}{last})&"{col}"'})
-    assert '<f>SUM(A2:A3)&amp;"{col}"</f>' in _xml(p)
+    assert '<f>SUM(A2:A3)&amp;"{col}"</f>' in sheet_xml(p)
 
 
 def test_icon_set_formula_thresholds_fill_row_placeholders(tmp_path):
@@ -76,7 +73,7 @@ def test_icon_set_formula_thresholds_fill_row_placeholders(tmp_path):
             }
         },
     )
-    vals = re.findall(r'<cfvo type="formula" val="([^"]*)"', _xml(p))
+    vals = re.findall(r'<cfvo type="formula" val="([^"]*)"', sheet_xml(p))
     assert vals == ["$B2", "$B2+1"]
 
 
@@ -148,7 +145,7 @@ def test_row_layout_refuses_bool(tmp_path, kw, message):
 def test_merge_ranges_accepts_a_tuple_of_lists(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), header_row=2, merge_ranges=([0, 0, 0, 1, "x"],))
-    assert '<mergeCell ref="A1:B1"/>' in _xml(p)
+    assert '<mergeCell ref="A1:B1"/>' in sheet_xml(p)
 
 
 # --- defined names -----------------------------------------------------------
@@ -170,7 +167,7 @@ def test_defined_names_are_checked(tmp_path, names, message):
 def test_defined_name_scoped_to_a_quoted_sheet(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), sheet_name="It's", defined_names={"'It''s'!x": "=A1"})
-    assert 'localSheetId="0">' in _xml(p, "xl/workbook.xml")
+    assert 'localSheetId="0">' in sheet_xml(p, "xl/workbook.xml")
 
 
 # --- per-sheet warnings ------------------------------------------------------
@@ -224,7 +221,7 @@ def test_header_picture_code_is_refused(tmp_path, text):
 def test_escaped_ampersand_before_g_is_text(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), page_setup={"header": "&LR&&G"})
-    assert "R&amp;&amp;G" in _xml(p)
+    assert "R&amp;&amp;G" in sheet_xml(p)
 
 
 def test_first_page_number_zero_is_refused(tmp_path):
@@ -239,10 +236,10 @@ def test_page_setup_accepts_lists(tmp_path):
         str(p),
         page_setup={"print_area": [0, 0, 5, 1], "repeat_rows": [0, 1], "repeat_columns": [0, 1]},
     )
-    wb = _xml(p, "xl/workbook.xml")
+    wb = sheet_xml(p, "xl/workbook.xml")
     assert "Sheet1!$A$1:$B$6" in wb and "Sheet1!$1:$2" in wb and "Sheet1!$A:$B" in wb
     write_worksheet(ROWS, str(p), page_setup={"fit_to_pages": [1, 0]})
-    assert '<pageSetup fitToHeight="0"' in _xml(p)
+    assert '<pageSetup fitToHeight="0"' in sheet_xml(p)
 
 
 # --- charts ------------------------------------------------------------------

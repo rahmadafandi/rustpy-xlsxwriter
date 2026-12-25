@@ -11,14 +11,13 @@ string, so before these tests no real `datetime.time` had reached the writer.
 """
 
 import datetime as dt
-import io
-import zipfile
 from datetime import timedelta, timezone
 
 import openpyxl
 import pytest
+from conftest import csv_lines, sheet_xml
 
-from rustpy_xlsxwriter import Format, write_csv, write_worksheet
+from rustpy_xlsxwriter import Format, write_worksheet
 
 UTC_NOON = dt.datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 JKT_NOON = dt.datetime(2026, 1, 1, 12, tzinfo=timezone(timedelta(hours=7)))
@@ -26,12 +25,6 @@ HALF_SECOND = dt.datetime(2026, 1, 1, 12, 0, 0, 500000)
 BEFORE_EPOCH = dt.datetime(1969, 12, 31, 23, 59, 59, 250000)
 T1 = dt.time(13, 30)
 T2 = dt.time(1, 2, 3, 500000)
-
-
-def _csv(data, **kwargs):
-    buf = io.BytesIO()
-    write_csv(data, buf, **kwargs)
-    return buf.getvalue().decode().splitlines()
 
 
 def _cells(tmp_path, data, **kwargs):
@@ -44,8 +37,7 @@ def _cells(tmp_path, data, **kwargs):
 def _sheet_xml(tmp_path, data, **kwargs):
     path = tmp_path / "raw.xlsx"
     write_worksheet(data, str(path), **kwargs)
-    with zipfile.ZipFile(path) as z:
-        return z.read("xl/worksheets/sheet1.xml").decode()
+    return sheet_xml(path)
 
 
 # --- B1: timezone offsets ------------------------------------------------
@@ -69,26 +61,26 @@ def _sheet_xml(tmp_path, data, **kwargs):
     ids=["utc", "plus-seven", "minus-half-hour", "offset-seconds", "naive"],
 )
 def test_csv_writes_the_offset_of_an_aware_datetime(value, text):
-    assert _csv([{"t": value}]) == ["t", text]
+    assert csv_lines([{"t": value}]) == ["t", text]
 
 
 def test_csv_offset_matches_isoformat_and_round_trips():
     for value in (UTC_NOON, JKT_NOON):
-        (line,) = _csv([{"t": value}], header=False)
+        (line,) = csv_lines([{"t": value}], header=False)
         assert line == value.isoformat()
         assert dt.datetime.fromisoformat(line) == value
 
 
 def test_csv_keeps_two_instants_apart():
     """The reported case: seven hours apart, collapsed into one value."""
-    lines = _csv([{"t": UTC_NOON}, {"t": JKT_NOON}], header=False)
+    lines = csv_lines([{"t": UTC_NOON}, {"t": JKT_NOON}], header=False)
     assert len(set(lines)) == 2
     assert [dt.datetime.fromisoformat(x) for x in lines] == [UTC_NOON, JKT_NOON]
 
 
 def test_csv_aware_time_carries_its_offset():
     t = dt.time(9, 15, tzinfo=timezone(timedelta(hours=2)))
-    assert _csv([{"t": t}]) == ["t", "09:15:00+02:00"]
+    assert csv_lines([{"t": t}]) == ["t", "09:15:00+02:00"]
 
 
 def test_excel_keeps_the_wall_clock_of_an_aware_datetime(tmp_path):
@@ -116,7 +108,7 @@ def test_csv_writes_an_aware_arrow_column_as_a_utc_instant(lib):
     """Arrow stores an aware column as UTC instants plus a zone name. Without
     a timezone database the zone's local time is not known, so the column is
     written in UTC and labelled as such, which names the same instant."""
-    (line,) = _csv(_aware_frames()[lib], header=False)
+    (line,) = csv_lines(_aware_frames()[lib], header=False)
     assert line == "2026-01-01T12:00:00+00:00"
     assert dt.datetime.fromisoformat(line) == UTC_NOON
 
@@ -133,7 +125,7 @@ def test_excel_writes_an_aware_arrow_column_as_local_wall_clock(tmp_path, lib):
 
 
 def test_csv_keeps_microseconds():
-    assert _csv([{"t": HALF_SECOND}, {"t": dt.datetime(2026, 1, 1, 0, 0, 0, 7)}]) == [
+    assert csv_lines([{"t": HALF_SECOND}, {"t": dt.datetime(2026, 1, 1, 0, 0, 0, 7)}]) == [
         "t",
         "2026-01-01T12:00:00.500000",
         "2026-01-01T00:00:00.000007",
@@ -163,7 +155,7 @@ def test_excel_accepts_seconds_past_the_millisecond_limit(tmp_path):
 def test_arrow_timestamp_keeps_its_fraction(tmp_path, unit):
     pl = pytest.importorskip("polars")
     df = pl.DataFrame({"t": [HALF_SECOND]}, schema={"t": pl.Datetime(unit)})
-    assert _csv(df) == ["t", "2026-01-01T12:00:00.500000"]
+    assert csv_lines(df) == ["t", "2026-01-01T12:00:00.500000"]
     assert _cells(tmp_path, df)[0][0].value == HALF_SECOND
 
 
@@ -171,7 +163,7 @@ def test_arrow_nanoseconds_reach_csv():
     pd = pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
     df = pd.DataFrame({"t": [pd.Timestamp("2026-01-01 12:00:00.000000001")]})
-    assert _csv(df) == ["t", "2026-01-01T12:00:00.000000001"]
+    assert csv_lines(df) == ["t", "2026-01-01T12:00:00.000000001"]
 
 
 def test_arrow_timestamp_before_1970(tmp_path):
@@ -179,7 +171,7 @@ def test_arrow_timestamp_before_1970(tmp_path):
     side of it: 1969-12-31T23:59:59.25 came out as 1970-01-01T00:00:00."""
     pl = pytest.importorskip("polars")
     df = pl.DataFrame({"t": [BEFORE_EPOCH, dt.datetime(1950, 6, 1, 8, 30)]})
-    assert _csv(df) == ["t", "1969-12-31T23:59:59.250000", "1950-06-01T08:30:00"]
+    assert csv_lines(df) == ["t", "1969-12-31T23:59:59.250000", "1950-06-01T08:30:00"]
     assert [r[0].value for r in _cells(tmp_path, df)] == [
         BEFORE_EPOCH,
         dt.datetime(1950, 6, 1, 8, 30),
@@ -191,7 +183,7 @@ def test_date64_before_1970():
     pd = pytest.importorskip("pandas")
     table = pa.table({"d": pa.array([-1], type=pa.date64())})
     df = table.to_pandas(types_mapper=pd.ArrowDtype)
-    assert _csv(df) == ["d", "1969-12-31T23:59:59.999000"]
+    assert csv_lines(df) == ["d", "1969-12-31T23:59:59.999000"]
 
 
 # --- B3: datetime.time ---------------------------------------------------
@@ -210,7 +202,7 @@ def test_excel_time_is_not_inline_text(tmp_path):
 
 
 def test_csv_writes_time_as_iso():
-    assert _csv([{"t": T1}, {"t": T2}]) == ["t", "13:30:00", "01:02:03.500000"]
+    assert csv_lines([{"t": T1}, {"t": T2}]) == ["t", "13:30:00", "01:02:03.500000"]
 
 
 def test_time_column_with_a_leading_none(tmp_path):
@@ -223,7 +215,7 @@ def test_time_column_with_a_leading_none(tmp_path):
 def test_cached_time_column_still_catches_other_types(tmp_path):
     rows = _cells(tmp_path, [{"t": T1}, {"t": "late"}, {"t": T2}])
     assert [r[0].value for r in rows] == [T1, "late", T2]
-    assert _csv([{"t": T1}, {"t": "late"}]) == ["t", "13:30:00", "late"]
+    assert csv_lines([{"t": T1}, {"t": "late"}]) == ["t", "13:30:00", "late"]
 
 
 def test_time_next_to_datetime_and_date(tmp_path):
@@ -290,13 +282,13 @@ def test_records_date_before_1900_still_raises(tmp_path):
 
 def test_csv_still_writes_dates_before_1900():
     pl = pytest.importorskip("polars")
-    assert _csv(pl.DataFrame({"born": [dt.date(1850, 3, 4)]})) == ["born", "1850-03-04"]
+    assert csv_lines(pl.DataFrame({"born": [dt.date(1850, 3, 4)]})) == ["born", "1850-03-04"]
 
 
 def test_date64_of_a_whole_day_is_a_date():
     pa = pytest.importorskip("pyarrow")
     table = pa.table({"d": pa.array([dt.date(2026, 1, 2), dt.date(1, 1, 1), None], pa.date64())})
-    assert _csv(table) == ["d", "2026-01-02", "0001-01-01", '""']
+    assert csv_lines(table) == ["d", "2026-01-02", "0001-01-01", '""']
 
 
 def test_pandas_fallback_keeps_nanoseconds():
@@ -308,6 +300,6 @@ def test_pandas_fallback_keeps_nanoseconds():
             raise RuntimeError("forced fallback")
 
     expected = ["a", "2026-01-02T03:04:05.123456789", "2026-01-02T03:04:05.000000001"]
-    assert _csv(pd.DataFrame({"a": times})) == expected
-    assert _csv(NoArrow({"a": times})) == expected
-    assert _csv([{"a": t} for t in times]) == expected
+    assert csv_lines(pd.DataFrame({"a": times})) == expected
+    assert csv_lines(NoArrow({"a": times})) == expected
+    assert csv_lines([{"a": t} for t in times]) == expected

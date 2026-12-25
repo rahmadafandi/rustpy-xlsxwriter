@@ -8,10 +8,10 @@ the style and the stripes.
 
 import io
 import warnings
-import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -35,11 +35,6 @@ def _only_table(book, sheet="Data"):
     return next(iter(tables.values()))
 
 
-def _sheet_xml(buf):
-    buf.seek(0)
-    return zipfile.ZipFile(buf).read("xl/worksheets/sheet1.xml").decode()
-
-
 def test_table_true_covers_the_header_and_data():
     book, buf = _book(table=True)
     table = _only_table(book)
@@ -49,7 +44,7 @@ def test_table_true_covers_the_header_and_data():
     assert table.tableStyleInfo.showRowStripes
     assert table.autoFilter is not None
     # The table carries its own filter; a sheet-level one would overlap it.
-    assert "<autoFilter" not in _sheet_xml(buf)
+    assert "<autoFilter" not in sheet_xml(buf)
     sheet = book["Data"]
     assert [c.value for c in sheet[1]] == ["region", "amount", "units"]
     assert sheet["B4"].value == 30.0
