@@ -706,6 +706,6 @@ def test_a_wildcard_or_padded_condition_value_is_refused(value):
 
 
 def test_a_wildcard_under_greater_than_is_kept():
-    write_worksheet(
-        [{"a": "abc"}], io.BytesIO(), autofilter={"a": {"criteria": ">", "value": "a*"}}
-    )
+    buf = io.BytesIO()
+    write_worksheet([{"a": "abc"}], buf, autofilter={"a": {"criteria": ">", "value": "a*"}})
+    assert '<customFilter operator="greaterThan" val="a*"/>' in sheet_xml(buf)

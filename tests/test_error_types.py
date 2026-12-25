@@ -92,7 +92,7 @@ def test_a_string_past_excels_limit_is_a_value_error_naming_the_cell(data, where
 
 def test_excel_errors_are_not_os_errors(tmp_path):
     """The class is what changed, not the message."""
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(RuntimeError, match="sheet name 'S' has already been used") as caught:
         FastExcel(str(tmp_path / "dup.xlsx")).sheet("S", ROWS).sheet("S", ROWS).save()
     assert not isinstance(caught.value, OSError)
 
