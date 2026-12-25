@@ -155,9 +155,19 @@ pub fn must_propagate(py: Python, e: &PyErr) -> bool {
         || e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py)
 }
 
-/// Emit a Python `UserWarning` from Rust.
+/// Emit a Python `UserWarning` from Rust, at the user's line.
+///
+/// The package's `_warn` skips its own frames, so a warning raised while
+/// `FastExcel.save()` runs points at the user's code too, not at the
+/// package's call into Rust.
 pub fn warn_py(py: Python, msg: &str) -> PyResult<()> {
-    py.import("warnings")?.call_method1("warn", (msg,))?;
+    match py
+        .import(pyo3::intern!(py, "rustpy_xlsxwriter"))
+        .and_then(|m| m.getattr(pyo3::intern!(py, "_warn")))
+    {
+        Ok(warn) => warn.call1((msg,))?,
+        Err(_) => py.import("warnings")?.call_method1("warn", (msg,))?,
+    };
     Ok(())
 }
 

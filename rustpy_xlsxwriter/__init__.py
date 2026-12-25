@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os as _os
 import sys as _sys
+import types as _types_mod
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
 from importlib.metadata import PackageMetadata as _PackageMetadata
@@ -83,6 +84,34 @@ from .rustpy_xlsxwriter import (
 )
 
 _PKG = "rustpy-xlsxwriter"
+
+
+_PKG_DIR = _os.path.dirname(_os.path.abspath(__file__)) + _os.sep
+
+
+def _warn(message: str, category: type[Warning] = UserWarning) -> None:
+    """Warn at the first caller outside this package.
+
+    The writers warn from inside it, and from Rust, where no fixed
+    ``stacklevel`` reaches the user's line on every path. Walking the frames
+    leaves the process-wide warning filters alone, so concurrent saves on
+    several threads do not disturb each other, as ``catch_warnings`` would.
+    """
+    frame: _types_mod.FrameType | None = _sys._getframe(1)
+    while frame is not None and frame.f_code.co_filename.startswith(_PKG_DIR):
+        frame = frame.f_back
+    if frame is None:
+        _warnings.warn(message, category, stacklevel=2)
+        return
+    _warnings.warn_explicit(
+        message,
+        category,
+        frame.f_code.co_filename,
+        frame.f_lineno,
+        module=frame.f_globals.get("__name__", "<unknown>"),
+        registry=frame.f_globals.setdefault("__warningregistry__", {}),
+    )
+
 
 __version__ = _version(_PKG)
 
@@ -1000,7 +1029,6 @@ class FastExcel:
         self._save()
 
     def _save(self) -> None:
-        # Called from save() and __exit__, so stacklevel=3 is the user's line.
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
@@ -1029,12 +1057,11 @@ class FastExcel:
             if ignored:
                 # Macros only survive in a macro-enabled workbook.
                 target = "an Excel '.xlsm'" if "vba_project" in ignored else "an Excel '.xlsx'"
-                _warnings.warn(
+                _warn(
                     "CSV/TSV output ignores Excel-only options: "
                     f"{', '.join(ignored)}. "
                     f"The file will contain unformatted values; write to "
-                    f"{target} target if you need them.",
-                    stacklevel=3,
+                    f"{target} target if you need them."
                 )
             # Before the write: one that fails part-way has used up some rows,
             # and has already handed some of them to a buffer.
@@ -1074,10 +1101,9 @@ class FastExcel:
             per_sheet["columns"] = {name: given.get(name, self._columns) for name in names}
         unknown = [key for key in self._freeze_panes if key is not None and key not in names]
         if unknown:
-            _warnings.warn(
+            _warn(
                 f"FastExcel: freeze(sheet=...) names no sheet: {', '.join(map(repr, unknown))}; "
-                "it is ignored.",
-                stacklevel=3,
+                "it is ignored."
             )
         freeze_panes = None
         if self._freeze_panes:
@@ -1089,10 +1115,9 @@ class FastExcel:
             }
         ignored = self._csv_only_options()
         if ignored:
-            _warnings.warn(
+            _warn(
                 f"Excel output ignores CSV-only options: {', '.join(ignored)}. Write to a "
-                "'.csv' or '.tsv' target, or pass output_format, if you need them.",
-                stacklevel=3,
+                "'.csv' or '.tsv' target, or pass output_format, if you need them."
             )
         self._consumed = self._one_shot()
         # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
@@ -1127,20 +1152,18 @@ class FastExcel:
 
     @staticmethod
     def _write(write: Callable[[], None], quiet: Optional[str] = None) -> None:
-        """Run ``write``, re-raising its warnings at the caller of ``save()``.
+        """Run ``write``, dropping the warning ``quiet`` matches, if any.
 
-        The writers warn from inside this module, where the user's own filters
-        and the reported line are of no use. ``quiet`` is a message to drop.
+        The writers already warn at the user's line (see ``_warn``); this only
+        silences the one warning ``output_format`` makes moot. ``catch_warnings``
+        is process-wide, so it is entered only in that rare case.
         """
-        try:
-            with _warnings.catch_warnings(record=True) as caught:
-                if quiet is not None:
-                    _warnings.filterwarnings("ignore", quiet)
-                write()
-        finally:
-            # _write <- _save <- save() or __exit__ <- the user's line.
-            for warning in caught:
-                _warnings.warn(warning.message, stacklevel=4)
+        if quiet is None:
+            write()
+            return
+        with _warnings.catch_warnings():
+            _warnings.filterwarnings("ignore", quiet)
+            write()
 
 
 # ---------------------------------------------------------------------------
