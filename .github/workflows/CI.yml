@@ -357,8 +357,9 @@ jobs:
     needs: [version]
     # Every other job only proves the extension compiles. This one is the only
     # place the tests, the linters and the examples actually run. The tests
-    # run on the oldest and newest supported Python, on Windows and on the
-    # free-threaded build; the rest runs once, on the `lint` leg.
+    # run on the oldest (3.10) and newest (3.15) supported Python, on Windows
+    # and on the newest free-threaded build; the rest runs once, on the
+    # `lint` leg.
     name: test (${{ matrix.python }}${{ matrix.os == 'windows-latest' && ', windows' || '' }})
     strategy:
       fail-fast: false
@@ -367,12 +368,12 @@ jobs:
           - os: ubuntu-latest
             python: '3.10'
           - os: ubuntu-latest
-            python: '3.14'
+            python: '3.15'
             lint: true
           - os: windows-latest
-            python: '3.14'
+            python: '3.15'
           - os: ubuntu-latest
-            python: '3.14t'
+            python: '3.15t'
             freethreaded: true
     runs-on: ${{ matrix.os }}
     steps:
