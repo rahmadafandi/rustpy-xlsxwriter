@@ -16,12 +16,12 @@ import os as _os
 import sys as _sys
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
-from contextlib import nullcontext as _nullcontext
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
     Any,
     BinaryIO,
+    Callable,
     Dict,
     List,
     Optional,
@@ -340,7 +340,7 @@ class FastExcel:
         if exc_type is not None or not self._sheets:
             return
         if not self._save_called:
-            self.save()
+            self._save()
         elif not self._saved:
             # Saving again would append a second workbook to a buffer, and a
             # consumed iterator would come out empty.
@@ -987,6 +987,10 @@ class FastExcel:
                 (compared ignoring case).
             OSError: If there are filesystem errors while writing.
         """
+        self._save()
+
+    def _save(self) -> None:
+        # Called from save() and __exit__, so stacklevel=3 is the user's line.
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
@@ -997,8 +1001,8 @@ class FastExcel:
             )
         if self._wrote_buffer:
             raise RuntimeError(
-                "an earlier save() wrote to this buffer, and saving again would append a second "
-                "copy; build a new FastExcel, or save to a fresh buffer."
+                "an earlier save() may have written to this buffer, and saving again would append "
+                "a second copy; build a new FastExcel, or save to a fresh buffer."
             )
         self._save_called = True
         self._saved = False
@@ -1020,23 +1024,26 @@ class FastExcel:
                     f"{', '.join(ignored)}. "
                     f"The file will contain unformatted values; write to "
                     f"{target} target if you need them.",
-                    stacklevel=2,
+                    stacklevel=3,
                 )
-            # Before the write: one that fails part-way has used up some rows.
+            # Before the write: one that fails part-way has used up some rows,
+            # and has already handed some of them to a buffer.
             self._consumed = self._one_shot()
-            write_csv(
-                data,
-                self._target,
-                delimiter=delimiter,
-                sanitize_formulas=self._sanitize_formulas,
-                bom=self._bom,
-                columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
-                header=self._header,
-                na_rep=self._na_rep,
-                inf_value=self._inf_value,
+            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
+            self._write(
+                lambda: write_csv(
+                    data,
+                    self._target,
+                    delimiter=delimiter,
+                    sanitize_formulas=self._sanitize_formulas,
+                    bom=self._bom,
+                    columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
+                    header=self._header,
+                    na_rep=self._na_rep,
+                    inf_value=self._inf_value,
+                )
             )
             self._saved = True
-            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
             return
 
         # One path for one sheet and for many: ``write_worksheets`` takes the
@@ -1060,7 +1067,7 @@ class FastExcel:
             _warnings.warn(
                 f"FastExcel: freeze(sheet=...) names no sheet: {', '.join(map(repr, unknown))}; "
                 "it is ignored.",
-                stacklevel=2,
+                stacklevel=3,
             )
         freeze_panes = None
         if self._freeze_panes:
@@ -1075,16 +1082,13 @@ class FastExcel:
             _warnings.warn(
                 f"Excel output ignores CSV-only options: {', '.join(ignored)}. Write to a "
                 "'.csv' or '.tsv' target, or pass output_format, if you need them.",
-                stacklevel=2,
+                stacklevel=3,
             )
         self._consumed = self._one_shot()
         # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
         # so the writer's warning about it would only repeat the request.
-        overruled = _detect_format(self._target) != "xlsx"
-        with _warnings.catch_warnings() if overruled else _nullcontext():
-            if overruled:
-                _warnings.filterwarnings("ignore", "write_worksheets: .* always writes an xlsx")
-            write_worksheets(
+        self._write(
+            lambda: write_worksheets(
                 self._sheets,
                 self._target,
                 password=self._password,
@@ -1103,9 +1107,30 @@ class FastExcel:
                 chartsheets=self._chartsheets or None,
                 vba_project=self._vba_project,
                 **per_sheet,
-            )
+            ),
+            quiet="write_worksheets: .* always writes an xlsx"
+            if _detect_format(self._target) != "xlsx"
+            else None,
+        )
         self._saved = True
         self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
+
+    @staticmethod
+    def _write(write: Callable[[], None], quiet: Optional[str] = None) -> None:
+        """Run ``write``, re-raising its warnings at the caller of ``save()``.
+
+        The writers warn from inside this module, where the user's own filters
+        and the reported line are of no use. ``quiet`` is a message to drop.
+        """
+        try:
+            with _warnings.catch_warnings(record=True) as caught:
+                if quiet is not None:
+                    _warnings.filterwarnings("ignore", quiet)
+                write()
+        finally:
+            # _write <- _save <- save() or __exit__ <- the user's line.
+            for warning in caught:
+                _warnings.warn(warning.message, stacklevel=4)
 
 
 # ---------------------------------------------------------------------------
