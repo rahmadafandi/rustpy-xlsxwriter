@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+from operator import attrgetter
 from typing import Any, List, Optional, Tuple
 
 
@@ -292,6 +293,16 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
                 if isinstance(value, (bool, np.bool_)):
                     return i, value, False
             continue
+        # A column of plain dates, or of datetimes all naive or all aware, is
+        # what a date or timestamp field holds; telling it apart in C skips
+        # the walk below.
+        types = set(map(type, column))
+        if kind == "date" and types <= {dt.date, type(None)}:
+            continue
+        if kind in ("naive", "aware") and types == {dt.datetime}:
+            zones = set(map(attrgetter("tzinfo"), column))
+            if (zones == {None}) if kind == "naive" else (None not in zones):
+                continue
         for value in column:
             if value is None or type(value).__name__ in ("NAType", "NaTType"):
                 continue
