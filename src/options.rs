@@ -16,7 +16,7 @@ pub fn value_err(msg: String) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyValueError, _>(msg)
 }
 
-/// Read an optional key, extracted to `T`.
+/// Read an optional numeric key, extracted to `T`; a bool is refused.
 ///
 /// The higher-ranked bounds are what make this generic at all: `extract`
 /// borrows from the `Bound` it is called on, and its error type has to be
@@ -27,6 +27,9 @@ where
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
     match map.get_item(key)? {
+        Some(v) if is_bool(&v) => Err(value_err(format!(
+            "'{key}' has the wrong type: expected a number, not {v}"
+        ))),
         Some(v) => Ok(Some(v.extract::<T>().map_err(|e| {
             let e: PyErr = e.into();
             // A negative or oversized int is a bad value, not an arithmetic
@@ -60,6 +63,12 @@ where
     })
 }
 
+/// A Python or numpy bool, both of which convert to a number without
+/// complaint.
+pub fn is_bool(x: &Bound<'_, PyAny>) -> bool {
+    x.is_instance_of::<PyBool>() || x.extract::<bool>().is_ok()
+}
+
 /// [`extract_as`] for a numeric option: a bool, which Python counts as an
 /// int, is refused, in a pair or list as well as on its own.
 pub fn num_as<'py, T>(v: &Bound<'py, PyAny>, key: &str, what: &str) -> PyResult<T>
@@ -67,7 +76,6 @@ where
     T: for<'a> FromPyObject<'a, 'py>,
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
-    let is_bool = |x: &Bound<'_, PyAny>| x.is_instance_of::<PyBool>();
     let nested = if v.is_instance_of::<PyTuple>() || v.is_instance_of::<PyList>() {
         v.try_iter()?.any(|x| x.is_ok_and(|x| is_bool(&x)))
     } else {

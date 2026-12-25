@@ -40,9 +40,7 @@ def test_braces_in_sheet_names_and_structured_refs_are_text(tmp_path, formula):
 
 def test_double_quote_inside_sheet_name_does_not_hide_placeholder(tmp_path):
     with pytest.raises(ValueError, match=r"unknown placeholder '\{foo\}'"):
-        write_worksheet(
-            ROWS, str(tmp_path / "o.xlsx"), formula_columns={"c": "='a\"b'!A1+{foo}"}
-        )
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), formula_columns={"c": "='a\"b'!A1+{foo}"})
 
 
 def test_cf_and_dv_formulas_keep_literal_placeholders(tmp_path):
@@ -96,3 +94,58 @@ def test_icon_set_formula_threshold_refuses_unknown_placeholder(tmp_path):
                 }
             },
         )
+
+
+# --- a bool is never a number ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"sheet_view": {"zoom": "np"}},
+        {"page_setup": {"scale": "np"}},
+        {"conditional_formats": {"a": {"type": "top", "value": "np"}}},
+        {"data_validations": {"a": {"type": "decimal", "criteria": ">", "value": "np"}}},
+    ],
+)
+def test_numpy_bool_is_not_a_number(tmp_path, kw):
+    np = pytest.importorskip("numpy")
+
+    def swap(d):
+        return {
+            k: (np.True_ if v == "np" else swap(v) if isinstance(v, dict) else v)
+            for k, v in d.items()
+        }
+
+    with pytest.raises(ValueError, match="expected a number"):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), **swap(kw))
+
+
+def test_freeze_panes_refuses_bool(tmp_path):
+    with pytest.raises(ValueError, match=r"freeze_panes\['general'\]: 'row' has the wrong type"):
+        write_worksheets(
+            [("S", ROWS)], str(tmp_path / "o.xlsx"), freeze_panes={"general": {"row": True}}
+        )
+
+
+@pytest.mark.parametrize(
+    ("kw", "message"),
+    [
+        (
+            {"header_row": 3, "merge_ranges": [(0, True, 0, 1, "x")]},
+            "'first_col' has the wrong type",
+        ),
+        ({"row_heights": {True: 20}}, "row_heights: row index must be"),
+        ({"row_heights": {0: True}}, r"row_heights\[0\] must be a number"),
+        ({"row_formats": {False: None}}, "row_formats: row index must be"),
+    ],
+)
+def test_row_layout_refuses_bool(tmp_path, kw, message):
+    with pytest.raises(ValueError, match=message):
+        write_worksheet(ROWS, str(tmp_path / "o.xlsx"), **kw)
+
+
+def test_merge_ranges_accepts_a_tuple_of_lists(tmp_path):
+    p = tmp_path / "o.xlsx"
+    write_worksheet(ROWS, str(p), header_row=2, merge_ranges=([0, 0, 0, 1, "x"],))
+    assert '<mergeCell ref="A1:B1"/>' in _xml(p)
