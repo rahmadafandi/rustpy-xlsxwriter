@@ -35,7 +35,8 @@ row. Numbers, booleans, dates and `None` keep their types in Excel.
 
 - a list of dicts, or any iterable of them, including a generator, which is
   read lazily so a million rows never sit in memory at once;
-- a pandas or polars `DataFrame`, read through Arrow without copying;
+- a pandas or polars `DataFrame`, read through Arrow (numeric columns in
+  place; a pandas `object` column is converted first, which copies it);
 - a pyarrow `Table` or anything exposing the Arrow C stream interface.
 
 A single dict, a `str` or `bytes` raises `TypeError` rather than being read as
@@ -122,9 +123,12 @@ That is how a web handler returns a file without touching the disk. See
       take all of it, as `io.BufferedIOBase` requires.
     - A file opened in text mode (`"w"`), or an `io.StringIO`, raises
       `TypeError` for xlsx and CSV alike: open it with `"wb"`.
-    - A CSV save into a buffer that failed part-way cannot be retried into the
-      same buffer, which already holds part of the file: `save()` raises
-      `RuntimeError`. Build a new `FastExcel`, or save to a fresh buffer.
+    - A second `save()` into the same buffer raises `RuntimeError`, after a
+      successful save as well and for xlsx too, since it would append a second
+      copy. Build a new `FastExcel`, or save to a fresh buffer.
+    - A CSV save into a buffer that failed part-way cannot be retried. A failed
+      xlsx save can, unless the buffer already received bytes, which shows as
+      an `OSError` from the buffer itself.
 
 ## Functions instead of the builder
 
@@ -192,8 +196,8 @@ silently ignored. So does a value of the wrong type, including `True` or
 `page_setup={"scale": True}`: a bool is not a number. That holds for every
 dict option and for `header_row`, `freeze_row`/`freeze_col`, `freeze_panes`,
 `column_width(s)`, `row_heights`, `row_formats` keys, merge coordinates and
-`compression_level`. A positional `column_widths` list and the numeric
-`Format` setters, such as `set_font_size(True)`, raise `TypeError` instead.
+`compression_level`. The numeric `Format` setters, such as
+`set_font_size(True)`, raise `TypeError` instead.
 
 The stubs accept any mapping or sequence for an option. At run time a
 dict-valued option must be a `dict`, and a positional one a `list` or `tuple`.

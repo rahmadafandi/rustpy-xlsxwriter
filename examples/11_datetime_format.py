@@ -18,7 +18,7 @@ records = [
 FastExcel(OUT / "datetime_default.xlsx").sheet("Events", records).save()
 print("output/datetime_default.xlsx (default: yyyy-mm-ddThh:mm:ss)")
 
-# Custom format: dd/mm/yyyy
+# Custom format: dd/mm/yyyy hh:mm
 (
     FastExcel(OUT / "datetime_custom.xlsx")
     .format(datetime_format="dd/mm/yyyy hh:mm")
