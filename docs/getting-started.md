@@ -7,9 +7,10 @@ pip install rustpy-xlsxwriter
 ```
 
 Prebuilt wheels cover CPython 3.10 to 3.15 on Linux (glibc and musl), macOS and
-Windows, the free-threaded 3.14t and 3.15t, and PyPy 3.11 and 3.12 on Linux, so
-no Rust toolchain is needed. pandas, polars and
-pyarrow are optional: install them only if you write DataFrames.
+Windows, and the free-threaded 3.14t and 3.15t, so no Rust toolchain is needed.
+PyPy 3.11 and 3.12 get Linux wheels too, but a PyPy wheel only installs on the
+PyPy release it was built with; a newer PyPy builds from source. pandas, polars
+and pyarrow are optional: install them only if you write DataFrames.
 
 ## Your first file
 

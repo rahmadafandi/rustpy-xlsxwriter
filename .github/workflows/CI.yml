@@ -92,12 +92,9 @@ jobs:
           python-version: 3.x
       - uses: actions/setup-python@v7
         if: ${{ !matrix.platform.cross }}
-        # Every interpreter the smoke test imports the wheels with. PyPy
-        # first, so it does not end up as the default python.
+        # Every interpreter the smoke test imports the wheels with.
         with:
           python-version: |
-            pypy3.11
-            pypy3.12
             3.10
             3.11
             3.12
@@ -120,8 +117,8 @@ jobs:
           paths=()
           for i in $INTERPRETERS; do
             case $i in
-              # Only one PyPy per version is installed, so its name is unambiguous.
-              pypy*) p=$(command -v "$i") || true ;;
+              # Not smoke-tested (see below), so nothing to resolve.
+              pypy*) p=$i ;;
               *)
                 v=${i#python}
                 dir=$PYTHON_ARCH
@@ -192,9 +189,10 @@ jobs:
           read -ra paths <<<"$PYTHONS"
           for k in "${!names[@]}"; do
             v=${names[k]}
-            # The manylinux image builds pp311 with PyPy 7.3 (ABI pp73); the
-            # runner's PyPy 3.11 is 8.x (pp80) and cannot install it.
-            [[ $v == pypy3.11 ]] && continue
+            # A PyPy wheel carries the ABI of the PyPy release in the manylinux
+            # image (pp73, pp80); every PyPy release has its own, and the
+            # runner's newer PyPy cannot install it.
+            [[ $v == pypy* ]] && continue
             "${paths[k]}" -m venv "smoke-$v"
             bin="smoke-$v/bin"
             [[ -d $bin ]] || bin="smoke-$v/Scripts"
