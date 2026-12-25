@@ -962,22 +962,6 @@ fn emit_arrow_cell_csv(
         }};
     }
 
-    macro_rules! emit_float {
-        ($val:expr) => {{
-            let v = $val;
-            if v.is_nan() || v.is_infinite() {
-                // Without a representation the field stays empty, as it always
-                // has — matching the Records path exactly.
-                if let Some(text) = reps.text_for(v) {
-                    crate::csv_text::write_csv_escaped_guarded(output, &text, delim, false);
-                }
-            } else {
-                let mut buf = ryu::Buffer::new();
-                output.extend_from_slice(buf.format(v).as_bytes());
-            }
-        }};
-    }
-
     match col.kind {
         ColKind::Int8 => emit_int!(Int8Type),
         ColKind::Int16 => emit_int!(Int16Type),
@@ -989,10 +973,16 @@ fn emit_arrow_cell_csv(
         ColKind::UInt64 => emit_int!(UInt64Type),
         ColKind::Float16 => {
             let val = column.as_primitive::<Float16Type>().value(i).to_f64();
-            emit_float!(val);
+            crate::csv_text::write_csv_float(output, val, true, delim, reps);
         }
-        ColKind::Float32 => emit_float!(column.as_primitive::<Float32Type>().value(i) as f64),
-        ColKind::Float64 => emit_float!(column.as_primitive::<Float64Type>().value(i)),
+        ColKind::Float32 => {
+            let val = f64::from(column.as_primitive::<Float32Type>().value(i));
+            crate::csv_text::write_csv_float(output, val, true, delim, reps);
+        }
+        ColKind::Float64 => {
+            let val = column.as_primitive::<Float64Type>().value(i);
+            crate::csv_text::write_csv_float(output, val, false, delim, reps);
+        }
         // The exact digits: the scale is in the dtype, so no float comes
         // in between, and `1.10` stays `1.10`.
         ColKind::Decimal32(s) => {

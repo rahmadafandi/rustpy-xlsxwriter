@@ -478,6 +478,10 @@ fn write_csv_rows(
         for (name, &i) in columns.iter().zip(&positions) {
             crate::dataframe::check_dtype(name, &dtypes[i])?;
         }
+        let single: Vec<bool> = positions
+            .iter()
+            .map(|&i| is_single_float(&dtypes[i]))
+            .collect();
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
@@ -533,6 +537,7 @@ fn write_csv_rows(
                     crate::value_cascade::refuse_nested(&item, loc)?;
                     let mut sink = CsvCell::new(output, delim_byte, sanitize_formulas, reps, loc);
                     sink.utc = true;
+                    sink.single = single[i];
                     classify_and_write(&item, &mut sink).map_err(|e| located(e, &item, || loc))?;
                 }
                 end_csv_row(output, row_start, columns.len());
@@ -738,6 +743,18 @@ fn write_csv_via_arrow(
     Ok(())
 }
 
+/// A pandas or numpy float dtype of 32 bits or fewer, or polars `Float32` or
+/// `Float16`.
+fn is_single_float(dtype: &Bound<'_, PyAny>) -> bool {
+    if let (Ok(kind), Ok(size)) = (dtype.getattr("kind"), dtype.getattr("itemsize")) {
+        return kind.extract::<String>().is_ok_and(|k| k == "f")
+            && size.extract::<usize>().is_ok_and(|n| n <= 4);
+    }
+    dtype
+        .str()
+        .is_ok_and(|s| matches!(s.to_str(), Ok("Float32" | "Float16")))
+}
+
 fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, sanitize: bool) {
     let row_start = output.len();
     for (i, val) in values.iter().enumerate() {
@@ -928,6 +945,9 @@ struct CsvCell<'a> {
     /// Write an aware datetime as UTC, as the Arrow path writes a DataFrame
     /// column, rather than in its own offset.
     utc: bool,
+    /// The value comes from a 32- or 16-bit float column; see
+    /// [`crate::csv_text::write_csv_float`].
+    single: bool,
 }
 
 impl<'a> CsvCell<'a> {
@@ -945,6 +965,7 @@ impl<'a> CsvCell<'a> {
             reps,
             loc,
             utc: false,
+            single: false,
         }
     }
 }
@@ -974,15 +995,7 @@ impl CellWriter for CsvCell<'_> {
     }
 
     fn write_float(&mut self, f: f64) -> PyResult<()> {
-        if f.is_nan() || f.is_infinite() {
-            // Without a representation the field stays empty, as it always has.
-            if let Some(text) = self.reps.text_for(f) {
-                write_csv_escaped_guarded(self.output, &text, self.delim, false);
-            }
-            return Ok(());
-        }
-        let mut buf = ryu::Buffer::new();
-        self.output.extend_from_slice(buf.format(f).as_bytes());
+        crate::csv_text::write_csv_float(self.output, f, self.single, self.delim, self.reps);
         Ok(())
     }
 
