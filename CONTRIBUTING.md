@@ -5,7 +5,7 @@ are all welcome.
 
 ## Setup
 
-You need Python 3.9+ and a Rust toolchain at least as new as the
+You need Python 3.10+ and a Rust toolchain at least as new as the
 `rust-version` in `Cargo.toml`.
 
 ```bash
@@ -87,5 +87,6 @@ docs/                   mkdocs site
    run `cargo check` so `Cargo.lock` follows.
 2. Merge a "Release x.y.z" pull request.
 3. Tag the merge commit `x.y.z` and push the tag. CI builds every wheel and
-   publishes to PyPI once all of them pass.
-4. Publish the GitHub release for the tag.
+   publishes to PyPI once all of them pass, then creates the GitHub release
+   with notes generated from the merged pull requests. Label pull requests
+   (`feature`, `fix`, `performance`, `documentation`) so the notes group them.

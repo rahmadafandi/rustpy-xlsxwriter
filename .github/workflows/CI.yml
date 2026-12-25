@@ -3,7 +3,9 @@
 #
 #    maturin generate-ci github -o .github/workflows/CI.yml
 #
-# The `test` job is hand-added — regenerating this file discards it.
+# Every job except linux, musllinux, windows, macos and sdist is hand-added
+# (version, freethreaded, test, msrv, coverage, the release steps after the
+# PyPI upload), so regenerating this file discards them.
 #
 name: CI
 
@@ -216,13 +218,19 @@ jobs:
   test:
     needs: [version]
     # Every other job only proves the extension compiles. This one is the only
-    # place the tests, the linters and the examples actually run.
+    # place the tests, the linters and the examples actually run. The tests
+    # run on the oldest and newest supported Python; the rest runs once.
+    name: test (${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - name: Install
         # Builds the extension through the maturin backend and pulls the
         # DataFrame backends the Arrow paths are exercised against.
@@ -230,18 +238,21 @@ jobs:
       - name: Test
         run: pytest tests/ -ra
       - name: Clippy
+        if: matrix.python == '3.14'
         # 3.5k lines of FFI and parsing that CodeQL's Python analysis cannot see.
         run: cargo clippy --all-targets -- -D warnings
       - name: Rustfmt
+        if: matrix.python == '3.14'
         run: cargo fmt --check
       - name: Ruff
+        if: matrix.python == '3.14'
         run: |
           pip install ruff
           ruff check .
           ruff format --check .
       - name: Examples
-        # 16 scripts and a notebook ship in the repo; nothing ran them, so
-        # nothing would have noticed them rotting against an API change.
+        if: matrix.python == '3.14'
+        # Run every example so one cannot rot against an API change.
         run: |
           for f in examples/*.py; do
             echo "--- $f"
@@ -351,3 +362,10 @@ jobs:
         run: uv publish 'wheels-*/*'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+      - name: Create GitHub release
+        # After PyPI, so a release page never points at a version pip cannot
+        # install. The title and notes come from the tag and the merged PRs.
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
