@@ -400,6 +400,15 @@ name it Column1 and the header cell would no longer match"
     /// would overwrite, once the headers are known and before any row is
     /// written.
     pub fn check_totals_label(&self, headers: &[String]) -> PyResult<()> {
+        if let Some(label) = &self.totals_label {
+            let len = label.chars().count();
+            if len > 32_767 {
+                return Err(value_err(format!(
+                    "totals_label: the label is {len} characters, past the 32,767 Excel allows \
+                     in a cell"
+                )));
+            }
+        }
         let first = headers.first();
         if self.totals_label.is_some() && self.totals.iter().any(|(name, _)| Some(name) == first) {
             return Err(value_err(

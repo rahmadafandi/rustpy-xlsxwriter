@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use rust_xlsxwriter::{
     Color, FontScheme, Format as XlsxFormat, FormatAlign, FormatBorder, FormatDiagonalBorder,
     FormatPattern, FormatScript, FormatUnderline,
@@ -603,8 +603,9 @@ pub fn resolve_column_formats(
                 )?,
             }
         }
-    } else if let Ok(list) = spec.cast::<PyList>() {
-        for (idx, item) in list.iter().enumerate() {
+    } else if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() {
+        for (idx, item) in spec.try_iter()?.enumerate() {
+            let item = item?;
             if idx >= out.len() {
                 warn_py(
                     py,
@@ -627,7 +628,7 @@ pub fn resolve_column_formats(
         }
     } else {
         return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "column_formats must be a dict (by column name) or a list (positional)",
+            "column_formats must be a dict (by column name) or a list or tuple (positional)",
         ));
     }
     Ok(out)

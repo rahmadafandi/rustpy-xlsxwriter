@@ -1,7 +1,7 @@
 //! Explicit column widths, from `column_width` and `column_widths`.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use rust_xlsxwriter::Worksheet;
 
 use crate::errors::{warn_py, xlsx_err};
@@ -85,8 +85,9 @@ pub fn apply_column_widths(
                 )?,
             }
         }
-    } else if let Ok(list) = spec.cast::<PyList>() {
-        for (idx, item) in list.iter().enumerate() {
+    } else if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() {
+        for (idx, item) in spec.try_iter()?.enumerate() {
+            let item = item?;
             if idx >= headers.len() {
                 warn_py(
                     py,
@@ -112,7 +113,7 @@ pub fn apply_column_widths(
         }
     } else {
         return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "column_widths must be a dict (by column name) or a list (positional)",
+            "column_widths must be a dict (by column name) or a list or tuple (positional)",
         ));
     }
 
