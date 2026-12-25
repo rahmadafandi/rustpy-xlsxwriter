@@ -95,7 +95,7 @@ impl CsvSink {
         // created by this write.
         let created = std::fs::metadata(path).is_err();
         Ok(OpenFile::Direct {
-            file: std::fs::File::create(path).map_err(io_err)?,
+            file: std::fs::File::create(path).map_err(|e| crate::atomic_file::path_err(e, path))?,
             created,
         })
     }
@@ -187,7 +187,9 @@ impl CsvSink {
         self.write_out(output)?;
         if let CsvSink::Path { path, open } = self {
             match open.take() {
-                Some(OpenFile::Temp(temp)) => temp.place(path).map_err(io_err)?,
+                Some(OpenFile::Temp(temp)) => temp
+                    .place(path)
+                    .map_err(|e| crate::atomic_file::path_err(e, path))?,
                 other => *open = other,
             }
         }
@@ -267,32 +269,13 @@ fn refuse_no_columns(headers: &[String], selection: Option<&Vec<String>>) -> PyR
     ))
 }
 
-/// The xlsx writer's wording for a record that is not a dict.
-fn not_a_dict(index: usize, row: &Bound<'_, PyAny>) -> PyErr {
-    let name = row
-        .get_type()
-        .name()
-        .map_or_else(|_| "?".into(), |n| n.to_string());
-    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-        "record {index}: items in records must be dictionaries, not {name}"
-    ))
-}
-
-/// The xlsx writer's wording for a record key that is not a str.
-fn key_not_str(index: usize, key: &Bound<'_, PyAny>) -> PyErr {
-    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-        "record {index}: keys must be strings, not {}",
-        key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
-    ))
-}
-
 /// Name the key a record carries that the header has no column for.
 ///
 /// Only called once a record is known to have an unmatched key.
 fn unknown_column(row: &Bound<'_, pyo3::types::PyDict>, headers: &[String], index: usize) -> PyErr {
     for key in row.keys().iter() {
         let Ok(name) = key.extract::<String>() else {
-            return key_not_str(index, &key);
+            return crate::errors::key_not_str(index, &key);
         };
         if !headers.contains(&name) {
             return value_err(format!(
@@ -587,14 +570,14 @@ fn write_csv_rows(
             let row_obj = row_res?;
             let row_dict = row_obj
                 .cast::<pyo3::types::PyDict>()
-                .map_err(|_| not_a_dict(index, &row_obj))?;
+                .map_err(|_| crate::errors::not_a_dict(index, &row_obj))?;
 
             if !headers_written {
                 let mut keys: Vec<String> = Vec::new();
                 for key in row_dict.keys().iter() {
                     let key = key
                         .cast_into::<pyo3::types::PyString>()
-                        .map_err(|e| key_not_str(index, &e.into_inner()))?;
+                        .map_err(|e| crate::errors::key_not_str(index, &e.into_inner()))?;
                     keys.push(key.to_str()?.to_owned());
                     header_keys.push(key.unbind());
                 }

@@ -14,7 +14,6 @@ pub fn io_err(e: std::io::Error) -> PyErr {
 }
 
 /// [`io_err`] with `path` as the `OSError`'s `filename`.
-#[allow(dead_code)] // for the path writers in workbook_io and csv_writer
 pub fn path_err(e: std::io::Error, path: &Path) -> PyErr {
     os_err_at(&e, format!("Failed to write file: {e}"), Some(path))
 }

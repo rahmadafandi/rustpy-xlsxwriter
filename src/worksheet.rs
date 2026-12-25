@@ -815,16 +815,8 @@ fn write_worksheet_content(
                 let row_dict = row_obj
                     .as_ref()
                     .map(|row| {
-                        row.cast::<pyo3::types::PyDict>().map_err(|_| {
-                            let name = row
-                                .get_type()
-                                .name()
-                                .map_or_else(|_| "?".into(), |n| n.to_string());
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-                                "record {row_idx}: items in records must be dictionaries, \
-                                 not {name}"
-                            ))
-                        })
+                        row.cast::<pyo3::types::PyDict>()
+                            .map_err(|_| crate::errors::not_a_dict(row_idx, row))
                     })
                     .transpose()?;
 
@@ -834,12 +826,7 @@ fn write_worksheet_content(
                         Some(row_dict) => {
                             for key in row_dict.keys().iter() {
                                 let key = key.cast_into::<PyString>().map_err(|e| {
-                                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-                                        "record {row_idx}: keys must be strings, not {}",
-                                        e.into_inner()
-                                            .repr()
-                                            .map_or_else(|_| "?".into(), |r| r.to_string())
-                                    ))
+                                    crate::errors::key_not_str(row_idx, &e.into_inner())
                                 })?;
                                 keys.push(key.to_str()?.to_owned());
                                 header_keys.push(key.unbind());
@@ -985,12 +972,9 @@ fn write_worksheet_content(
                     let col = if header_keys.get(pos).is_some_and(|k| k.is(&key)) {
                         pos_to_col[pos]
                     } else {
-                        let name = key.cast::<PyString>().map_err(|_| {
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
-                                "record {row_idx}: keys must be strings, not {}",
-                                key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
-                            ))
-                        })?;
+                        let name = key
+                            .cast::<PyString>()
+                            .map_err(|_| crate::errors::key_not_str(row_idx, &key))?;
                         let name = name.to_str()?;
                         match header_index.get(name) {
                             Some(&col) => Some(col),
@@ -1153,8 +1137,8 @@ fn write_worksheet_content(
             layout.row_format(layout.header_row),
         )?;
     }
+    let guard = DateGuard::new(date_mask, index_columns, &final_headers);
     if buffered {
-        let guard = DateGuard::new(date_mask, index_columns, &final_headers);
         guard.headers(
             worksheet,
             layout,
@@ -1164,7 +1148,7 @@ fn write_worksheet_content(
         )?;
         guard.cells(worksheet, layout)?;
     }
-    layout.apply_totals(worksheet, &final_headers, data_rows, py)?;
+    layout.apply_totals_with(worksheet, &final_headers, data_rows, py, |c| guard.fmt(c))?;
 
     if freeze_row.is_some() || freeze_col.is_some() {
         worksheet

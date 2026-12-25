@@ -196,3 +196,22 @@ pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
         crate::options::message(&err)
     ))
 }
+
+/// The xlsx writer's wording for a record that is not a dict.
+pub(crate) fn not_a_dict(index: usize, row: &Bound<'_, PyAny>) -> PyErr {
+    let name = row
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".into(), |n| n.to_string());
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "record {index}: items in records must be dictionaries, not {name}"
+    ))
+}
+
+/// The xlsx writer's wording for a record key that is not a str.
+pub(crate) fn key_not_str(index: usize, key: &Bound<'_, PyAny>) -> PyErr {
+    PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+        "record {index}: keys must be strings, not {}",
+        key.repr().map_or_else(|_| "?".into(), |r| r.to_string())
+    ))
+}

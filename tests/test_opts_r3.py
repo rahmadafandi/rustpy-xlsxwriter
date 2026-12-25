@@ -140,10 +140,6 @@ def _totals_format(aggregate):
     return codes.get(fmt_id, "General" if fmt_id == "0" else fmt_id)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="needs worksheet.rs to call SheetLayout::apply_totals_with with the DateGuard",
-)
 @pytest.mark.parametrize("aggregate", ["count", "stdev", "product"])
 def test_a_non_date_total_of_dates_is_general(aggregate):
     assert _totals_format(aggregate) == "General"

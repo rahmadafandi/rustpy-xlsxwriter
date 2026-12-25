@@ -420,17 +420,7 @@ drop one of them or move the aggregate to another column"
         Ok(())
     }
 
-    pub fn apply_totals(
-        &self,
-        worksheet: &mut Worksheet,
-        headers: &[String],
-        data_rows: u32,
-        py: Python,
-    ) -> PyResult<()> {
-        self.apply_totals_with(worksheet, headers, data_rows, py, |_| None)
-    }
-
-    /// [`Self::apply_totals`], with `general` giving the General format of a
+    /// Write the totals row, with `general` giving the General format of a
     /// column that took a datetime column format (see
     /// [`crate::worksheet::DateGuard::fmt`]): a count or a deviation of dates
     /// is not a date, so its cell must not inherit the column's format.

@@ -225,7 +225,7 @@ def test_the_longest_inf_value_fits_with_its_minus(tmp_path):
 
 
 def test_a_placeholder_in_a_cells_formula_is_refused():
-    with pytest.raises(ValueError, match=r"cells: 'C1': '\{row\}' would be written as it is"):
+    with pytest.raises(ValueError, match=r"cells: 'C1': placeholder '\{row\}' is not filled here"):
         write_worksheet([{"a": 1}], io.BytesIO(), cells={"C1": {"formula": "=A{row}"}})
     write_worksheet([{"a": 1}], io.BytesIO(), cells={"C1": {"formula": "=SUM({1,2})"}})
 

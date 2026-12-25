@@ -94,9 +94,15 @@ pub fn save_workbook(
                     workbook
                         .save_to_writer(temp.writer())
                         .map_err(crate::errors::xlsx_err)?;
-                    temp.place(&path).map_err(crate::atomic_file::io_err)
+                    temp.place(&path)
+                        .map_err(|e| crate::atomic_file::path_err(e, &path))
                 }
-                None => workbook.save(&path).map_err(crate::errors::xlsx_err),
+                None => workbook.save(&path).map_err(|e| match e {
+                    rust_xlsxwriter::XlsxError::IoError(io) => {
+                        crate::atomic_file::path_err(io, &path)
+                    }
+                    e => crate::errors::xlsx_err(e),
+                }),
             }
         });
     }
