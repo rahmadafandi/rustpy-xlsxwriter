@@ -204,7 +204,7 @@ where
     type Error = PyErr;
 
     fn extract(ob: pyo3::Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        if ob.is_instance_of::<pyo3::types::PyBool>() {
+        if crate::options::is_bool(&ob) {
             return Err(pyo3::exceptions::PyTypeError::new_err(
                 "expected a number, not bool",
             ));
@@ -582,6 +582,7 @@ pub fn apply_column_formats(
 pub fn resolve_column_formats(
     spec: Option<&Bound<'_, PyAny>>,
     headers: &[String],
+    sheet: &str,
     py: Python,
 ) -> PyResult<Vec<Option<Format>>> {
     let mut out: Vec<Option<Format>> = vec![None; headers.len()];
@@ -599,7 +600,7 @@ pub fn resolve_column_formats(
                 Some(idx) => out[idx] = Some(fmt),
                 None => warn_py(
                     py,
-                    &format!("column_formats: unknown column '{name}', skipped"),
+                    &format!("column_formats on sheet '{sheet}': unknown column '{name}', skipped"),
                 )?,
             }
         }
@@ -610,7 +611,8 @@ pub fn resolve_column_formats(
                 warn_py(
                     py,
                     &format!(
-                        "column_formats: index {idx} out of range ({} columns), skipped",
+                        "column_formats on sheet '{sheet}': index {idx} out of range ({} \
+                         columns), skipped",
                         out.len()
                     ),
                 )?;

@@ -235,5 +235,5 @@ def test_none_in_a_positional_list_skips_the_column(tmp_path):
     "spec, where", [(["wide"], r"column_widths\[0\]"), ({"var": "wide"}, r"column_widths\['var'\]")]
 )
 def test_a_width_that_is_not_a_number_names_where(tmp_path, spec, where):
-    with pytest.raises(TypeError, match=where + ": a width is a number, not str"):
+    with pytest.raises(ValueError, match=where + " has the wrong type: expected a number, not str"):
         write_worksheet(RECORDS, str(tmp_path / "w.xlsx"), column_widths=spec)

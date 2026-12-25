@@ -74,7 +74,13 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     if let Ok(b) = v.extract::<bool>() {
         return Ok(Some(Value::Bool(b)));
     }
-    let out_of_range = || value_err(format!("{at} is outside Excel's date range"));
+    let out_of_range = || {
+        let text = match v.cast::<PyDate>() {
+            Ok(_) => crate::datetime::iso_text(v),
+            Err(_) => v.to_string(),
+        };
+        crate::datetime::calendar_err_at(at, &text)
+    };
     if let Ok(dt) = v.cast::<PyDateTime>() {
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
         return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));
@@ -133,6 +139,8 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
         return Ok(Some(Value::Text(i.str()?.to_str()?.to_owned())));
     }
     if let Ok(n) = v.extract::<f64>() {
+        // A numpy float32/float16 keeps its short decimal, as in the data.
+        let n = crate::csv_text::shortest(n, crate::csv_text::numpy_float_width(v));
         return Ok(Some(Value::Number(n)));
     }
     Ok(None)
@@ -211,6 +219,13 @@ impl Cells {
                 (_, Some(f)) => {
                     let f: String = extract_as(&f, "formula", &what)?;
                     crate::formula::check_formula(&f, &what)?;
+                    if let Some(token) = crate::formula::unknown_placeholder(&f, &[]) {
+                        return Err(value_err(format!(
+                            "{what}: '{token}' would be written as it is; placeholders such \
+                             as {{row}} are filled only in formula_columns, totals_row, \
+                             conditional_formats and data_validations. Formula: {f}"
+                        )));
+                    }
                     Value::Formula(f)
                 }
                 (Some(v), None) => value(&v, &what)?,
@@ -299,8 +314,8 @@ impl Cells {
         Ok(())
     }
 
-    /// Rewrite each cell with no format, on a row with none, with `guard`'s
-    /// format for its column; see [`crate::worksheet::DateGuard`].
+    /// Rewrite each cell with no format with `guard`'s format for its
+    /// column, under its row's format; see [`crate::worksheet::DateGuard`].
     pub fn keep_general<'f>(
         &self,
         worksheet: &mut Worksheet,
@@ -308,8 +323,9 @@ impl Cells {
         layout: &crate::layout::SheetLayout,
     ) -> PyResult<()> {
         for c in self.0.iter().filter(|c| c.format.is_none()) {
-            if let (None, Some(g)) = (layout.row_format(c.row), guard(usize::from(c.col))) {
-                keep_general(worksheet, c.row, c.col, &c.value, g, layout.reps())?;
+            if let Some(g) = guard(usize::from(c.col)) {
+                let row_fmt = layout.row_format(c.row);
+                keep_general(worksheet, c.row, c.col, &c.value, g, row_fmt, layout.reps())?;
             }
         }
         Ok(())
@@ -336,19 +352,31 @@ impl Cells {
 }
 
 /// Write `value` again with `general`, unless it carries a format anyway (a
-/// datetime) or is no cell at all (a blank).
+/// datetime) or is no cell at all (a blank). On a `row_formats` row the
+/// row's format goes on top: a cell without one would combine it with the
+/// column's datetime format. A number format of the row's wins over General.
 pub fn keep_general(
     worksheet: &mut Worksheet,
     row: u32,
     col: u16,
     value: &Value,
     general: &Format,
+    row_fmt: Option<&Format>,
     reps: NumReps<'_>,
 ) -> PyResult<()> {
     if matches!(value, Value::DateTime(..) | Value::Blank) {
         return Ok(());
     }
-    write(worksheet, row, col, value, Some(general), None, reps)
+    let merged = row_fmt.map(|r| r.merge(general));
+    write(
+        worksheet,
+        row,
+        col,
+        value,
+        Some(merged.as_ref().unwrap_or(general)),
+        None,
+        reps,
+    )
 }
 
 /// Write one value, as a cell in `cells` or the value of a merged range.
