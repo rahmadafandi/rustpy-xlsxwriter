@@ -590,7 +590,7 @@ fn write_worksheet_content(
             };
 
             if let Err(stream_err) = arrow_ok {
-                if started {
+                if started || crate::errors::must_propagate(py, &stream_err) {
                     return Err(stream_err);
                 }
                 let df = stream_obj.bind(py);
