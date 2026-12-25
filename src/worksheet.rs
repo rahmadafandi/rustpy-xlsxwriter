@@ -339,6 +339,10 @@ impl CellWriter for ExcelCell<'_> {
         }
     }
 
+    fn date_range_err(&self, value: &str) -> PyErr {
+        crate::datetime::calendar_err(self.loc(), value)
+    }
+
     fn write_none(&mut self) -> PyResult<()> {
         self.put_string(self.reps.na_text())
     }

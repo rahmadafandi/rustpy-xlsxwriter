@@ -74,7 +74,13 @@ fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     if let Ok(b) = v.extract::<bool>() {
         return Ok(Some(Value::Bool(b)));
     }
-    let out_of_range = || value_err(format!("{at} is outside Excel's date range"));
+    let out_of_range = || {
+        let text = match v.cast::<PyDate>() {
+            Ok(_) => crate::datetime::iso_text(v),
+            Err(_) => v.to_string(),
+        };
+        crate::datetime::calendar_err_at(at, &text)
+    };
     if let Ok(dt) = v.cast::<PyDateTime>() {
         let dt = py_datetime_to_excel(dt)?.ok_or_else(out_of_range)?;
         return Ok(Some(Value::DateTime(dt, DATETIME_FORMAT)));

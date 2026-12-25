@@ -40,6 +40,11 @@ pub trait CellWriter {
     fn loc(&self) -> Loc<'_> {
         Loc::Unknown
     }
+    /// The error for a date past what the target can hold, `value` as text.
+    /// CSV's wording by default; a sheet names Excel's calendar.
+    fn date_range_err(&self, value: &str) -> PyErr {
+        crate::datetime::iso_range_err(self.loc(), value)
+    }
 }
 
 /// `pd.NaT` passes as a `datetime` but has no date to write. It is built as
@@ -90,11 +95,7 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
                 let item = nanosecond_timestamp(value).unwrap_or(item);
                 classify_and_write(&item, w).map(Some)
             }
-            None => Err(crate::options::value_err(format!(
-                "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
-                 Convert the column to text to keep it.",
-                w.loc()
-            ))),
+            None => Err(w.date_range_err(&value.to_string())),
         },
         // Before the `str()` fallback, which would write its repr.
         _ => {

@@ -137,8 +137,13 @@ pub fn misread_year(value: &Bound<'_, PyAny>) -> bool {
 /// one sentence, so it reads the same whether the value came from a record or
 /// a column; only `loc` differs.
 pub fn calendar_err(loc: Loc<'_>, value: &str) -> PyErr {
+    calendar_err_at(loc, value)
+}
+
+/// [`calendar_err`] for a value outside the data, `at` naming the option.
+pub fn calendar_err_at(at: impl std::fmt::Display, value: &str) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-        "{loc}: {value} is outside Excel's calendar (1900-01-01 to 9999-12-31), so there \
+        "{at}: {value} is outside Excel's calendar (1900-01-01 to 9999-12-31), so there \
          is no cell value for it. Convert the column to text to keep it."
     ))
 }
