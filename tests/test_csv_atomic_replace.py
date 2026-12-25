@@ -136,7 +136,6 @@ def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
     assert real.read_text() == ""
 
 
-@pytest.mark.skipif(os.name != "posix", reason="hard links are detected on POSIX only")
 def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
     first, second = tmp_path / "first.csv", tmp_path / "second.csv"
     first.write_text("old\n")

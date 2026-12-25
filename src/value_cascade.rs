@@ -86,7 +86,10 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
         }
         "timedelta64" => Err(refuse(w, "a duration", DURATION_ADVICE)),
         "datetime64" => match datetime64_item(value)? {
-            Some(item) => classify_and_write(&item, w).map(Some),
+            Some(item) => {
+                let item = nanosecond_timestamp(value).unwrap_or(item);
+                classify_and_write(&item, w).map(Some)
+            }
             None => Err(crate::options::value_err(format!(
                 "{}: {value} is outside the years 1 to 9999, so it cannot be written. \
                  Convert the column to text to keep it.",
@@ -99,6 +102,31 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
             Ok(None)
         }
     }
+}
+
+/// A `datetime64[ns]` with nanoseconds past the microsecond, as a pandas
+/// `Timestamp`, which keeps them where a `datetime` cannot; `None` when there
+/// are none, or pandas is not installed, and the `datetime` is exact enough.
+fn nanosecond_timestamp<'py>(value: &Bound<'py, PyAny>) -> Option<Bound<'py, PyAny>> {
+    let py = value.py();
+    let dtype = value.getattr(pyo3::intern!(py, "dtype")).ok()?.str().ok()?;
+    if dtype.to_str().ok()? != "datetime64[ns]" {
+        return None;
+    }
+    let ns: i64 = value
+        .call_method1("astype", ("int64",))
+        .ok()?
+        .extract()
+        .ok()?;
+    if ns.rem_euclid(1_000) == 0 {
+        return None;
+    }
+    py.import("pandas")
+        .ok()?
+        .getattr("Timestamp")
+        .ok()?
+        .call1((value,))
+        .ok()
 }
 
 /// A numpy `datetime64` scalar as a `datetime`, or `None` (the Python value)

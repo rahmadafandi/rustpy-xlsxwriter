@@ -202,11 +202,10 @@ no calendar floor and writes them as they are.
     Excel stores a datetime as a day count with the time as the fraction,
     which holds about a microsecond; its number formats show at most
     milliseconds, so ask for them with `hh:mm:ss.000`. CSV writes `.ffffff`,
-    the way `isoformat()` does, and nanoseconds from an Arrow column as
-    `.fffffffff`. A frame written column by column instead (pyarrow is not
-    installed, or an `object` column mixes types) passes through Python
-    `datetime`s, which hold microseconds, so `.123456789` becomes `.123456`
-    there.
+    the way `isoformat()` does, and nanoseconds as `.fffffffff`: from an
+    Arrow column, from a pandas `Timestamp` (also on the column-by-column
+    path), and from a numpy `datetime64[ns]` in a record when pandas is
+    installed. A plain Python `datetime` holds microseconds only.
 
 ??? note "Years outside 0 to 9999, `Timestamp` and `datetime64`"
 

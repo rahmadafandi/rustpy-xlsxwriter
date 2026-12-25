@@ -1399,6 +1399,52 @@ fn claim_sheet_name(taken: &mut HashMap<String, String>, name: &str) -> PyResult
     }
 }
 
+/// Refuse a table name used twice in the workbook, or also given as a
+/// defined name: Excel keeps one namespace for both, ignoring case, and the
+/// crate would only fail at save with a message naming neither.
+fn check_table_names<'py>(
+    tables: impl Iterator<Item = (String, Option<Bound<'py, PyAny>>)>,
+    defined_names: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<()> {
+    // Lower-cased name -> (sheet, name as given).
+    let mut seen: HashMap<String, (String, String)> = HashMap::new();
+    for (sheet, spec) in tables {
+        let Some(spec) = spec else { continue };
+        let Ok(spec) = spec.cast::<pyo3::types::PyDict>() else {
+            continue;
+        };
+        let Some(name) = spec.get_item("name")? else {
+            continue;
+        };
+        let Ok(name) = name.extract::<String>() else {
+            continue;
+        };
+        if let Some((first, _)) = seen.insert(name.to_lowercase(), (sheet.clone(), name.clone())) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "table: the name '{name}' is used on sheets '{first}' and '{sheet}'; a table \
+                 name must be unique in the workbook, ignoring case"
+            )));
+        }
+    }
+    let Some(defined) = defined_names else {
+        return Ok(());
+    };
+    for key in defined.keys() {
+        let Ok(key) = key.extract::<String>() else {
+            continue;
+        };
+        // A sheet-scoped name ("Sheet!x") still clashes with a table name.
+        let bare = key.rsplit_once('!').map_or(key.as_str(), |(_, n)| n);
+        if let Some((sheet, name)) = seen.get(&bare.to_lowercase()) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "table: the name '{name}' on sheet '{sheet}' is also a defined name \
+                 ('{key}'); Excel keeps one namespace for both"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
 #[pyo3(signature = (records_with_sheet_name, file_name, password = None, freeze_panes = None, float_format = None, datetime_format = None, index_columns = None, autofit = false, bold_headers = false, column_width = None, column_widths = None, column_formats = None, header_format = None, dedupe_strings = None, header_row = None, merge_ranges = None, row_heights = None, row_formats = None, banded_rows = None, autofilter = None, url_columns = None, totals_row = None, totals_label = None, totals_format = None, formula_columns = None, na_rep = None, inf_value = None, page_setup = None, conditional_formats = None, sheet_view = None, ignore_errors = None, data_validations = None, outline = None, notes = None, note_columns = None, cells = None, images = None, textboxes = None, buttons = None, sparklines = None, charts = None, columns = None, compression_level = None, properties = None, protection = None, defined_names = None, table = None, chartsheets = None, vba_project = None))]
@@ -1475,6 +1521,11 @@ pub fn write_worksheets(
         ensure_valid_sheet_name(name)?;
         claim_sheet_name(&mut taken, name)?;
     }
+    let tables = records_with_sheet_name
+        .iter()
+        .map(|(n, _)| Ok((n.clone(), keyed_get(table.as_ref(), n)?)))
+        .collect::<PyResult<Vec<_>>>()?;
+    check_table_names(tables.into_iter(), defined_names.as_ref())?;
     // Each data sheet's headers, header row and row count, for the charts.
     let mut written: HashMap<String, (Vec<String>, u32, u32)> = HashMap::new();
     let mut hidden = Vec::new();
@@ -1655,7 +1706,7 @@ pub fn write_worksheets(
     for sheet in &chartsheets {
         let (headers, header_row, data_rows) = written.get(&sheet.source).ok_or_else(|| {
             crate::options::value_err(format!(
-                "chartsheets['{}']: no data sheet named '{}'",
+                "chartsheet '{}': no data sheet named '{}'",
                 sheet.name, sheet.source
             ))
         })?;
@@ -1804,6 +1855,13 @@ pub fn write_worksheet(
     }
     warn_csv_path(py, "write_worksheet", &file_name)?;
     check_xlsm(py, &file_name, vba_project.is_some())?;
+    check_table_names(
+        std::iter::once((
+            sheet_name.clone().unwrap_or_else(|| "Sheet1".into()),
+            table.clone(),
+        )),
+        defined_names.as_ref(),
+    )?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;

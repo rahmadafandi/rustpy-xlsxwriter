@@ -48,7 +48,9 @@ enum Existing {
 fn look_at(path: &Path) -> Existing {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_file() => {
-            if hard_linked(&meta) || std::fs::OpenOptions::new().write(true).open(path).is_err() {
+            if hard_linked(path, &meta)
+                || std::fs::OpenOptions::new().write(true).open(path).is_err()
+            {
                 Existing::Special
             } else {
                 Existing::RegularFile(meta)
@@ -60,12 +62,55 @@ fn look_at(path: &Path) -> Existing {
 }
 
 #[cfg(unix)]
-fn hard_linked(meta: &std::fs::Metadata) -> bool {
+fn hard_linked(_: &Path, meta: &std::fs::Metadata) -> bool {
     std::os::unix::fs::MetadataExt::nlink(meta) > 1
 }
 
-#[cfg(not(unix))]
-fn hard_linked(_: &std::fs::Metadata) -> bool {
+/// The link count, from `GetFileInformationByHandle`: std keeps
+/// `number_of_links` unstable on Windows.
+#[cfg(windows)]
+fn hard_linked(path: &Path, _: &std::fs::Metadata) -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        attributes: u32,
+        creation: FileTime,
+        last_access: FileTime,
+        last_write: FileTime,
+        volume_serial: u32,
+        size_high: u32,
+        size_low: u32,
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(
+            file: *mut std::ffi::c_void,
+            info: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+    // A file that cannot be opened to read is told apart by the open for
+    // writing that follows, so `false` here only means "not known linked".
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut info = std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
+    // SAFETY: the handle is open for the call, and the struct matches the
+    // Win32 BY_HANDLE_FILE_INFORMATION layout the call fills.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) };
+    ok != 0 && unsafe { info.assume_init() }.links > 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn hard_linked(_: &Path, _: &std::fs::Metadata) -> bool {
     false
 }
 

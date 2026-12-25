@@ -166,7 +166,6 @@ def test_a_read_only_target_is_not_replaced(tmp_path):
     assert target.read_bytes() == b"old"
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs hard links")
 def test_a_hard_linked_target_is_written_through(tmp_path):
     target = tmp_path / "out.xlsx"
     target.write_bytes(b"old")

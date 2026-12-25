@@ -907,7 +907,7 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
     let mut out = Vec::with_capacity(map.len());
     for (key, value) in map.iter() {
         let name = key_str(&key, "chartsheets")?;
-        let at = format!("chartsheets['{name}']");
+        let at = format!("chartsheet '{name}'");
         let chart = value
             .cast::<PyDict>()
             .map_err(|_| value_err(format!("{at}: must be a chart dict")))?
@@ -957,13 +957,13 @@ impl Chartsheet {
     pub fn chart(&self, source: &Source) -> PyResult<Chart> {
         if source.data_rows == 0 {
             return Err(value_err(format!(
-                "chartsheets['{}']: sheet '{}' has no data rows to chart",
+                "chartsheet '{}': sheet '{}' has no data rows to chart",
                 self.name, self.source
             )));
         }
         self.spec.build(source).map_err(|column| {
             value_err(format!(
-                "chartsheets['{}']: no column '{column}' in sheet '{}'",
+                "chartsheet '{}': no column '{column}' in sheet '{}'",
                 self.name, self.source
             ))
         })
