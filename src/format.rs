@@ -5,6 +5,8 @@ use rust_xlsxwriter::{
     FormatPattern, FormatScript, FormatUnderline,
 };
 
+use crate::errors::warn_py;
+
 /// Parse a color string: `#RRGGBB` / `RRGGBB` hex, or a common color name.
 pub fn parse_color(s: &str) -> PyResult<Color> {
     let t = s.trim();
@@ -562,8 +564,6 @@ pub fn resolve_column_formats(
     let mut out: Vec<Option<Format>> = vec![None; headers.len()];
     let Some(spec) = spec else { return Ok(out) };
 
-    let warnings = py.import("warnings")?;
-
     if let Ok(dict) = spec.cast::<PyDict>() {
         for (key, val) in dict.iter() {
             let name: String = key.extract()?;
@@ -574,23 +574,21 @@ pub fn resolve_column_formats(
             })?;
             match headers.iter().position(|h| h == &name) {
                 Some(idx) => out[idx] = Some(fmt),
-                None => {
-                    warnings.call_method1(
-                        "warn",
-                        (format!("column_formats: unknown column '{name}', skipped"),),
-                    )?;
-                }
+                None => warn_py(
+                    py,
+                    &format!("column_formats: unknown column '{name}', skipped"),
+                )?,
             }
         }
     } else if let Ok(list) = spec.cast::<PyList>() {
         for (idx, item) in list.iter().enumerate() {
             if idx >= out.len() {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
+                warn_py(
+                    py,
+                    &format!(
                         "column_formats: index {idx} out of range ({} columns), skipped",
                         out.len()
-                    ),),
+                    ),
                 )?;
                 continue;
             }

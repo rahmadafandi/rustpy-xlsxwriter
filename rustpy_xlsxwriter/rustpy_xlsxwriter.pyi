@@ -13,6 +13,7 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -35,8 +36,8 @@ import os as _os
 FileTarget = Union[str, _os.PathLike, BinaryIO]
 """A file path (``str`` / `os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
 
-FreezePanesConfig = Dict[str, Dict[str, int]]
-"""Freeze-pane configuration.
+FreezePanesConfig = Dict[str, Optional[Dict[str, int]]]
+"""Freeze-pane configuration. ``None`` for a sheet means no pane there.
 
 Example:
 
@@ -48,8 +49,8 @@ Example:
     ```
 """
 
-ColumnWidths = Union[Dict[str, float], List[float]]
-"""Per-column width — a dict keyed by header name or a positional list of widths."""
+ColumnWidths = Union[Dict[str, float], List[Optional[float]]]
+"""Per-column width — a dict keyed by header name or a positional list of widths (``None`` skips a column)."""
 
 ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
 """Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""
@@ -105,9 +106,6 @@ UrlColumns = Union[List[str], Dict[str, str]]
 
 SheetData = Union[Records, DataFrame]
 """Data accepted per sheet – either `Records` or a `DataFrame`."""
-
-SheetMap = Dict[str, SheetData]
-"""(Legacy alias) Maps a sheet name to its data."""
 
 SheetEntry = Tuple[str, SheetData]
 """A ``(sheet_name, data)`` pair as accepted by [`write_worksheets`][rustpy_xlsxwriter.write_worksheets]."""
@@ -206,7 +204,7 @@ def write_worksheet(
     freeze_col: Optional[int] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
     column_width: Optional[float] = None,
@@ -241,7 +239,7 @@ def write_worksheet(
     buttons: Optional[Buttons] = None,
     sparklines: Optional[Sparklines] = None,
     charts: Optional[Charts] = None,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
@@ -268,11 +266,18 @@ def write_worksheet(
         freeze_row: Freeze panes above this row number.
         freeze_col: Freeze panes to the left of this column number.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
-        autofit: Automatically adjust column widths (default ``False``).
+        index_columns: Column names that should be rendered **bold**. A name
+            no column has warns and is skipped.
+        autofit: Size each column to its widest value (default ``False``).
+            Every row has to be seen, so the sheet is buffered in memory
+            instead of written in constant-memory mode; for a very large
+            export, set ``column_widths`` instead.
         column_width: Uniform width applied to every column. A width above
             255, Excel's maximum, is written as 255; so is one in ``column_widths``.
-        column_widths: Per-column width — a dict keyed by header name or a positional list.
+        column_widths: Per-column width — a dict keyed by header name
+            (``{"name": 22}``) or a positional list (``[7, None, 40]``, where
+            ``None`` leaves a column alone). Overrides ``column_width`` for
+            the columns it names.
         dedupe_strings: Store repeated strings once in the shared-string table
             instead of inline. Shrinks files with heavily repeated text, at the
             cost of buffering the sheet in memory (disables constant-memory
@@ -323,7 +328,10 @@ def write_worksheet(
             shows the URL. Values Excel rejects fall back to
             plain text.
         totals_row: ``{column_name: aggregate}`` written as formulas below the
-            data. Valid: sum, average, count, min, max, product, stdev.
+            data. Valid: sum, average, count, min, max, product, stdev. A
+            value starting with ``=`` is used as a formula instead, with
+            ``{col}`` the column letter and ``{first}``/``{last}`` the data
+            range. Skipped when there are no data rows.
         totals_label: Text for the first column of the totals row.
         totals_format: Format applied to the whole totals row.
         formula_columns: ``{header: formula}`` appended after the data, one
@@ -465,7 +473,7 @@ def write_worksheet(
                        "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
                 ```
 
-            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date, a time or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
@@ -629,13 +637,13 @@ def write_worksheet(
     ...
 
 def write_worksheets(
-    records_with_sheet_name: List[SheetEntry],
+    records_with_sheet_name: Sequence[SheetEntry],
     file_name: FileTarget,
     password: Optional[str] = None,
     freeze_panes: Optional[FreezePanesConfig] = None,
     float_format: Optional[str] = None,
     datetime_format: Optional[str] = None,
-    index_columns: Optional[List[str]] = None,
+    index_columns: Optional[Sequence[str]] = None,
     autofit: bool = False,
     bold_headers: bool = False,
     column_width: Optional[Dict[str, float]] = None,
@@ -670,7 +678,7 @@ def write_worksheets(
     buttons: Optional[Dict[str, Buttons]] = None,
     sparklines: Optional[Dict[str, Sparklines]] = None,
     charts: Optional[Dict[str, Charts]] = None,
-    columns: Optional[Dict[str, List[str]]] = None,
+    columns: Optional[Dict[str, Sequence[str]]] = None,
     compression_level: Optional[int] = None,
     properties: Optional[DocProperties] = None,
     protection: Optional[Protection] = None,
@@ -688,10 +696,14 @@ def write_worksheets(
             that fails part-way leaves the old file untouched.
         password: Optional password for sheet protection. Not encryption:
             the data stays readable, and the protection is easily removed.
-        freeze_panes: Per-sheet and/or general freeze-pane config.
+        freeze_panes: Per-sheet and/or general freeze-pane config. ``None``
+            for a sheet means no pane there, overriding ``"general"``.
         float_format: Excel number format for floats (e.g. ``"0.00"``).
-        index_columns: Column names that should be rendered **bold**.
-        autofit: Automatically adjust column widths (default ``False``).
+        index_columns: Column names that should be rendered **bold**. A name
+            that no sheet has warns and is skipped.
+        autofit: Size each column to its widest value (default ``False``). Every
+            sheet is then buffered in memory instead of written in
+            constant-memory mode.
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
         column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
         dedupe_strings: Per-sheet shared-string deduplication — dict keyed by
@@ -857,7 +869,7 @@ def write_worksheets(
                                  "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}}
                 ```
 
-            A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
+            A value is text, ``RichText``, a number, a bool, a date, a time or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
             also takes ``format`` and ``note``. Cells on or above the header row
             keep constant-memory mode; one below it is written after the data and
@@ -1050,7 +1062,7 @@ def write_csv(
     delimiter: Optional[str] = None,
     sanitize_formulas: bool = False,
     bom: bool = False,
-    columns: Optional[List[str]] = None,
+    columns: Optional[Sequence[str]] = None,
     header: bool = True,
     na_rep: Optional[str] = None,
     inf_value: Optional[str] = None,
@@ -1070,8 +1082,9 @@ def write_csv(
             file, FIFO or device, and a file in a directory where no new file
             can be created, is written through directly instead; a
             failure there empties a regular file and never unlinks the name. A
-            buffer receives the whole file in a single ``write()`` call, so it
-            is held in memory first.
+            file object (opened in binary mode) receives the output in chunks
+            too; bytes it has taken cannot be taken back, so a failed write may
+            leave some rows in it.
         delimiter: Column delimiter (default ``","``). Use ``"\\t"`` for TSV.
             A field holding it is quoted. A quote, a line break, a letter, a
             digit, or ``. - + :`` raises ``ValueError``. In a one-column file an empty field

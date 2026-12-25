@@ -5,15 +5,13 @@ use rust_xlsxwriter::Format;
 use std::collections::HashMap;
 
 use crate::data_types::{FreezePanesConfig, WorksheetData};
-use crate::dataframe::{map_pandas_kind, polars_kind, write_dataframe};
+use crate::dataframe::write_dataframe;
 use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
 use crate::errors::{
     aware_column_err, check_column_count, row_limit_err, xlsx_err, LAST_COL, LAST_ROW,
 };
 use crate::errors::{string_err, Loc};
-use crate::excel_write::{
-    write_all_headers, write_bool_opt, write_num, write_string_opt, write_url_or_text,
-};
+use crate::excel_write::{write_all_headers, write_num, write_opt, write_url_or_text};
 use crate::value_cascade::ColType;
 use crate::value_cascade::{classify_and_write, try_cached, CellWriter};
 use crate::workbook_io::save_workbook;
@@ -201,7 +199,7 @@ impl<'a> ExcelCell<'a> {
             .map_err(|e| string_err(e, s, self.loc()));
         }
         // The column format wins on a band row too, as it does for numbers.
-        write_string_opt(
+        write_opt(
             self.worksheet,
             self.row,
             self.col,
@@ -234,7 +232,7 @@ impl CellWriter for ExcelCell<'_> {
 
     fn write_bool(&mut self, b: bool) -> PyResult<()> {
         self.unfilterable.mark(self.col);
-        write_bool_opt(
+        write_opt(
             self.worksheet,
             self.row,
             self.col,
@@ -296,6 +294,7 @@ impl CellWriter for ExcelCell<'_> {
             self.col,
             self.col_override.or(self.text_fmt),
         )
+        .map_err(|e| string_err(e, &r.plain(), self.loc()))
     }
 
     fn write_time(&mut self, t: &Bound<'_, PyTime>) -> PyResult<()> {
@@ -365,6 +364,31 @@ fn write_worksheet_content(
     let first_data_row = layout.first_data_row();
     let header_row = layout.header_row;
     let banding = layout.band_color.is_some();
+    let write_df = |worksheet: &mut rust_xlsxwriter::Worksheet,
+                    df: &Py<PyAny>,
+                    polars: bool,
+                    final_headers: &mut Vec<String>,
+                    data_rows: &mut u32| {
+        write_dataframe(
+            worksheet,
+            py,
+            df,
+            final_headers,
+            data_rows,
+            column_formats,
+            float_fmt.as_ref(),
+            &datetime_fmt,
+            bold_headers,
+            &bold_fmt,
+            index_columns,
+            header_format,
+            layout,
+            url_columns,
+            &formula_cols,
+            columns,
+            polars,
+        )
+    };
 
     match records {
         WorksheetData::ArrowDataFrame(stream_obj) => {
@@ -567,7 +591,7 @@ fn write_worksheet_content(
             };
 
             if let Err(stream_err) = arrow_ok {
-                if started {
+                if started || crate::errors::must_propagate(py, &stream_err) {
                     return Err(stream_err);
                 }
                 let df = stream_obj.bind(py);
@@ -575,54 +599,13 @@ fn write_worksheet_content(
                 if !df.hasattr("columns")? || !df.hasattr("dtypes")? {
                     return Err(stream_err);
                 }
-                if polars {
-                    write_dataframe(
-                        worksheet,
-                        py,
-                        stream_obj,
-                        &mut final_headers,
-                        &mut data_rows,
-                        column_formats,
-                        float_fmt.as_ref(),
-                        &datetime_fmt,
-                        bold_headers,
-                        &bold_fmt,
-                        index_columns,
-                        header_format,
-                        layout,
-                        url_columns,
-                        &formula_cols,
-                        columns,
-                        true,
-                        "to_list",
-                        |dtype| Ok(polars_kind(&dtype.to_string())),
-                    )?;
-                } else {
-                    write_dataframe(
-                        worksheet,
-                        py,
-                        stream_obj,
-                        &mut final_headers,
-                        &mut data_rows,
-                        column_formats,
-                        float_fmt.as_ref(),
-                        &datetime_fmt,
-                        bold_headers,
-                        &bold_fmt,
-                        index_columns,
-                        header_format,
-                        layout,
-                        url_columns,
-                        &formula_cols,
-                        columns,
-                        false,
-                        "tolist",
-                        |dtype| {
-                            let kind: String = dtype.getattr("kind")?.extract()?;
-                            Ok(map_pandas_kind(kind.chars().next().unwrap_or('O')))
-                        },
-                    )?;
-                }
+                write_df(
+                    worksheet,
+                    stream_obj,
+                    polars,
+                    &mut final_headers,
+                    &mut data_rows,
+                )?;
             }
         }
 
@@ -669,24 +652,43 @@ fn write_worksheet_content(
             let fill_gaps = layout.reps().na.is_some() || banding || layout.unfilterable.on();
             let mut filled: Vec<bool> = Vec::new();
 
-            for (row_idx, row_res) in rows.enumerate() {
-                let row_obj = row_res?;
-                let row_dict = row_obj.cast::<pyo3::types::PyDict>().map_err(|_| {
-                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                        "Items in records must be dictionaries",
-                    )
-                })?;
+            let mut rows = rows.enumerate();
+            loop {
+                let (row_idx, row_obj) = match rows.next() {
+                    Some((i, row)) => (i, Some(row?)),
+                    None => (0, None),
+                };
+                let row_dict = row_obj
+                    .as_ref()
+                    .map(|row| {
+                        row.cast::<pyo3::types::PyDict>().map_err(|_| {
+                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                                "Items in records must be dictionaries",
+                            )
+                        })
+                    })
+                    .transpose()?;
 
                 if !headers_written {
                     let mut keys: Vec<String> = Vec::new();
-                    for key in row_dict.keys().iter() {
-                        let key = key.cast_into::<PyString>().map_err(|_| {
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                                "Record keys must be strings",
-                            )
-                        })?;
-                        keys.push(key.to_str()?.to_owned());
-                        header_keys.push(key.unbind());
+                    match row_dict {
+                        Some(row_dict) => {
+                            for key in row_dict.keys().iter() {
+                                let key = key.cast_into::<PyString>().map_err(|_| {
+                                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                                        "Record keys must be strings",
+                                    )
+                                })?;
+                                keys.push(key.to_str()?.to_owned());
+                                header_keys.push(key.unbind());
+                            }
+                        }
+                        // No records, but `columns` names the header, as an
+                        // empty DataFrame's columns do.
+                        None => match columns {
+                            Some(names) => keys.clone_from(names),
+                            None => break,
+                        },
                     }
                     // Validated against the first record, the only one whose
                     // keys are known before the stream is consumed. A note
@@ -749,6 +751,7 @@ fn write_worksheet_content(
                     note_seen = vec![false; note_targets.len()];
                     headers_written = true;
                 }
+                let Some(row_dict) = row_dict else { break };
 
                 let row_u32 = match u32::try_from(row_idx)
                     .ok()
@@ -889,7 +892,7 @@ fn write_worksheet_content(
                 }
                 data_rows = row_idx as u32 + 1;
             }
-            if let Some(i) = note_seen.iter().position(|seen| !seen) {
+            if let Some(i) = note_seen.iter().position(|seen| !seen && data_rows > 0) {
                 return Err(crate::options::value_err(format!(
                     "note_columns on sheet '{}': '{}' is in no record",
                     worksheet.name(),
@@ -899,54 +902,10 @@ fn write_worksheet_content(
         }
 
         WorksheetData::PandasDataFrame(df) => {
-            write_dataframe(
-                worksheet,
-                py,
-                df,
-                &mut final_headers,
-                &mut data_rows,
-                column_formats,
-                float_fmt.as_ref(),
-                &datetime_fmt,
-                bold_headers,
-                &bold_fmt,
-                index_columns,
-                header_format,
-                layout,
-                url_columns,
-                &formula_cols,
-                columns,
-                false,
-                "tolist",
-                |dtype| {
-                    let kind: String = dtype.getattr("kind")?.extract()?;
-                    Ok(map_pandas_kind(kind.chars().next().unwrap_or('O')))
-                },
-            )?;
+            write_df(worksheet, df, false, &mut final_headers, &mut data_rows)?;
         }
-
         WorksheetData::PolarsDataFrame(df) => {
-            write_dataframe(
-                worksheet,
-                py,
-                df,
-                &mut final_headers,
-                &mut data_rows,
-                column_formats,
-                float_fmt.as_ref(),
-                &datetime_fmt,
-                bold_headers,
-                &bold_fmt,
-                index_columns,
-                header_format,
-                layout,
-                url_columns,
-                &formula_cols,
-                columns,
-                true,
-                "to_list",
-                |dtype| Ok(polars_kind(&dtype.to_string())),
-            )?;
+            write_df(worksheet, df, true, &mut final_headers, &mut data_rows)?;
         }
     }
 
@@ -1035,6 +994,65 @@ fn write_worksheet_content(
 
     // What a chartsheet needs to read this sheet.
     Ok((final_headers, data_rows))
+}
+
+/// Warn about each `index_columns` name that no sheet has, as
+/// `column_formats` warns about its unknown names. The option is
+/// workbook-wide, so a name only one sheet has is not unknown.
+fn warn_unknown_index_columns(
+    py: Python,
+    index_columns: Option<&Vec<String>>,
+    sheets: &[&[String]],
+    workbook: bool,
+) -> PyResult<()> {
+    for name in index_columns.into_iter().flatten() {
+        if sheets.iter().any(|headers| headers.contains(name)) {
+            continue;
+        }
+        let what = if workbook {
+            "no sheet has a column"
+        } else {
+            "unknown column"
+        };
+        crate::errors::warn_py(py, &format!("index_columns: {what} '{name}', skipped"))?;
+    }
+    Ok(())
+}
+
+/// Warn when a path target ends in `.csv` or `.tsv`: these functions write a
+/// workbook whatever the extension says.
+fn warn_csv_path(py: Python, function: &str, target: &Py<PyAny>) -> PyResult<()> {
+    let Ok(path) = target.extract::<std::path::PathBuf>(py) else {
+        return Ok(());
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if let Some(ext @ ("csv" | "tsv")) = ext.as_deref() {
+        crate::errors::warn_py(
+            py,
+            &format!(
+                "{function}: '{}' ends in .{ext}, but {function} always writes an xlsx \
+                 workbook; use write_csv, or FastExcel, which picks the format from the \
+                 extension",
+                path.display()
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Refuse a header row past Excel's last row before anything is written; the
+/// crate would only refuse it once a cell landed there, and not at all for
+/// an empty sheet.
+fn check_header_row(row: u32, at: &str) -> PyResult<()> {
+    if row > LAST_ROW {
+        return Err(crate::options::value_err(format!(
+            "{at}: {row} is past Excel's last row ({LAST_ROW}, counted from 0)"
+        )));
+    }
+    Ok(())
 }
 
 /// [`keyed_get`] plus extraction, treating an explicit `None` as absent.
@@ -1238,6 +1256,7 @@ pub fn write_worksheets(
     chartsheets: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
+    warn_csv_path(py, "write_worksheets", &file_name)?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(
         py,
@@ -1249,6 +1268,14 @@ pub fn write_worksheets(
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     let mut chartsheets = crate::charts::parse_chartsheets(chartsheets.as_ref())?;
+    // Every name up front, so a bad one late in the list costs no sheet's
+    // work, and a reused one is found before anything is written.
+    let mut taken = HashMap::new();
+    let names = records_with_sheet_name.iter().map(|(n, _)| n);
+    for name in names.chain(chartsheets.iter().map(|c| &c.name)) {
+        ensure_valid_sheet_name(name)?;
+        claim_sheet_name(&mut taken, name)?;
+    }
     // Each data sheet's headers, header row and row count, for the charts.
     let mut written: HashMap<String, (Vec<String>, u32, u32)> = HashMap::new();
     let mut hidden = Vec::new();
@@ -1306,16 +1333,13 @@ pub fn write_worksheets(
             ],
         )?;
     }
-    let mut taken = HashMap::new();
     for (sheet_name, records) in records_with_sheet_name {
-        ensure_valid_sheet_name(&sheet_name)?;
-        claim_sheet_name(&mut taken, &sheet_name)?;
-
         let dedupe = keyed_extract::<bool>(dedupe_strings.as_ref(), &sheet_name, "dedupe_strings")?
             .unwrap_or(false);
 
         let sheet_header_row =
             keyed_extract::<u32>(header_row.as_ref(), &sheet_name, "header_row")?.unwrap_or(0);
+        check_header_row(sheet_header_row, &format!("header_row['{sheet_name}']"))?;
         let sheet_band = keyed_extract::<String>(banded_rows.as_ref(), &sheet_name, "banded_rows")?;
         let layout = crate::layout::resolve_layout(
             sheet_header_row,
@@ -1349,8 +1373,11 @@ pub fn write_worksheets(
         )?;
 
         // Tables and filter criteria need the buffered writer; see
-        // `SheetLayout::needs_buffered_rows`.
-        let worksheet = if dedupe || layout.needs_buffered_rows() {
+        // `SheetLayout::needs_buffered_rows`. So does autofit: in
+        // constant-memory mode the crate sizes columns from the last row only.
+        // ponytail: autofit buffers the whole sheet; track per-column widths
+        // in the cell writers if memory on huge autofit sheets matters.
+        let worksheet = if dedupe || autofit || layout.needs_buffered_rows() {
             workbook.add_worksheet()
         } else {
             workbook
@@ -1405,11 +1432,12 @@ pub fn write_worksheets(
         written.insert(sheet_name, (headers, layout.header_row, rows));
     }
 
+    let all_headers: Vec<&[String]> = written.values().map(|(h, _, _)| h.as_slice()).collect();
+    warn_unknown_index_columns(py, index_columns.as_ref(), &all_headers, true)?;
+
     // In position order, so each insert lands where it was asked to.
     chartsheets.sort_by_key(|c| c.position.unwrap_or(usize::MAX));
     for sheet in &chartsheets {
-        ensure_valid_sheet_name(&sheet.name)?;
-        claim_sheet_name(&mut taken, &sheet.name)?;
         let (headers, header_row, data_rows) = written.get(&sheet.source).ok_or_else(|| {
             crate::options::value_err(format!(
                 "chartsheets['{}']: no data sheet named '{}'",
@@ -1522,6 +1550,7 @@ pub fn write_worksheet(
         .map(|v| crate::options::extract_as(&v, "header_row", "write_worksheet"))
         .transpose()?
         .unwrap_or(0);
+    check_header_row(header_row, "header_row")?;
     let layout = crate::layout::resolve_layout(
         header_row,
         merge_ranges.as_ref(),
@@ -1550,15 +1579,16 @@ pub fn write_worksheet(
         charts.as_ref(),
         table.as_ref(),
     )?;
+    warn_csv_path(py, "write_worksheet", &file_name)?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
     crate::workbook_io::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
-    // Tables and filter criteria need the buffered writer; see
-    // `SheetLayout::needs_buffered_rows`.
-    let worksheet = if dedupe_strings || layout.needs_buffered_rows() {
+    // Tables, filter criteria and autofit need the buffered writer; see the
+    // multi-sheet writer above.
+    let worksheet = if dedupe_strings || autofit || layout.needs_buffered_rows() {
         workbook.add_worksheet()
     } else {
         workbook
@@ -1574,7 +1604,7 @@ pub fn write_worksheet(
     let hdr_borrow = header_format.as_ref().map(|h| h.borrow());
     let hdr_ref = hdr_borrow.as_deref();
 
-    write_worksheet_content(
+    let (headers, _) = write_worksheet_content(
         worksheet,
         &records,
         password.as_ref(),
@@ -1595,6 +1625,7 @@ pub fn write_worksheet(
         columns.as_ref(),
         py,
     )?;
+    warn_unknown_index_columns(py, index_columns.as_ref(), &[&headers], false)?;
     crate::workbook_extras::apply_protection(worksheet, protection.as_ref());
     let hidden: Vec<_> = layout
         .view

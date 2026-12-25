@@ -221,3 +221,19 @@ def test_width_above_excels_max_is_capped(tmp_path, kwargs):
     p = tmp_path / "w.xlsx"
     write_worksheet(RECORDS, p, autofit=False, **kwargs)
     assert widths(p)["B"] == approx_width(255)
+
+
+def test_none_in_a_positional_list_skips_the_column(tmp_path):
+    path = tmp_path / "w.xlsx"
+    write_worksheet(RECORDS, str(path), column_widths=[None, 20])
+    got = widths(path)
+    assert "A" not in got
+    assert got["B"] == pytest.approx(20, abs=1)
+
+
+@pytest.mark.parametrize(
+    "spec, where", [(["wide"], r"column_widths\[0\]"), ({"var": "wide"}, r"column_widths\['var'\]")]
+)
+def test_a_width_that_is_not_a_number_names_where(tmp_path, spec, where):
+    with pytest.raises(TypeError, match=where + ": a width is a number, not str"):
+        write_worksheet(RECORDS, str(tmp_path / "w.xlsx"), column_widths=spec)

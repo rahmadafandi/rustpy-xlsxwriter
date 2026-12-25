@@ -111,7 +111,7 @@ def test_autofilter_and_totals_cover_the_computed_column(tmp_path):
     )
     ws = _sheet(path)
     assert ws.auto_filter.ref == "A1:C4"
-    assert ws["C5"].value == "=SUM(C2:C4)"
+    assert ws["C5"].value == "=SUBTOTAL(109,C2:C4)"
 
 
 # --- the formula language itself -----------------------------------------

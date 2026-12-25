@@ -4,7 +4,7 @@ from datetime import date, datetime
 import openpyxl
 import polars as pl
 import pytest
-from conftest import XLSX_MAGIC
+from conftest import sheet_values
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet
 
@@ -40,8 +40,7 @@ class TestPolarsSingleSheet:
         buf = io.BytesIO()
         df = pl.DataFrame({"X": [10, 20]})
         FastExcel(buf).sheet("Sheet1", df).save()
-        buf.seek(0)
-        assert buf.read(4) == XLSX_MAGIC
+        assert sheet_values(buf) == [("X",), (10,), (20,)]
 
     def test_mixed_column_types(self, tmp_path):
         df = pl.DataFrame(

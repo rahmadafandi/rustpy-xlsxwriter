@@ -23,6 +23,8 @@ rows = [
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 A computed `total` column, a totals row under the data, and clickable links.
 None of it needs a cell range written by hand.
 
@@ -73,6 +75,13 @@ handled for you: the "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
     valid formulas. `=NOTAFUNC(A1)` therefore reaches the file and shows
     `#NAME?` in that cell.
 
+    A `{name}` placeholder the option does not support, such as a misspelled
+    `{rw}`, raises `ValueError` listing the ones it does. That holds for every
+    formula option: `formula_columns` and the conditional format and data
+    validation formulas take `{row}` and `{first}`, and `totals_row` takes
+    `{col}`, `{first}` and `{last}`. Braces inside a
+    quoted string or an array constant such as `{1,2,3}` are left alone.
+
     A malformed formula never corrupts the file: it opens and shows an error
     value in the one cell. Validation moves the discovery from "when someone
     opens the report" to "when the export runs".
@@ -107,6 +116,10 @@ actually written:
   index depends on how much data there was.
 - The row is skipped when there are no data rows, since the range would be
   empty.
+- With an [autofilter](autofilter.md) on the sheet, an aggregate is written
+  as `SUBTOTAL(109,B2:B4)` and the like, so rows the filter hides are left
+  out of the total. Without one it stays `SUM(...)`. A raw formula is written
+  as given.
 - Inside an [Excel table](tables.md#totals-row) the row becomes the table's
   own totals row, written as `SUBTOTAL`.
 

@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDict, PyList};
 use rust_xlsxwriter::{Image, Worksheet};
 
-use crate::errors::xlsx_err;
+use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
 use crate::options::{extract_as, opt_at, reject_unknown_keys, value_err};
 
 const KEYS: [&str; 11] = [
@@ -87,7 +87,7 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     // scale of 0 or less, writes NaN into the drawing, and loops for as long
     // as it takes to count the rows a vast one covers.
     let scale = |key: &str| -> PyResult<Option<f64>> {
-        let s = opt_at::<f64>(map, key, &at)?;
+        let s = crate::options::opt_num_at::<f64>(map, key, &at)?;
         match s {
             Some(v) if !(v.is_finite() && v > 0.0) => Err(value_err(format!(
                 "{at}: '{key}' must be a finite number above 0, not {v}"
@@ -133,8 +133,8 @@ fn build(map: &Bound<'_, PyDict>, index: usize) -> PyResult<Placed> {
     }
 
     let at = format!("images[{index}]");
-    let row = crate::options::opt_at(map, "row", &at)?.unwrap_or(0);
-    let col = crate::options::opt_at(map, "col", &at)?.unwrap_or(0);
+    let row = crate::options::opt_num_at(map, "row", &at)?.unwrap_or(0);
+    let col = crate::options::opt_num_at(map, "col", &at)?.unwrap_or(0);
     // A fitted image is checked against its cell in `apply`, once the cell's
     // size is final.
     let size = |px: f64, dpi: f64, s: Option<f64>| px * s.unwrap_or(1.0) * 96.0 / dpi;
@@ -347,10 +347,10 @@ fn check_fit(index: usize, placed: &Placed, width: Option<u32>, height: u32) -> 
             "{at}: 'fit_to_cell' fills its cell's {size}, which reaches past Excel's last {what}"
         )))
     };
-    if fills.0 && col == 16_383 {
+    if fills.0 && col as usize == LAST_COL {
         return past("width", "column");
     }
-    if fills.1 && row == 1_048_575 {
+    if fills.1 && row == LAST_ROW {
         return past("height", "row");
     }
     Ok(())

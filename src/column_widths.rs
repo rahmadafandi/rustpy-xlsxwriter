@@ -15,11 +15,26 @@ fn is_valid_width(w: f64) -> bool {
     w.is_finite() && w >= 0.0
 }
 
+/// A width, or a `TypeError` naming where it was given.
+fn width_of(val: &Bound<'_, PyAny>, at: &str) -> PyResult<f64> {
+    val.extract().map_err(|_| {
+        let name = val
+            .get_type()
+            .name()
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        PyErr::new::<pyo3::exceptions::PyTypeError, _>(format!(
+            "{at}: a width is a number, not {name}"
+        ))
+    })
+}
+
 /// Apply explicit column widths AFTER `autofit()` so they override it.
 ///
 /// `uniform` (from `column_width`) sets every column as a base layer;
 /// `spec` (from `column_widths`) then overrides individual columns —
-/// a dict keyed by header name, or a positional list. Unknown names,
+/// a dict keyed by header name, or a positional list where `None` leaves a
+/// column alone. Unknown names,
 /// out-of-range list indices, and invalid widths emit a `UserWarning`
 /// and are skipped. An unsupported `spec` type raises `ValueError`.
 pub fn apply_column_widths(
@@ -50,7 +65,7 @@ pub fn apply_column_widths(
     if let Ok(dict) = spec.cast::<PyDict>() {
         for (key, val) in dict.iter() {
             let name: String = key.extract()?;
-            let width: f64 = val.extract()?;
+            let width = width_of(&val, &format!("column_widths['{name}']"))?;
             match headers.iter().position(|h| h == &name) {
                 Some(idx) if is_valid_width(width) => {
                     worksheet
@@ -69,7 +84,6 @@ pub fn apply_column_widths(
         }
     } else if let Ok(list) = spec.cast::<PyList>() {
         for (idx, item) in list.iter().enumerate() {
-            let width: f64 = item.extract()?;
             if idx as u16 >= ncols {
                 warn_py(
                     py,
@@ -77,6 +91,11 @@ pub fn apply_column_widths(
                 )?;
                 continue;
             }
+            // Leaves the column as it is, as in `column_formats`.
+            if item.is_none() {
+                continue;
+            }
+            let width = width_of(&item, &format!("column_widths[{idx}]"))?;
             if is_valid_width(width) {
                 worksheet
                     .set_column_width(idx as u16, width.min(MAX_COLUMN_WIDTH))

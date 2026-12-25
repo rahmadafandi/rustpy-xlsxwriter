@@ -253,8 +253,8 @@ def test_duration_message_says_what_to_do():
         write_csv(pl.DataFrame({"v": [dt.timedelta(seconds=5)]}), io.BytesIO())
 
 
-def test_message_says_earlier_files_were_missing_the_column():
-    with pytest.raises(ValueError, match="empty cells without an error"):
+def test_message_names_the_column_and_type_without_history():
+    with pytest.raises(ValueError, match=r"^column 'v' has Arrow type .*first\.$"):
         write_csv(pl.DataFrame({"v": [[1]]}), io.BytesIO())
 
 

@@ -20,6 +20,8 @@ header = Format().set_bold().set_background_color("#1F4E78").set_font_color("whi
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 That covers most reports: a header style, a number format per column, widths
 sized to the contents and a frozen header row. The rest of this page goes into
 each piece.
@@ -34,6 +36,8 @@ or to the header row with `header_format`.
 - Enum-valued setters take lowercase strings: `set_align("center")`,
   `set_border("thin")`.
 - A column's format wins over `float_format` and `datetime_format`.
+- `index_columns` makes the named columns bold, like a row label. An unknown
+  name warns and is skipped.
 
 !!! warning "Dates need a number format"
 
@@ -67,8 +71,10 @@ the plain text, `Total: 5 items`.
 ## Column widths
 
 Columns use Excel's default width unless you ask for something else. Pass
-`autofit=True` to the constructor to size them to their contents, or set
-widths yourself, in Excel character units:
+`autofit=True` to the constructor to size them to their contents (this
+[buffers the sheet](../performance.md#constant-memory-mode), so prefer explicit
+widths for a very large export), or set widths yourself, in Excel character
+units:
 
 ```python
 (
@@ -82,6 +88,8 @@ widths yourself, in Excel character units:
 
 - `column_widths` overrides `column_width` for the columns it names, and
   explicit widths win over `autofit=True`.
+- In the positional list, `None` skips a column: `[22, None, 7]` leaves the
+  second at its default.
 - An unknown name or an out-of-range index warns and is skipped.
 - A width above 255, Excel's maximum, is written as 255.
 
@@ -128,7 +136,8 @@ under_header = Format().set_border_bottom("thin")
 ```
 
 1.  The header goes on row 1 (0-based), leaving row 0 free for banners. Data
-    starts on the row after the header.
+    starts on the row after the header. A `header_row` past Excel's last
+    row raises `ValueError`.
 2.  `(first_row, first_col, last_row, last_col, value[, format])`. Here
     "Numbers" spans B1:C1, above the `price` and `qty` headers. `value` takes
     anything a [`cells`](#single-cells) value does, or `None` for a blank.
@@ -182,7 +191,8 @@ import datetime
 )
 ```
 
-A value is text, `RichText`, a number, a bool, a date or `None`. Text is never
+A value is text, `RichText`, a number, a bool, a date, a `datetime.time`
+(a real time cell, shown `hh:mm:ss`) or `None`. Text is never
 read as a formula, so a formula goes under `formula`. The dict form also takes
 `format` and `note`.
 

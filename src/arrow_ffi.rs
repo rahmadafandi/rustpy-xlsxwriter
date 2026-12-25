@@ -39,9 +39,13 @@ pub fn stream_to_reader(
         let cap_ptr =
             pyo3::ffi::PyCapsule_GetPointer(capsule_bound.as_ptr(), c"arrow_array_stream".as_ptr());
         if cap_ptr.is_null() {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                "Failed to get pointer from Arrow PyCapsule",
-            ));
+            // Taking the pending error clears it; one left set makes the next
+            // Python call fail with a SystemError.
+            let err = PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "__arrow_c_stream__() did not return an 'arrow_array_stream' PyCapsule",
+            );
+            err.set_cause(py, Some(PyErr::fetch(py)));
+            return Err(err);
         }
         cap_ptr as *mut FFI_ArrowArrayStream
     };

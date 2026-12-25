@@ -6,6 +6,7 @@ import io
 import openpyxl
 import pandas as pd
 import pytest
+from conftest import load_sheet
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet
 
@@ -20,7 +21,7 @@ def _write(data=ROWS, **kwargs):
 
 
 def _sheet(**kwargs):
-    return openpyxl.load_workbook(_write(**kwargs)).active
+    return load_sheet(_write(**kwargs))
 
 
 def test_values_of_each_type_above_the_header():
@@ -178,7 +179,7 @@ def test_a_numpy_datetime64_is_a_datetime_in_cells_and_merges():
 
     sheet = _sheet(
         header_row=2,
-        cells={"D1": np.datetime64("2024-01-02T03:04"), "E1": np.datetime64("NaT")},
+        cells={"D1": np.datetime64("2024-01-02T03:04"), "E1": np.datetime64("NaT", "ns")},
         merge_ranges=[(0, 0, 0, 1, np.datetime64("2024-01-02"))],
     )
     assert sheet["D1"].value == datetime.datetime(2024, 1, 2, 3, 4)

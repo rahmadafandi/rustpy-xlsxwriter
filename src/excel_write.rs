@@ -2,85 +2,29 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
+use rust_xlsxwriter::{Format, IntoExcelData, Worksheet};
 use std::borrow::Cow;
 
 use crate::errors::{warn_py, xlsx_err};
 
-/// Write a string cell, with an optional explicit format.
-pub fn write_string_opt(
+/// Write any value the crate takes as a cell, with an optional explicit
+/// format.
+pub fn write_opt(
     worksheet: &mut Worksheet,
     row: u32,
     col: u16,
-    val: &str,
+    val: impl IntoExcelData,
     fmt: Option<&Format>,
 ) -> PyResult<()> {
-    if let Some(fmt) = fmt {
-        worksheet
-            .write_string_with_format(row, col, val, fmt)
-            .map_err(xlsx_err)?;
-    } else {
-        worksheet.write_string(row, col, val).map_err(xlsx_err)?;
+    match fmt {
+        Some(fmt) => worksheet.write_with_format(row, col, val, fmt),
+        None => worksheet.write(row, col, val),
     }
+    .map_err(xlsx_err)?;
     Ok(())
 }
 
-/// Write a numeric cell, with an optional explicit format. Unlike [`write_num`]
-/// this does NOT guard NaN/Inf — callers use it for integer values (and Arrow
-/// integral columns) that can never be NaN/Inf.
-pub fn write_number_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: f64,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    if let Some(fmt) = fmt {
-        worksheet
-            .write_number_with_format(row, col, val, fmt)
-            .map_err(xlsx_err)?;
-    } else {
-        worksheet.write_number(row, col, val).map_err(xlsx_err)?;
-    }
-    Ok(())
-}
-
-/// Write a boolean cell, with an optional explicit format.
-pub fn write_bool_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: bool,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    if let Some(fmt) = fmt {
-        worksheet
-            .write_boolean_with_format(row, col, val, fmt)
-            .map_err(xlsx_err)?;
-    } else {
-        worksheet.write_boolean(row, col, val).map_err(xlsx_err)?;
-    }
-    Ok(())
-}
-
-/// Write a datetime cell, with an optional explicit format. `None` relies on
-/// the column format having been set already.
-pub fn write_datetime_opt(
-    worksheet: &mut Worksheet,
-    row: u32,
-    col: u16,
-    val: &ExcelDateTime,
-    fmt: Option<&Format>,
-) -> PyResult<()> {
-    if let Some(fmt) = fmt {
-        worksheet
-            .write_datetime_with_format(row, col, val, fmt)
-            .map_err(xlsx_err)?;
-    } else {
-        worksheet.write_datetime(row, col, val).map_err(xlsx_err)?;
-    }
-    Ok(())
-}
+// The typed names `arrow_writer` still calls; each is `write_opt`.
 
 /// How missing values and the infinities are rendered.
 ///
@@ -141,15 +85,10 @@ pub fn write_num(
     if val.is_nan() || val.is_infinite() {
         // Keep the format on the text so a banded row has no unshaded hole.
         let text = reps.text_for(val).unwrap_or(Cow::Borrowed(""));
-        write_string_opt(worksheet, row, col, &text, float_fmt)?;
-    } else if let Some(fmt) = float_fmt {
-        worksheet
-            .write_number_with_format(row, col, val, fmt)
-            .map_err(xlsx_err)?;
+        write_opt(worksheet, row, col, text, float_fmt)
     } else {
-        worksheet.write_number(row, col, val).map_err(xlsx_err)?;
+        write_opt(worksheet, row, col, val, float_fmt)
     }
-    Ok(())
 }
 
 /// Largest integer magnitude an f64 holds for every value up to it. Past it
@@ -177,11 +116,11 @@ impl BigInts {
     ) -> PyResult<bool> {
         match int {
             Some(v) if v.unsigned_abs() <= MAX_EXACT_INT => {
-                write_number_opt(worksheet, row, col, v as f64, fmt).map(|()| true)
+                write_opt(worksheet, row, col, v as f64, fmt).map(|()| true)
             }
             _ => {
                 *self.0.borrow_mut().entry(col).or_default() += 1;
-                write_string_opt(worksheet, row, col, &digits()?, fmt).map(|()| false)
+                write_opt(worksheet, row, col, digits()?, fmt).map(|()| false)
             }
         }
     }
@@ -199,7 +138,7 @@ impl BigInts {
         // Only a real int is too big; anything else that fails, such as a
         // missing marker, is not one and errors as it used to.
         if int.is_none() && !value.is_instance_of::<pyo3::types::PyInt>() {
-            return write_number_opt(worksheet, row, col, value.extract()?, fmt).map(|()| true);
+            return write_opt(worksheet, row, col, value.extract::<f64>()?, fmt).map(|()| true);
         }
         let digits = || Ok(value.str()?.to_str()?.to_owned());
         self.write(worksheet, row, col, int, digits, fmt)
@@ -263,7 +202,7 @@ pub fn write_url_or_text(
     if wrote {
         return Ok(());
     }
-    write_string_opt(worksheet, row, col, val, col_fmt.or(plain))
+    write_opt(worksheet, row, col, val, col_fmt.or(plain))
 }
 
 /// One column's link settings.
@@ -293,11 +232,7 @@ pub fn resolve_url_columns(
     let Some(spec) = url_columns else {
         return Ok(cols);
     };
-    let warnings = py.import("warnings")?;
-    let warn = |msg: String| -> PyResult<()> {
-        warnings.call_method1("warn", (msg,))?;
-        Ok(())
-    };
+    let warn = |msg: String| warn_py(py, &msg);
 
     let pairs: Vec<(String, Option<String>)> = if let Ok(map) = spec.cast::<PyDict>() {
         map.iter()
@@ -358,20 +293,10 @@ pub fn write_header(
             .set_column_format(col, bold_fmt)
             .map_err(xlsx_err)?;
     }
-    if let Some(fmt) = header_fmt {
-        worksheet
-            .write_string_with_format(row, col, header, &with_row(fmt))
-            .map_err(xlsx_err)?;
-        return Ok(());
-    }
-    if bold_headers {
-        worksheet
-            .write_string_with_format(row, col, header, &with_row(bold_fmt))
-            .map_err(xlsx_err)?;
-    } else {
-        worksheet.write_string(row, col, header).map_err(xlsx_err)?;
-    }
-    Ok(())
+    let fmt = header_fmt
+        .or(bold_headers.then_some(bold_fmt))
+        .map(with_row);
+    write_opt(worksheet, row, col, header, fmt.as_deref())
 }
 
 /// `fmt` with `row_fmt` merged in, the cell's own properties winning.

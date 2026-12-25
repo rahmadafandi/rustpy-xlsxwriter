@@ -3,9 +3,15 @@
 Every option on one page, with a link to where the guide explains it. The
 full signatures and types are in the [API reference](api/index.md).
 
-`write_worksheet` takes the same keywords as `.sheet()` plus the constructor's.
-`write_worksheets` takes them too, keyed by sheet name; see
-[per-sheet options](getting-started.md#per-sheet-options).
+`write_worksheet` and `write_worksheets` take, as keywords, the `.sheet()`
+options, the `.format()` options and these constructor options: `password`,
+`autofit`, `compression_level`, `properties`, `protection`, `defined_names` and
+`vba_project`. Freeze panes is `freeze_row` and `freeze_col` on
+`write_worksheet`, and `freeze_panes` on `write_worksheets`, which also takes
+`chartsheets` and keys its per-sheet options by sheet name; see
+[per-sheet options](getting-started.md#per-sheet-options). Both always write
+xlsx: `output_format`, `bom`, `header` and `sanitize_formulas` are
+`FastExcel` options (`write_csv` takes the last three).
 
 ## `FastExcel.sheet()`
 

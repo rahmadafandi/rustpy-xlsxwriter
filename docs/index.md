@@ -24,8 +24,7 @@ FastExcel("report.xlsx").sheet("Sheet1", records).save()
 
     ---
 
-    About 5x faster than the `csv` module for records, and about 12x faster
-    than `pandas.to_csv`.
+    About 5x faster than the `csv` module for records.
 
     [Performance](performance.md)
 

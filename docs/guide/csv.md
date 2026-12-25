@@ -14,9 +14,11 @@ FastExcel("output.tsv").sheet("Sheet1", rows).save()
 write_csv(rows, "semicolon.csv", delimiter=";")        # any other delimiter
 ```
 
+The examples below reuse `rows` and the imports above.
+
 The same inputs as for Excel work here: records, generators, DataFrames and
-Arrow tables. DataFrames go through Arrow, about 12x faster than
-`DataFrame.to_csv()`.
+Arrow tables; DataFrames go through Arrow. A CSV or TSV file holds a single
+sheet, so a second `.sheet()` call raises `ValueError`.
 
 ## Choosing the format
 
@@ -32,6 +34,10 @@ buf = io.BytesIO()
 FastExcel(buf, output_format="csv").sheet("Sheet1", rows).save()
 csv_bytes = buf.getvalue()
 ```
+
+A file object with a `.name`, such as one from `open("out.csv", "wb")`,
+takes its format from that name. A file opened in text mode (`"w"`) raises
+`TypeError`: open it with `"wb"`.
 
 For a delimiter other than `,` or tab, call `write_csv` directly.
 
@@ -80,8 +86,8 @@ with open("subset.csv", "ab") as fh:
 ## Formula injection
 
 `sanitize_formulas=True` prefixes a single quote to any text field that starts
-with `=`, `+`, `-` or `@`, so a spreadsheet opens it as text instead of
-running it as a formula. Use it for CSV files built from user input:
+with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet opens it
+as text instead of running it as a formula. Use it for CSV files built from user input:
 
 ```python
 write_csv([{"comment": "=HYPERLINK(\"http://evil\")"}], "safe.csv", sanitize_formulas=True)
@@ -101,7 +107,18 @@ FastExcel("styled.csv").format(float_format="0.00").sheet("S", rows).save()
 # UserWarning: CSV/TSV output ignores Excel-only options: float_format. ...
 ```
 
-The data is still written correctly; only the styling is gone.
+The data is still written correctly; only the styling is gone. The reverse
+warns too: `header=False`, `bom=True` or `sanitize_formulas=True` on an xlsx
+target is ignored, and the builder says so.
+
+??? note "Numbers, dates and empty column lists"
+
+    - A float32 column is written with its short text, `0.1` rather than
+      `0.10000000149011612`.
+    - An Arrow `date64` value that falls on a whole day is written as a date.
+    - `columns=[]`, or data that has no columns, raises `ValueError`, since
+      there would be nothing to write. An empty list of records still writes
+      an empty file.
 
 ## Large files
 
@@ -118,8 +135,9 @@ write_csv(generate(), "export.csv")
 ```
 
 A DataFrame that cannot go through Arrow is read 65,536 rows at a time, so it
-stays flat too. A buffer such as `io.BytesIO` gets the whole file in one
-`write()` call, so the output is held in memory first.
+stays flat too. A file object (a buffer such as `io.BytesIO`, or a file opened
+with `"wb"`) gets the output in chunks as well; bytes it has taken cannot be
+taken back, so a failed write may leave some rows in it.
 
 The rows go to a temporary file beside the target, renamed onto it when the
 write finishes. If the write fails part-way, whatever was at the path before

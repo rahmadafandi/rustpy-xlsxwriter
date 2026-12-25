@@ -75,3 +75,12 @@ def test_xlsx_still_writes_the_nearest_float(tmp_path):
     write_worksheet([{"d": Decimal("1.10")}, {"d": Decimal("sNaN")}], str(path), na_rep="NA")
     ws = openpyxl.load_workbook(path).active
     assert [ws["A2"].value, ws["A3"].value] == [1.1, "NA"]
+
+
+def test_pandas_object_decimals_keep_their_own_digits():
+    """pyarrow exports an object column of Decimals at its largest scale,
+    which would write 2.5 as 2.50; the column is written value by value."""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    df = pd.DataFrame({"d": [Decimal("1.10"), Decimal("2.5"), None], "n": [1, 2, 3]})
+    assert _csv(df) == ["d,n", "1.10,1", "2.5,2", ",3"]

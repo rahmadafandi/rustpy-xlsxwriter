@@ -3,7 +3,7 @@ import io
 import openpyxl
 import pandas as pd
 import pytest
-from conftest import XLSX_MAGIC
+from conftest import load_sheet
 
 from rustpy_xlsxwriter import FastExcel
 
@@ -24,8 +24,9 @@ class TestFloatFormat:
         buf = io.BytesIO()
         df = pd.DataFrame({"Value": [123.45678]})
         FastExcel(buf).format(float_format="0.00").sheet("Sheet1", df).save()
-        buf.seek(0)
-        assert buf.read(4) == XLSX_MAGIC
+        cell = load_sheet(buf).cell(2, 1)
+        assert cell.value == pytest.approx(123.45678)
+        assert cell.number_format == "0.00"
 
 
 class TestIndexColumns:

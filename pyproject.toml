@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Office/Business :: Financial :: Spreadsheet",
     "Typing :: Typed",
 ]
@@ -43,8 +44,6 @@ Funding = "https://saweria.co/rahmadafandi"
 # the Arrow path is exercised against.
 tests = [
     "pytest",
-    "pytest-benchmark",
-    "XlsxWriter",
     "faker",
     "openpyxl",
     "pandas",
@@ -59,14 +58,25 @@ docs = [
     "mkdocstrings[python]",
     "ruff",
 ]
-# Tests plus the build, lint and docs tools the Makefile drives.
+# Tests plus the build, lint, docs and benchmark tools the Makefile drives.
 dev = [
     "rustpy-xlsxwriter[tests,docs]",
     "maturin>=1.9,<2.0",
+    "pytest-benchmark",
+    "XlsxWriter",
 ]
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
+# Repository tooling with no use when building or testing from the sdist.
+exclude = [
+    { path = ".github/**/*", format = "sdist" },
+    { path = "docs/**/*", format = "sdist" },
+    { path = "benchmarks/**/*", format = "sdist" },
+    { path = "Makefile", format = "sdist" },
+    { path = "mkdocs.yml", format = "sdist" },
+    { path = ".tool-versions", format = "sdist" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

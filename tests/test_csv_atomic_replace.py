@@ -51,6 +51,7 @@ def test_a_successful_write_still_replaces_the_file(tmp_path):
     assert path.read_text() == "a,b\n1,2\n"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 def test_the_target_keeps_its_permissions(tmp_path):
     """The rename brings a new inode, which would otherwise arrive with the
     default umask rather than the mode the caller had set."""
@@ -67,6 +68,7 @@ def test_a_new_file_is_created(tmp_path):
     assert path.read_text() == "a,b\n1,2\n"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs the resource module")
 def test_a_large_write_still_streams(tmp_path):
     """The temporary file must not bring the whole output back into memory."""
     import resource
@@ -96,6 +98,7 @@ def test_a_symlink_is_followed_not_replaced(tmp_path):
     assert real.read_text() == "a,b\n1,2\n"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs FIFOs")
 def test_a_fifo_receives_the_rows(tmp_path):
     fifo = tmp_path / "pipe.csv"
     os.mkfifo(fifo)
@@ -110,6 +113,7 @@ def test_a_fifo_receives_the_rows(tmp_path):
     assert stat.S_ISFIFO(os.stat(fifo).st_mode)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs /dev/stdout")
 def test_dev_stdout_is_written_through(capfd):
     write_csv([{"a": 1}, {"a": 2}], "/dev/stdout")
     assert capfd.readouterr().out.endswith("a\n1\n2\n")
@@ -128,6 +132,7 @@ def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
     assert real.read_text() == ""
 
 
+@pytest.mark.skipif(os.name != "posix", reason="hard links are detected on POSIX only")
 def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
     first, second = tmp_path / "first.csv", tmp_path / "second.csv"
     first.write_text("old\n")
@@ -149,6 +154,7 @@ def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
     [b"a" * 246 + b".csv", b"caf\xe9.csv"],
     ids=["250-bytes", "non-utf8"],
 )
+@pytest.mark.skipif(os.name != "posix", reason="byte file names are a POSIX notion")
 def test_the_old_file_survives_whatever_its_name(tmp_path, name):
     path = tmp_path / os.fsdecode(name)
     path.write_text("OLD CONTENT")

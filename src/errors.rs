@@ -147,6 +147,14 @@ pub fn string_err(err: PyErr, val: &str, loc: Loc<'_>) -> PyErr {
     ))
 }
 
+/// Whether `e` must reach the caller as raised rather than send a write down
+/// a slower path: Ctrl-C, `SystemExit` and running out of memory are never a
+/// quirk of the path that saw them.
+pub fn must_propagate(py: Python, e: &PyErr) -> bool {
+    !e.is_instance_of::<pyo3::exceptions::PyException>(py)
+        || e.is_instance_of::<pyo3::exceptions::PyMemoryError>(py)
+}
+
 /// Emit a Python `UserWarning` from Rust.
 pub fn warn_py(py: Python, msg: &str) -> PyResult<()> {
     py.import("warnings")?.call_method1("warn", (msg,))?;
@@ -168,6 +176,6 @@ pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
     }
     crate::options::value_err(format!(
         "column '{column}' could not be read value by value: {}",
-        crate::data_validation::message(&err)
+        crate::options::message(&err)
     ))
 }

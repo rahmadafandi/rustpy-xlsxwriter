@@ -29,6 +29,8 @@ red = Format().set_background_color("#FFC7CE")
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 All three features are given per column by header name, and their ranges come
 from the rows actually written, so there are no cell bounds to compute.
 
@@ -52,7 +54,8 @@ striped rows, and a name formulas can refer to. A dict sets the details:
 A `totals_row` becomes the table's own totals row. An aggregate there is
 written as `SUBTOTAL`, the way Excel writes it, so filtering the table changes
 the totals to match the rows left showing. Outside a table the same option
-writes a plain `SUM` over every row; see [Totals row](formulas.md#totals-row)
+writes a plain `SUM` over every row, or `SUBTOTAL` when the sheet has an
+autofilter; see [Totals row](formulas.md#totals-row)
 for the aggregates and raw formulas.
 
 ??? note "Totals in LibreOffice"
@@ -169,12 +172,14 @@ write_worksheet(rows, "icons.xlsx", conditional_formats={
 write_worksheet(rows, "rules.xlsx", conditional_formats={
     "region": {"type": "blank", "format": red},
     "amount": {"type": "error", "format": red},
-    "units": {"type": "formula", "value": "=$C2>3000", "format": red},
+    "units": {"type": "formula", "value": "=$C{row}>3000", "format": red},
 })
 ```
 
 A `formula` rule is written for the column's first data cell and Excel shifts
-it down the rows, so `$C2` means "column C on this row" for every row.
+it down the rows, so `$C{row}` means "column C on this row" for every row.
+`{row}` (or `{first}`, the same row) becomes the first data row, so the
+formula stays right whatever `header_row` is; a literal `$C2` works too.
 
 A `date` rule's `criteria` is `yesterday`, `today`, `tomorrow`,
 `last_7_days`, `last_week`, `this_week`, `next_week`, `last_month`,
@@ -223,10 +228,26 @@ write_worksheet(
 ```
 
 Types: `list` (the dropdown), `whole_number`, `decimal`, `text_length`,
-`custom` and `any`. Every rule also takes `input_title`, `input_message`,
+`custom` and `any`. Criteria are `==`, `!=`, `>`, `>=`, `<`, `<=`,
+`between` and `not_between`, or the word forms `equal_to`,
+`greater_than_or_equal_to` and so on; conditional format `cell` rules take
+the same. Rules cover the column's data rows, never the header.
+
+A `custom` rule takes a `formula`, written for the first data cell like a
+conditional format `formula` rule, with `{row}` or `{first}` for that row:
+
+```python
+write_worksheet(rows, "entry.xlsx", data_validations={
+    "units": {"type": "custom", "formula": "=MOD(B{row},10)=0",
+              "error_message": "Units come in tens"},
+})
+```
+
+Every type except `any` also takes `input_title`, `input_message`,
 `error_title`, `error_message`, `error_style` (`stop`, `warning`,
-`information`), `ignore_blank` and `show_dropdown`. Rules cover the column's
-data rows, never the header.
+`information`) and `ignore_blank`; `show_dropdown` is for `list` only, and
+`any` takes just `input_title` and `input_message`. A key the type does not
+use raises `ValueError`, naming the keys it does take.
 
 ??? note "What raises"
 
@@ -234,6 +255,8 @@ data rows, never the header.
     `ValueError` instead of producing a file Excel will not open:
 
     - an inline `list` longer than 255 characters, separators included;
+    - an `input_title` or `error_title` over 32 characters, or an
+      `input_message` or `error_message` over 255;
     - an empty `list`, or a `list` value with a comma, which Excel would split
       into two items;
     - a fraction for `whole_number` or `text_length`;

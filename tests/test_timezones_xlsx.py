@@ -396,3 +396,24 @@ def test_a_bool_among_floats_and_uuids_in_object_columns_are_written_as_given():
     out = io.BytesIO()
     write_csv(frame, out)
     assert out.getvalue().split(b"\n")[1] == b"00000000-0000-0000-0000-000000000001"
+
+
+def test_misread_timestamp_fast_path_still_finds_a_mismatch():
+    import pandas as pd
+
+    from rustpy_xlsxwriter._timezones import misread_timestamp
+
+    naive = dt.datetime(2024, 1, 1, 12)
+    aware = naive.replace(tzinfo=dt.timezone.utc)
+    day = dt.date(2024, 1, 1)
+
+    def find(values, kind):
+        return misread_timestamp(pd.DataFrame({"a": pd.Series(values, dtype=object)}), [(0, kind)])
+
+    assert find([day, None, day], "date") is None
+    assert find([naive, naive], "naive") is None
+    assert find([aware, aware], "aware") is None
+    assert find([naive, aware], "naive") == (0, aware, False)
+    assert find([aware, naive], "aware") == (0, naive, False)
+    assert find([naive, naive], "date") == (0, naive, False)
+    assert find([day, naive], "date") == (0, naive, False)

@@ -122,7 +122,7 @@ def _xlsx(target):
 @pytest.mark.parametrize("write", [_csv, _xlsx])
 def test_a_missing_directory_is_file_not_found(tmp_path, write):
     with pytest.raises(FileNotFoundError):
-        write(str(tmp_path / "missing" / "out.csv"))
+        write(str(tmp_path / "missing" / ("out.csv" if write is _csv else "out.xlsx")))
 
 
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes anyway")

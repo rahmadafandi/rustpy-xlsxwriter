@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 import openpyxl
 import pytest
-from conftest import XLSX_MAGIC
+from conftest import sheet_values
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -113,7 +113,8 @@ class TestWriteSingleSheet:
     def test_empty_records(self, tmp_path):
         path = str(tmp_path / "empty.xlsx")
         FastExcel(path).sheet("Sheet1", []).save()
-        assert os.path.exists(path)
+        assert openpyxl.load_workbook(path).sheetnames == ["Sheet1"]
+        assert sheet_values(path) == []
 
     def test_generator_input(self, tmp_path):
         """Generators should work for memory-efficient streaming."""
@@ -395,8 +396,7 @@ class TestWriteWorksheet:
     def test_write_to_bytesio(self):
         buf = io.BytesIO()
         write_worksheet([{"A": "hello"}], buf)
-        buf.seek(0)
-        assert buf.read(4) == XLSX_MAGIC
+        assert sheet_values(buf) == [("A",), ("hello",)]
 
 
 class TestWriteWorksheets:

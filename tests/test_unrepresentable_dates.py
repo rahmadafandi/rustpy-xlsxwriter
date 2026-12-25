@@ -82,9 +82,9 @@ def test_arrow_date_before_year_0_raises():
         write_csv(df, io.BytesIO())
 
 
-def test_arrow_error_says_earlier_versions_wrote_an_empty_field():
+def test_arrow_error_carries_no_history():
     df = pl.Series("far", [10_500 * 366], dtype=pl.Int32).cast(pl.Date).to_frame()
-    with pytest.raises(ValueError, match="empty field without an error"):
+    with pytest.raises(ValueError, match=r"^column 'far': \S+ [^(]*$"):
         write_csv(df, io.BytesIO())
 
 
@@ -118,8 +118,8 @@ def test_values_path_far_timestamp_raises_naming_the_column(columns):
         write_csv(frame, io.BytesIO(), columns=columns)
 
 
-def test_object_error_says_earlier_versions_wrote_a_wrong_year():
-    with pytest.raises(ValueError, match="wrong year without an error"):
+def test_object_error_names_the_true_year():
+    with pytest.raises(ValueError, match=r"^record 0, key 'born': 10500-03-04T05:06:07 "):
         write_csv([{"born": _far_timestamp()}], io.BytesIO())
 
 
@@ -227,8 +227,7 @@ def test_arrow_dataframe_uses_the_same_sentence(tmp_path):
     df = pl.DataFrame({"born": [dt.datetime(1850, 1, 1)]})
     with pytest.raises(
         ValueError,
-        match=rf"^column 'born': 1850-01-01T00:00:00 {CALENDAR} \(Earlier versions wrote it "
-        r"as an empty cell without an error\.\)$",
+        match=rf"^column 'born': 1850-01-01T00:00:00 {CALENDAR}$",
     ):
         write_worksheet(df, str(tmp_path / "out.xlsx"))
 
@@ -236,8 +235,7 @@ def test_arrow_dataframe_uses_the_same_sentence(tmp_path):
 def test_xlsx_far_timestamp_is_no_longer_written_as_1970(tmp_path):
     with pytest.raises(
         ValueError,
-        match=rf"^record 0, key 'born': 10500-03-04T05:06:07 {CALENDAR} \(Earlier versions "
-        r"wrote it with a wrong year without an error\.\)$",
+        match=rf"^record 0, key 'born': 10500-03-04T05:06:07 {CALENDAR}$",
     ):
         write_worksheet([{"born": _far_timestamp()}], str(tmp_path / "out.xlsx"))
 
@@ -332,7 +330,7 @@ def test_arrow_refuses_a_far_timestamp_in_an_object_column(year, aware, write, w
     if aware:
         far, near = far.tz_localize("UTC"), near.tz_localize("UTC")
     df = pd.DataFrame({"x": pd.Series([near, far], dtype=object), "n": [1, 2]})
-    with pytest.raises(ValueError, match=rf"^column 'x': .*{year}-06-01.*{wording}.*wrong year"):
+    with pytest.raises(ValueError, match=rf"^column 'x': .*{year}-06-01.*{wording}"):
         write(df, io.BytesIO())
 
 
@@ -416,7 +414,7 @@ def test_arrow_refuses_a_far_timestamp_in_object_categories(write, aware):
     if aware:
         far, near = far.tz_localize("UTC"), near.tz_localize("Asia/Jakarta")
     column = pd.Series(pd.Categorical([near, far], categories=pd.Index([near, far], dtype=object)))
-    with pytest.raises(ValueError, match=r"^column 't': 12000-06-01T00:00:00.*wrong year"):
+    with pytest.raises(ValueError, match=r"^column 't': 12000-06-01T00:00:00"):
         write(pd.DataFrame({"t": column}), io.BytesIO())
 
 

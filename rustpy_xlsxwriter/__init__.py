@@ -16,6 +16,7 @@ import os as _os
 import sys as _sys
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
+from contextlib import nullcontext as _nullcontext
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
@@ -24,6 +25,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -150,11 +152,16 @@ _FORMATS = {"xlsx": None, "csv": ",", "tsv": "\t"}
 def _detect_format(target: Any) -> str:
     """Output format implied by *target*'s file extension.
 
-    A buffer has no extension, so it falls back to ``xlsx`` — pass
-    ``output_format`` explicitly to write CSV or TSV into one.
+    A file object's extension is that of its ``name``. A buffer has none, so
+    it falls back to ``xlsx`` — pass ``output_format`` explicitly to write CSV
+    or TSV into one.
     """
-    # A bytes path is left to the writer, which refuses it.
-    name = _os.fspath(target) if isinstance(target, (str, _os.PathLike)) else None
+    # A bytes path is left to the writer, which refuses it. A file object
+    # opened from a path carries it as ``name``.
+    if isinstance(target, (str, _os.PathLike)):
+        name = _os.fspath(target)
+    else:
+        name = getattr(target, "name", None)
     if isinstance(name, str):
         name = name.lower()
         if name.endswith(".csv"):
@@ -209,7 +216,7 @@ class FastExcel:
         autofit: bool = False,
         sanitize_formulas: bool = False,
         bom: bool = False,
-        columns: Optional[List[str]] = None,
+        columns: Optional[Sequence[str]] = None,
         header: bool = True,
         compression_level: Optional[int] = None,
         properties: Optional[DocProperties] = None,
@@ -233,13 +240,14 @@ class FastExcel:
                 the file. The cell data is stored in plaintext and the
                 protection is trivially removed; do not rely on it to keep
                 data confidential.
-            autofit: Automatically adjust column widths (default ``False``).
-                Under constant-memory mode (the default for every Excel sheet,
-                unless ``sheet(..., dedupe_strings=True)`` opts out) autofit
-                sizing is approximate. Excel's own default widths are used
-                when this is off.
+            autofit: Size each column to its widest value (default ``False``).
+                Every row has to be seen, so each sheet is buffered in memory
+                instead of written in constant-memory mode; for a very large
+                export, set ``column_widths`` instead. Excel's own default
+                widths are used when this is off.
             sanitize_formulas: CSV/TSV only. When ``True``, string fields that
-                begin with ``= + - @`` are prefixed with a single quote so
+                begin with ``= + - @``, a tab or a carriage return are
+                prefixed with a single quote so
                 spreadsheet apps open them as text instead of executing them as
                 formulas (CSV-injection mitigation). Off by default to keep
                 output byte-identical. Has no effect on ``.xlsx`` output, where
@@ -253,6 +261,8 @@ class FastExcel:
                 unknown name raises ``ValueError``. Applies to ``.xlsx`` and
                 CSV/TSV output alike.
             header: CSV/TSV only. Write the header row (default ``True``).
+                ``header``, ``bom`` and ``sanitize_formulas`` warn when set
+                on an ``.xlsx`` save, which ignores them.
             compression_level: ``.xlsx`` only. Zip deflate level, 1 to 9,
                 default 6. Saving compresses every sheet's XML and that is
                 most of a multi-sheet write, so this is the one knob that
@@ -300,7 +310,7 @@ class FastExcel:
         self._sheets: List[Tuple[str, Any]] = []
         self._float_format: Optional[str] = None
         self._datetime_format: Optional[str] = None
-        self._index_columns: Optional[List[str]] = None
+        self._index_columns: Optional[Sequence[str]] = None
         self._bold_headers: bool = False
         self._na_rep: Optional[str] = None
         self._inf_value: Optional[str] = None
@@ -348,7 +358,7 @@ class FastExcel:
         *,
         float_format: Optional[str] = None,
         datetime_format: Optional[str] = None,
-        index_columns: Optional[List[str]] = None,
+        index_columns: Optional[Sequence[str]] = None,
         bold_headers: Optional[bool] = None,
         na_rep: Optional[str] = None,
         inf_value: Optional[str] = None,
@@ -359,7 +369,8 @@ class FastExcel:
             float_format: Excel number format for floats (e.g. ``"0.00"``).
             datetime_format: Excel number format for datetimes
                 (default ``"yyyy-mm-ddThh:mm:ss"``).
-            index_columns: Column names to render **bold**.
+            index_columns: Column names to render **bold**. A name that no
+                sheet has warns and is skipped.
             bold_headers: Whether to render header row in **bold**.
             na_rep: Text written for a missing value — ``None``, an Arrow null,
                 or a float ``NaN``, which are deliberately one knob: pandas
@@ -420,7 +431,7 @@ class FastExcel:
         data: Any,
         *,
         column_width: Optional[float] = None,
-        column_widths: Optional[Union[Dict[str, float], List[float]]] = None,
+        column_widths: Optional[Union[Dict[str, float], List[Optional[float]]]] = None,
         column_formats: Optional[Union[Dict[str, "Format"], List[Optional["Format"]]]] = None,
         header_format: Optional["Format"] = None,
         dedupe_strings: bool = False,
@@ -450,7 +461,7 @@ class FastExcel:
         sparklines: Optional[Sparklines] = None,
         charts: Optional[Charts] = None,
         table: Union[bool, TableOptions, None] = None,
-        columns: Optional[List[str]] = None,
+        columns: Optional[Sequence[str]] = None,
     ) -> "FastExcel":
         """Add a worksheet with data.
 
@@ -462,9 +473,12 @@ class FastExcel:
                 (``pyarrow.Table``, ``RecordBatchReader``, or any object with
                 ``__arrow_c_stream__``).
             column_width: Uniform width applied to every column of this sheet.
+                A width above 255, Excel's maximum, is written as 255; so is
+                one in ``column_widths``.
             column_widths: Per-column width — a dict keyed by header name
-                (``{"name": 22}``) or a positional list (``[7, 22, 40]``).
-                Overrides ``column_width`` for the columns it names.
+                (``{"name": 22}``) or a positional list (``[7, None, 40]``,
+                where ``None`` leaves a column alone). Overrides
+                ``column_width`` for the columns it names.
             column_formats: Per-column [`Format`][rustpy_xlsxwriter.Format] — a dict keyed by header
                 name (``{"name": Format().set_bold()}``) or a positional list
                 (``[Format().set_bold(), None]``).
@@ -482,9 +496,11 @@ class FastExcel:
             merge_ranges: Merged cells, as
                 ``(first_row, first_col, last_row, last_col, value[, format])``
                 tuples — e.g. ``[(0, 1, 0, 2, "Gender", banner_fmt)]`` for a
-                banner spanning two sub-columns. Ranges must sit strictly above
-                ``header_row``; anything overlapping the header or data raises,
-                because rows already written cannot be merged after the fact.
+                banner spanning two sub-columns. ``value`` takes what a
+                ``cells`` value does; ``None`` leaves the merge blank. Ranges
+                must sit strictly above ``header_row``; anything overlapping
+                the header or data raises, because rows already written cannot
+                be merged after the fact.
             row_heights: ``{row_index: height}`` in points.
             row_formats: ``{row_index: Format}`` applied to the whole row — the
                 way to put a bottom border under the header or a top border
@@ -496,10 +512,12 @@ class FastExcel:
                 rather than per row, so columns with their own number format
                 stay shaded too.
             autofilter: Add Excel's filter dropdowns over the header row and its
-                data. The range is computed from the rows actually written, so
-                it follows ``header_row`` and needs no manual bounds. A dict
-                also filters, by column: a list keeps the rows holding one of
-                its values (``None`` or NaN for blanks), and a condition dict such as
+                data; ``True`` adds the buttons alone. The range is computed
+                from the rows actually written, so it follows ``header_row``
+                and needs no manual bounds. A dict also filters, by column: a
+                list keeps the rows holding one of its values (``None`` or NaN
+                for blanks, and for the ``na_rep`` text when set), and a
+                condition dict such as
                 ``{"criteria": ">", "value": 100}`` keeps the rows it matches,
                 with an optional second condition under ``"and"`` or ``"or"``.
                 Rows that do not match are written hidden, so a sheet with
@@ -643,8 +661,8 @@ class FastExcel:
             notes: Notes on header cells, as ``{column: text}`` — where to say
                 what a column means without widening it or adding a legend
                 sheet. The value may instead be a dict with ``text`` plus any
-                of ``author``, ``width``, ``height``, ``visible`` and
-                ``background_color``. An unknown column warns and is skipped.
+                of ``author``, ``width``, ``height`` (pixels, above 0),
+                ``visible`` and ``background_color``. An unknown column warns and is skipped.
             note_columns: Notes on data cells, one per row, as
                 ``{column: note_column}``: each row's note on ``column`` is the text in
                 ``note_column`` on the same row. A missing, ``None`` or empty value
@@ -660,8 +678,9 @@ class FastExcel:
                            "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
                     ```
 
-                A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
-                read as a formula, so a formula goes under ``formula``. The dict form
+                A value is text, ``RichText``, a number, a bool, a date, a time or
+                ``None``; text is never read as a formula, so a formula goes under
+                ``formula``. The dict form
                 also takes ``format`` and ``note``. Cells on or above the header row
                 keep constant-memory mode; one below it is written after the data and
                 needs the sheet buffered.
@@ -681,14 +700,15 @@ class FastExcel:
                                 "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
                     ```
 
-                Also takes ``width`` and ``height`` in pixels, ``font_color``,
-                ``font_size``, ``italic``, ``align`` (``left``, ``center``,
-                ``right``), ``valign`` (``top``, ``middle``, ``bottom``), ``url``
-                and ``alt_text``. ``border`` is a colour, or ``False`` for none.
+                Also takes ``width`` and ``height`` (pixels, at least 5),
+                ``font_color``, ``font_size`` (1 to 4000 points), ``italic``,
+                ``align`` (``left``, ``center``, ``right``), ``valign``
+                (``top``, ``middle``, ``bottom``), ``url`` and ``alt_text``.
+                ``border`` is a colour, or ``False`` for none.
             buttons: Buttons that run a macro, as a list of dicts placed by
                 0-based ``row`` and ``col`` like images. Each needs ``macro``, the
                 name of a macro in ``vba_project``, and takes ``caption``,
-                ``width``, ``height`` and ``alt_text``. Without a
+                ``width``, ``height`` (pixels, above 0) and ``alt_text``. Without a
                 ``vba_project`` they warn, having no macro to run.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
@@ -771,6 +791,17 @@ class FastExcel:
             ValueError: If the sheet name is invalid (validated on save), or a
                 merge range overlaps the header/data rows.
         """
+        # Each is iterable, so it would otherwise fail on its first item.
+        if isinstance(data, dict):
+            raise TypeError(
+                "data: a dict is not a list of rows: wrap one row as [row], or pass "
+                "pandas.DataFrame(...)"
+            )
+        if isinstance(data, (str, bytes)):
+            raise TypeError(
+                "data: a str or bytes is not a list of rows: pass a list of dicts, a DataFrame or "
+                "an Arrow table"
+            )
         self._sheets.append((name, data))
         self._saved = False
         # Only options actually given are recorded, so the writers keep their
@@ -920,6 +951,15 @@ class FastExcel:
         ]
         return names
 
+    def _csv_only_options(self) -> List[str]:
+        """Names of set options that only apply to CSV/TSV output."""
+        given = {
+            "header": not self._header,
+            "bom": self._bom,
+            "sanitize_formulas": self._sanitize_formulas,
+        }
+        return [name for name, value in given.items() if value]
+
     def _one_shot(self) -> bool:
         """Whether a sheet's data is an iterator or stream that a save consumes."""
         return any(_consumable(data) for _, data in self._sheets)
@@ -1030,27 +1070,40 @@ class FastExcel:
                 name: {"row": 0, "col": 0, **workbook_wide, **self._freeze_panes.get(name, {})}
                 for name in names
             }
+        ignored = self._csv_only_options()
+        if ignored:
+            _warnings.warn(
+                f"Excel output ignores CSV-only options: {', '.join(ignored)}. Write to a "
+                "'.csv' or '.tsv' target, or pass output_format, if you need them.",
+                stacklevel=2,
+            )
         self._consumed = self._one_shot()
-        write_worksheets(
-            self._sheets,
-            self._target,
-            password=self._password,
-            freeze_panes=freeze_panes,
-            float_format=self._float_format,
-            datetime_format=self._datetime_format,
-            index_columns=self._index_columns,
-            autofit=self._autofit,
-            bold_headers=self._bold_headers,
-            na_rep=self._na_rep,
-            inf_value=self._inf_value,
-            compression_level=self._compression_level,
-            properties=self._properties,
-            protection=self._protection,
-            defined_names=self._defined_names,
-            chartsheets=self._chartsheets or None,
-            vba_project=self._vba_project,
-            **per_sheet,
-        )
+        # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
+        # so the writer's warning about it would only repeat the request.
+        overruled = _detect_format(self._target) != "xlsx"
+        with _warnings.catch_warnings() if overruled else _nullcontext():
+            if overruled:
+                _warnings.filterwarnings("ignore", "write_worksheets: .* always writes an xlsx")
+            write_worksheets(
+                self._sheets,
+                self._target,
+                password=self._password,
+                freeze_panes=freeze_panes,
+                float_format=self._float_format,
+                datetime_format=self._datetime_format,
+                index_columns=self._index_columns,
+                autofit=self._autofit,
+                bold_headers=self._bold_headers,
+                na_rep=self._na_rep,
+                inf_value=self._inf_value,
+                compression_level=self._compression_level,
+                properties=self._properties,
+                protection=self._protection,
+                defined_names=self._defined_names,
+                chartsheets=self._chartsheets or None,
+                vba_project=self._vba_project,
+                **per_sheet,
+            )
         self._saved = True
         self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
 

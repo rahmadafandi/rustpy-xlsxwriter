@@ -11,7 +11,7 @@ writing a million rows: `header_row=1_048_573` leaves room for two records.
 """
 
 import pytest
-from conftest import Positional, StubSeries
+from conftest import Positional, StubSeries, load_sheet
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -101,7 +101,10 @@ def test_row_limit_names_the_sheet_and_the_record(tmp_path, source):
 @pytest.mark.parametrize("source", SOURCES)
 def test_data_that_exactly_fits_is_written(tmp_path, source):
     data = _frames({"a": [1, 2]})[source]
-    write_worksheet(data, str(tmp_path / "out.xlsx"), header_row=NEAR_END)
+    path = tmp_path / "out.xlsx"
+    write_worksheet(data, str(path), header_row=NEAR_END)
+    ws = load_sheet(path)
+    assert [ws.cell(r, 1).value for r in range(NEAR_END + 1, 1_048_577)] == ["a", 1, 2]
 
 
 def test_row_limit_names_the_failing_sheet_of_several(tmp_path):

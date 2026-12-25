@@ -18,11 +18,13 @@
 //! Applied after the data, since the group spans the rows actually written.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::types::PyDict;
 use rust_xlsxwriter::{Sparkline, SparklineType, Worksheet};
 
 use crate::errors::xlsx_err;
-use crate::options::{color_at, extract_as, key_str, opt_at, value_err};
+use crate::options::{
+    color_at, column_index, extract_as, key_str, opt_at, opt_num_at, reject_unknown_keys, value_err,
+};
 
 const KEYS: [&str; 13] = [
     "from",
@@ -56,15 +58,7 @@ pub struct Sparklines(Vec<Spark>);
 fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
     let what = format!("sparklines['{column}']");
     let what = what.as_str();
-    for key in map.keys().iter() {
-        let name = key_str(&key, what)?;
-        if !KEYS.contains(&name.as_str()) {
-            return Err(value_err(format!(
-                "sparklines: unknown key '{name}' for '{column}' (expected one of {})",
-                KEYS.join(", ")
-            )));
-        }
-    }
+    reject_unknown_keys(map, what, &KEYS)?;
     let need = |key: &str| -> PyResult<String> {
         map.get_item(key)?
             .ok_or_else(|| value_err(format!("sparklines: '{column}' needs '{key}'")))
@@ -93,7 +87,7 @@ fn build(map: &Bound<'_, PyDict>, column: &str) -> PyResult<Spark> {
         });
     }
     // The crate drops any other style with only a print to stderr.
-    if let Some(v) = opt_at::<i64>(map, "style", what)? {
+    if let Some(v) = opt_num_at::<i64>(map, "style", what)? {
         if !(1..=36).contains(&v) {
             return Err(value_err(format!(
                 "sparklines: '{column}' style must be 1 to 36, not {v}"
@@ -170,10 +164,13 @@ impl Sparklines {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
+        // No header at all (empty records): there is no column to check against.
+        if headers.is_empty() {
+            return Ok(());
+        }
         if self.0.is_empty() {
             return Ok(());
         }
-        let warnings = py.import("warnings")?;
         // The range is sheet-qualified, and setting it borrows the name while
         // the worksheet itself has to be borrowed mutably to take the group.
         let sheet = worksheet.name().to_string();
@@ -181,18 +178,11 @@ impl Sparklines {
         let last = header_row + data_rows;
 
         for spark in &self.0 {
-            let find = |name: &String| headers.iter().position(|h| h == name);
+            let what = format!("sparklines['{}'] on sheet '{sheet}'", spark.column);
+            let find = |name: &str| column_index(headers, name, &what, py);
             let (Some(target), Some(from), Some(to)) =
-                (find(&spark.column), find(&spark.from), find(&spark.to))
+                (find(&spark.column)?, find(&spark.from)?, find(&spark.to)?)
             else {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
-                        "sparklines on sheet '{sheet}': unknown column in '{}' ('{}'..'{}'), \
-                         skipped",
-                        spark.column, spark.from, spark.to
-                    ),),
-                )?;
                 continue;
             };
             if from > to {
@@ -202,13 +192,13 @@ impl Sparklines {
                 )));
             }
             if data_rows == 0 {
-                warnings.call_method1(
-                    "warn",
-                    (format!(
+                crate::errors::warn_py(
+                    py,
+                    &format!(
                         "sparklines on sheet '{sheet}': the sheet has no data rows, '{}' \
                          skipped",
                         spark.column
-                    ),),
+                    ),
                 )?;
                 continue;
             }

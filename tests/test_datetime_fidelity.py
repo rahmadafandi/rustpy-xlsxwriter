@@ -291,3 +291,23 @@ def test_records_date_before_1900_still_raises(tmp_path):
 def test_csv_still_writes_dates_before_1900():
     pl = pytest.importorskip("polars")
     assert _csv(pl.DataFrame({"born": [dt.date(1850, 3, 4)]})) == ["born", "1850-03-04"]
+
+
+def test_date64_of_a_whole_day_is_a_date():
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"d": pa.array([dt.date(2026, 1, 2), dt.date(1, 1, 1), None], pa.date64())})
+    assert _csv(table) == ["d", "2026-01-02", "0001-01-01", '""']
+
+
+def test_pandas_fallback_keeps_nanoseconds():
+    pd = pytest.importorskip("pandas")
+    times = pd.to_datetime(["2026-01-02 03:04:05.123456789", "2026-01-02 03:04:05.000000001"])
+
+    class NoArrow(pd.DataFrame):
+        def __arrow_c_stream__(self, *args, **kwargs):
+            raise RuntimeError("forced fallback")
+
+    expected = ["a", "2026-01-02T03:04:05.123456789", "2026-01-02T03:04:05.000000001"]
+    assert _csv(pd.DataFrame({"a": times})) == expected
+    assert _csv(NoArrow({"a": times})) == expected
+    assert _csv([{"a": t} for t in times]) == expected

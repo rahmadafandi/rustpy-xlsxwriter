@@ -122,3 +122,31 @@ pub fn write_iso_offset(output: &mut Vec<u8>, offset_secs: i64) {
         push_digits(output, abs % 60, 2);
     }
 }
+
+/// Append a float as its shortest round-trip text. `single` formats it as an
+/// `f32`, for a value that came from a 32- or 16-bit column: widened to `f64`,
+/// `0.1f32` would print as `0.10000000149011612`. NaN and the infinities take
+/// `reps`, or leave the field empty.
+pub fn write_csv_float(
+    output: &mut Vec<u8>,
+    val: f64,
+    single: bool,
+    delim: u8,
+    reps: crate::excel_write::NumReps<'_>,
+) {
+    if !val.is_finite() {
+        // The representations are the caller's own text, not data, so the
+        // formula guard does not apply to them.
+        if let Some(text) = reps.text_for(val) {
+            write_csv_escaped_guarded(output, &text, delim, false);
+        }
+        return;
+    }
+    let mut buf = ryu::Buffer::new();
+    let text = if single {
+        buf.format(val as f32)
+    } else {
+        buf.format(val)
+    };
+    output.extend_from_slice(text.as_bytes());
+}

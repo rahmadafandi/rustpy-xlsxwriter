@@ -7,7 +7,7 @@ use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
 use crate::csv_text::write_csv_escaped_guarded;
 use crate::errors::xlsx_err;
-use crate::excel_write::{write_bool_opt, write_num, write_number_opt, write_string_opt};
+use crate::excel_write::{write_num, write_opt};
 use crate::options::value_err;
 
 /// Column type classification done once (outside the row loop) to avoid
@@ -55,14 +55,9 @@ pub const PERIOD_ADVICE: &str = "Convert it with `.dt.to_timestamp()` for a date
      `.astype(str)` for text such as 2026-01.";
 
 /// The error for a column this writer cannot represent.
-///
-/// These columns used to be written as empty cells with no error, so the
-/// message says so: a caller whose export "worked" before needs to know the
-/// earlier files were missing this column.
 fn unsupported(name: &str, dt: &DataType, advice: &str) -> PyErr {
     value_err(format!(
-        "column '{name}' has Arrow type {dt}, which cannot be written. {advice} \
-         (Earlier versions wrote this column as empty cells without an error.)"
+        "column '{name}' has Arrow type {dt}, which cannot be written. {advice}"
     ))
 }
 
@@ -138,7 +133,7 @@ fn check_extension(field: &Field) -> PyResult<()> {
     };
     Err(value_err(format!(
         "column '{}' has the Arrow extension type '{name}', which cannot be written. \
-         {advice} (Earlier versions wrote the encoded values without an error.)",
+         {advice}",
         field.name()
     )))
 }
@@ -270,7 +265,7 @@ pub fn check_object_timestamps(
     frame: &Bound<'_, PyAny>,
     schema: &Schema,
     indices: Option<&[usize]>,
-    err: impl Fn(crate::errors::Loc<'_>, &str, &str) -> PyErr,
+    err: impl Fn(crate::errors::Loc<'_>, &str) -> PyErr,
 ) -> PyResult<bool> {
     let fields = schema.fields();
     let selected: Vec<usize> = match indices {
@@ -320,7 +315,6 @@ pub fn check_object_timestamps(
         Some((i, value, true)) => Err(err(
             crate::errors::Loc::Column(fields[i].name()),
             &crate::datetime::iso_text(&value),
-            crate::datetime::WRONG_YEAR_NOTE,
         )),
         Some(_) => Ok(true),
         None => Ok(false),
@@ -501,13 +495,9 @@ fn write_temporal(
     out_of_range: impl FnOnce() -> PyErr,
 ) -> PyResult<()> {
     match value {
-        Some(dt) => crate::excel_write::write_datetime_opt(
-            worksheet,
-            row,
-            col,
-            &dt,
-            banding.then_some(dt_fmt),
-        ),
+        Some(dt) => {
+            crate::excel_write::write_opt(worksheet, row, col, &dt, banding.then_some(dt_fmt))
+        }
         None => Err(out_of_range()),
     }
 }
@@ -515,11 +505,7 @@ fn write_temporal(
 /// The error for a date Excel cannot store, naming the column and the value.
 fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     let value = expanded_iso(col, idx).unwrap_or_else(|| "the value".to_string());
-    crate::datetime::calendar_err(
-        crate::errors::Loc::Column(name),
-        &value,
-        " (Earlier versions wrote it as an empty cell without an error.)",
-    )
+    crate::datetime::calendar_err(crate::errors::Loc::Column(name), &value)
 }
 
 /// Mark the columns of a batch that get a number cell. A missing value, a
@@ -691,7 +677,7 @@ pub fn write_arrow_batch(
 
             // The column's format too, as the records path does.
             let Some(i) = col.at(row) else {
-                write_string_opt(
+                write_opt(
                     worksheet,
                     row_u32,
                     col_u16,
@@ -704,7 +690,7 @@ pub fn write_arrow_batch(
             macro_rules! write_int {
                 ($ty:ty) => {{
                     let val = column.as_primitive::<$ty>().value(i) as f64;
-                    write_number_opt(worksheet, row_u32, col_u16, val, col_override)?;
+                    write_opt(worksheet, row_u32, col_u16, val, col_override)?;
                 }};
             }
             // Only the 64-bit kinds can pass 2^53.
@@ -745,7 +731,7 @@ pub fn write_arrow_batch(
                             url_text,
                         )
                     } else {
-                        write_string_opt(worksheet, row_u32, col_u16, val, col_override)
+                        write_opt(worksheet, row_u32, col_u16, val, col_override)
                     }
                     .map_err(|e| {
                         crate::errors::string_err(
@@ -811,7 +797,7 @@ pub fn write_arrow_batch(
                         .as_any()
                         .downcast_ref::<BooleanArray>()
                         .expect("Boolean dtype guarantees downcast");
-                    write_bool_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
+                    write_opt(worksheet, row_u32, col_u16, arr.value(i), col_override)?;
                 }
                 ColKind::Utf8 | ColKind::LargeUtf8 | ColKind::Utf8View => {
                     write_str!(col.str_at(i).expect("string kind"))
@@ -930,7 +916,6 @@ where
                 return Err(crate::datetime::iso_range_err(
                     crate::errors::Loc::Column(schema.field(col_idx).name()),
                     &value,
-                    " (Earlier versions wrote it as an empty field without an error.)",
                 ));
             }
         }
@@ -962,22 +947,6 @@ fn emit_arrow_cell_csv(
         }};
     }
 
-    macro_rules! emit_float {
-        ($val:expr) => {{
-            let v = $val;
-            if v.is_nan() || v.is_infinite() {
-                // Without a representation the field stays empty, as it always
-                // has — matching the Records path exactly.
-                if let Some(text) = reps.text_for(v) {
-                    crate::csv_text::write_csv_escaped_guarded(output, &text, delim, false);
-                }
-            } else {
-                let mut buf = ryu::Buffer::new();
-                output.extend_from_slice(buf.format(v).as_bytes());
-            }
-        }};
-    }
-
     match col.kind {
         ColKind::Int8 => emit_int!(Int8Type),
         ColKind::Int16 => emit_int!(Int16Type),
@@ -989,10 +958,16 @@ fn emit_arrow_cell_csv(
         ColKind::UInt64 => emit_int!(UInt64Type),
         ColKind::Float16 => {
             let val = column.as_primitive::<Float16Type>().value(i).to_f64();
-            emit_float!(val);
+            crate::csv_text::write_csv_float(output, val, true, delim, reps);
         }
-        ColKind::Float32 => emit_float!(column.as_primitive::<Float32Type>().value(i) as f64),
-        ColKind::Float64 => emit_float!(column.as_primitive::<Float64Type>().value(i)),
+        ColKind::Float32 => {
+            let val = f64::from(column.as_primitive::<Float32Type>().value(i));
+            crate::csv_text::write_csv_float(output, val, true, delim, reps);
+        }
+        ColKind::Float64 => {
+            let val = column.as_primitive::<Float64Type>().value(i);
+            crate::csv_text::write_csv_float(output, val, false, delim, reps);
+        }
         // The exact digits: the scale is in the dtype, so no float comes
         // in between, and `1.10` stays `1.10`.
         ColKind::Decimal32(s) => {
@@ -1024,9 +999,19 @@ fn emit_arrow_cell_csv(
             };
             crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
         }
+        // A date64 is milliseconds, so it may hold a time of day; a whole day
+        // is written as the date it is, as a date32 is.
         ColKind::Date64 => {
-            let (secs, nanos) = split_epoch(column.as_primitive::<Date64Type>().value(i), 1_000);
-            return Ok(emit_timestamp_csv(output, secs, nanos, false));
+            let ms = column.as_primitive::<Date64Type>().value(i);
+            if ms % 86_400_000 == 0 {
+                let Some((y, m, d)) = chrono_from_days(ms / 86_400_000) else {
+                    return Ok(false);
+                };
+                crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
+            } else {
+                let (secs, nanos) = split_epoch(ms, 1_000);
+                return Ok(emit_timestamp_csv(output, secs, nanos, false));
+            }
         }
         ColKind::Timestamp(unit, aware) => {
             let (secs, nanos) = timestamp_parts(column, unit, i);

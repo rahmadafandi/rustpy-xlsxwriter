@@ -21,6 +21,8 @@ rows = [
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 This page covers what surrounds the data: paper, the screen, grouping,
 protection, file properties and macros.
 
@@ -182,8 +184,8 @@ These are what Excel shows under File > Info: `title`, `subject`, `author`,
 
     Each is a `str`, `float`, `bool`, `date`, `datetime`, or an `int` that
     fits in 32 bits, which is all a custom property holds. A larger int raises
-    `ValueError` rather than being rounded, as do a NaN or infinite float and
-    an empty name. A `datetime` is stored to the second in UTC: an aware one
+    `ValueError` rather than being rounded, as do a NaN or infinite float, a
+    value of any other type, and an empty name. A `datetime` is stored to the second in UTC: an aware one
     is converted, a naive one is taken as UTC.
 
 ### Macros and buttons
@@ -205,5 +207,6 @@ this) and pass the path. A button runs one of its macros:
 - The file must be named `.xlsm`, since Excel refuses macros in any other; a
   path that is not is refused before anything is written.
 - A button takes `macro`, `caption`, `row`, `col`, `width`, `height` (pixels,
-  above 0) and `alt_text`. Two at one cell raise `ValueError`.
+  above 0) and `alt_text`. Two at one cell, or an empty `macro`, raise
+  `ValueError`.
 - Buttons without a `vba_project` warn, since they would have no macro to run.

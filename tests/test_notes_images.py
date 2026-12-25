@@ -93,7 +93,7 @@ def test_note_unknown_column_warns(tmp_path):
 
 
 def test_note_unknown_key_raises(tmp_path):
-    with pytest.raises(ValueError, match="notes: unknown key 'colour'"):
+    with pytest.raises(ValueError, match=r"notes\['revenue'\]: unknown key 'colour'"):
         _write(tmp_path, notes={"revenue": {"text": "hi", "colour": "red"}})
 
 
@@ -228,7 +228,7 @@ def test_image_index_is_named_in_the_error(tmp_path):
 
 
 def test_missing_file_raises(tmp_path):
-    with pytest.raises(Exception, match="(?i)no such file|not found|io error"):
+    with pytest.raises(Exception, match="(?i)no such file|not found|cannot find|io error"):
         _write(tmp_path, images=[{"path": str(tmp_path / "nope.png")}])
 
 

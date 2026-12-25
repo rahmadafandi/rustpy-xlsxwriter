@@ -13,7 +13,8 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::Worksheet;
 
 use crate::errors::xlsx_err;
-use crate::options::{extract_as, value_err};
+use crate::errors::{LAST_COL, LAST_ROW};
+use crate::options::{extract_as, num_as, value_err};
 
 /// Excel's own defaults, in inches, used for any margin left unset.
 const DEFAULT_MARGINS: [f64; 6] = [0.7, 0.7, 0.75, 0.75, 0.3, 0.3];
@@ -61,6 +62,7 @@ fn span<T>(value: &Bound<'_, PyAny>, key: &str) -> PyResult<(T, T)>
 where
     T: for<'a, 'p> FromPyObject<'a, 'p> + Copy,
 {
+    num_as::<Bound<'_, PyAny>>(value, key, "page_setup")?;
     if let Ok(pair) = value.extract::<(T, T)>() {
         return Ok(pair);
     }
@@ -79,19 +81,11 @@ fn margins(value: &Bound<'_, PyAny>) -> PyResult<[f64; 6]> {
                 .to_string(),
         )
     })?;
-    for key in map.keys().iter() {
-        let name = crate::options::key_str(&key, "page_setup['margins']")?;
-        if !MARGIN_KEYS.contains(&name.as_str()) {
-            return Err(value_err(format!(
-                "page_setup: unknown margin '{name}' (expected one of {})",
-                MARGIN_KEYS.join(", ")
-            )));
-        }
-    }
+    crate::options::reject_unknown_keys(map, "page_setup['margins']", &MARGIN_KEYS)?;
     let mut out = DEFAULT_MARGINS;
     for (i, name) in MARGIN_KEYS.iter().enumerate() {
         if let Some(v) = map.get_item(name)? {
-            out[i] = extract_as(&v, &format!("margins.{name}"), "page_setup")?;
+            out[i] = num_as(&v, &format!("margins.{name}"), "page_setup")?;
         }
     }
     Ok(out)
@@ -126,9 +120,10 @@ impl PageSetup {
             let name = crate::options::key_str(&key, "page_setup")?;
             match name.as_str() {
                 "landscape" => setup.landscape = Some(extract_as(&value, &name, "page_setup")?),
-                "paper_size" => setup.paper_size = Some(extract_as(&value, &name, "page_setup")?),
+                "paper_size" => setup.paper_size = Some(num_as(&value, &name, "page_setup")?),
                 "margins" => setup.margins = Some(margins(&value)?),
                 "print_area" => {
+                    num_as::<Bound<'_, PyAny>>(&value, &name, "page_setup")?;
                     setup.print_area = Some(value.extract().map_err(|_| {
                         value_err(
                             "page_setup: 'print_area' must be \
@@ -140,6 +135,7 @@ impl PageSetup {
                 "repeat_rows" => setup.repeat_rows = Some(span(&value, "repeat_rows")?),
                 "repeat_columns" => setup.repeat_columns = Some(span(&value, "repeat_columns")?),
                 "fit_to_pages" => {
+                    num_as::<Bound<'_, PyAny>>(&value, &name, "page_setup")?;
                     setup.fit_to_pages = Some(value.extract().map_err(|_| {
                         value_err(
                             "page_setup: 'fit_to_pages' must be (width, height); \
@@ -148,7 +144,7 @@ impl PageSetup {
                         )
                     })?)
                 }
-                "scale" => setup.scale = Some(extract_as(&value, &name, "page_setup")?),
+                "scale" => setup.scale = Some(num_as(&value, &name, "page_setup")?),
                 "center_horizontally" => {
                     setup.center_horizontally = Some(extract_as(&value, &name, "page_setup")?)
                 }
@@ -162,7 +158,7 @@ impl PageSetup {
                     setup.print_headings = Some(extract_as(&value, &name, "page_setup")?)
                 }
                 "first_page_number" => {
-                    setup.first_page_number = Some(extract_as(&value, &name, "page_setup")?)
+                    setup.first_page_number = Some(num_as(&value, &name, "page_setup")?)
                 }
                 "header" => setup.header = Some(extract_as(&value, &name, "page_setup")?),
                 "footer" => setup.footer = Some(extract_as(&value, &name, "page_setup")?),
@@ -228,10 +224,15 @@ impl PageSetup {
                 )));
             }
         }
-        let rows =
-            |key: &str, first: u32, last: u32| check_span(key, "row", first, last, 1_048_575);
+        let rows = |key: &str, first: u32, last: u32| check_span(key, "row", first, last, LAST_ROW);
         let cols = |key: &str, first: u16, last: u16| {
-            check_span(key, "column", u32::from(first), u32::from(last), 16_383)
+            check_span(
+                key,
+                "column",
+                u32::from(first),
+                u32::from(last),
+                LAST_COL as u32,
+            )
         };
         if let Some((r1, c1, r2, c2)) = self.print_area {
             rows("print_area", r1, r2)?;

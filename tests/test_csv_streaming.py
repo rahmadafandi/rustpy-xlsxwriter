@@ -1,9 +1,8 @@
 """`write_csv` to a path streams instead of holding the file in memory.
 
 It used to build the whole output in one buffer and write it at the end,
-so peak memory grew by exactly the size of the file. A path target now
-receives the output in chunks as the rows are produced, and a file-like
-target still gets one `bytes` object.
+so peak memory grew by exactly the size of the file. A path or a file-like
+target now receives the output in chunks as the rows are produced.
 
 Streaming means part of the file can reach disk before an error is found,
 and two things rewind output: a record that misses the pointer fast path,
@@ -103,7 +102,7 @@ def test_arrow_retry_clears_what_already_reached_the_file(tmp_path, bom):
     write_csv(_FailingArrowFrame(df, good_batches=10), path, bom=bom)
     data = path.read_bytes()
     assert data.count(b"\xef\xbb\xbf") == (1 if bom else 0)
-    assert data == _to_bytes(_FailingArrowFrame(df, good_batches=10), bom=bom)
+    assert data == _to_bytes(_records(), bom=bom)
     assert data.decode("utf-8-sig").splitlines()[:2] == ["id,name,score", "0,customer 0,0.0"]
     assert len(data.splitlines()) == ROWS + 1
 
@@ -217,18 +216,45 @@ def test_no_temporary_file_is_left_behind(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["out.csv"]
 
 
-def test_file_like_target_gets_one_write():
-    class Recorder:
-        def __init__(self):
-            self.calls = []
+class _Recorder:
+    def __init__(self):
+        self.calls = []
 
-        def write(self, data):
-            self.calls.append(data)
+    def write(self, data):
+        self.calls.append(data)
 
-    rec = Recorder()
+
+def test_file_like_target_gets_chunks():
+    rec = _Recorder()
     write_csv(_records(), rec)
-    assert len(rec.calls) == 1
-    assert rec.calls[0] == _to_bytes(_records())
+    assert len(rec.calls) > 4
+    assert max(map(len, rec.calls)) < 64 * 1024 + 4096
+    assert b"".join(rec.calls) == _to_bytes(_records())
+
+
+def test_a_small_file_is_one_write():
+    rec = _Recorder()
+    write_csv(_records(10), rec)
+    assert rec.calls == [_to_bytes(_records(10))]
+
+
+def test_arrow_failure_after_a_file_object_took_rows_is_not_retried():
+    """Bytes handed to a file object cannot be taken back, so a retry would
+    write the rows twice."""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    rec = _Recorder()
+    with pytest.raises(RuntimeError, match="stream broke"):
+        write_csv(_FailingArrowFrame(pd.DataFrame(_records()), good_batches=10), rec)
+    assert b"".join(rec.calls).startswith(b"id,name,score\n0,customer 0,0.0\n")
+
+
+def test_arrow_failure_before_a_file_object_took_rows_is_retried():
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    rec = _Recorder()
+    write_csv(_FailingArrowFrame(pd.DataFrame(_records(50)), good_batches=0), rec)
+    assert b"".join(rec.calls) == _to_bytes(_records(50))
 
 
 def test_bad_target_is_refused_before_any_row_is_written():
@@ -248,6 +274,7 @@ def test_missing_directory_is_an_oserror(tmp_path):
         write_csv(_records(10), tmp_path / "missing" / "out.csv")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs the resource module")
 def test_peak_memory_does_not_grow_with_the_file(tmp_path):
     """Measured in a fresh process: before streaming, peak RSS grew by the
     size of the file (about 31 MB for this one)."""

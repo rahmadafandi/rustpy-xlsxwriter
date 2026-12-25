@@ -50,7 +50,7 @@ impl SheetView {
                 }
                 "gridlines" => view.gridlines = Some(extract_as(&value, &name, "sheet_view")?),
                 "zoom" => {
-                    let zoom: i64 = extract_as(&value, &name, "sheet_view")?;
+                    let zoom: i64 = crate::options::num_as(&value, &name, "sheet_view")?;
                     // The crate would drop it with only a line on stderr.
                     if !(10..=400).contains(&zoom) {
                         return Err(value_err(format!(

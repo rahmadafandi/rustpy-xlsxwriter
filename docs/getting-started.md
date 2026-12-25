@@ -6,8 +6,9 @@
 pip install rustpy-xlsxwriter
 ```
 
-Prebuilt wheels cover CPython 3.10+ on Linux (glibc and musl), macOS and
-Windows, and PyPy on Linux, so no Rust toolchain is needed. pandas, polars and
+Prebuilt wheels cover CPython 3.10 to 3.15 on Linux (glibc and musl), macOS and
+Windows, the free-threaded 3.14t and 3.15t, and PyPy 3.11 and 3.12 on Linux, so
+no Rust toolchain is needed. pandas, polars and
 pyarrow are optional: install them only if you write DataFrames.
 
 ## Your first file
@@ -35,6 +36,9 @@ row. Numbers, booleans, dates and `None` keep their types in Excel.
   read lazily so a million rows never sit in memory at once;
 - a pandas or polars `DataFrame`, read through Arrow without copying;
 - a pyarrow `Table` or anything exposing the Arrow C stream interface.
+
+A single dict, a `str` or `bytes` raises `TypeError` rather than being read as
+a sequence of keys or characters: wrap one row as `[row]`.
 
 ```python
 import pandas as pd
@@ -71,6 +75,8 @@ orders = [{"id": 1, "total": 120.5}, {"id": 2, "total": 75.0}]
 )
 ```
 
+The examples below reuse `users`, `orders` and the imports above.
+
 Used as a context manager, `FastExcel` saves when the block ends and writes
 nothing if the block raises:
 
@@ -105,7 +111,16 @@ That is how a web handler returns a file without touching the disk. See
 
 ## Functions instead of the builder
 
-The builder calls these underneath, and they take the same options:
+The builder calls these underneath. `write_worksheet` and `write_worksheets`
+take the `.sheet()` and `.format()` options plus the workbook ones (`password`,
+`autofit`, `compression_level`, `properties`, `protection`, `defined_names`,
+`vba_project`) as keywords, freeze panes as `freeze_row`/`freeze_col`
+(`write_worksheet`) or `freeze_panes` (`write_worksheets`), and always write
+xlsx. `output_format`, `bom`, `header` and
+`sanitize_formulas` are `FastExcel` options (`write_csv` takes the last three);
+see the [cheat sheet](cheat-sheet.md) for the full list. A `.csv` or `.tsv`
+path given to `write_worksheet` or `write_worksheets` warns, since the file
+would still be xlsx.
 
 ```python
 from rustpy_xlsxwriter import write_csv, write_worksheet, write_worksheets
@@ -131,7 +146,9 @@ write_worksheets(
 ```
 
 A key that names no sheet warns and is ignored. Keys match the sheet name
-exactly, case included. The guide pages link here instead of repeating this.
+exactly, case included. In `freeze_panes`, `None` for a sheet means no pane
+there, so `freeze_panes={"general": {"row": 1}, "Notes": None}` freezes every
+sheet but `Notes`. The guide pages link here instead of repeating this.
 
 ## Type checking
 
@@ -152,7 +169,9 @@ write_worksheet(users, "out.xlsx", page_setup={"landscap": True})
 ```
 
 At run time the same typo raises `ValueError`, since an unknown key is never
-silently ignored.
+silently ignored. So does a value of the wrong type, including `True` or
+`False` where a number goes, as in `page_setup={"scale": True}`: a bool is
+not a number.
 
 ## Next steps
 

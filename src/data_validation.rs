@@ -12,7 +12,9 @@ use rust_xlsxwriter::{
 };
 
 use crate::errors::xlsx_err;
-use crate::options::{column_index, reject_unknown_keys, value_err};
+use crate::options::{column_index, comparison, reject_unknown_keys, value_err, Cmp, COMPARISONS};
+
+// Still the path other modules reach it by.
 
 const TYPES: [&str; 6] = [
     "list",
@@ -23,12 +25,8 @@ const TYPES: [&str; 6] = [
     "any",
 ];
 
-const CRITERIA: &str = "==, !=, >, >=, <, <=, between, not_between";
-
-/// Every key a rule may carry, across all six types.
-///
-/// Checked as one set rather than per type: a `value` on a `list` rule is
-/// a harmless leftover, while a misspelled key is a mistake either way.
+/// Every key a rule may carry: the union of [`type_keys`], checked first so
+/// a misspelled key gets the full list.
 const KEYS: [&str; 14] = [
     "type",
     "criteria",
@@ -46,70 +44,65 @@ const KEYS: [&str; 14] = [
     "ignore_blank",
 ];
 
+/// The keys each rule type reads, besides `type`. One that a type does not
+/// read would otherwise be dropped without a word: a `min` on a list, a
+/// `criteria` on `any`.
+fn type_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "list" => &[
+            "values",
+            "show_dropdown",
+            "input_title",
+            "input_message",
+            "error_title",
+            "error_message",
+            "error_style",
+            "ignore_blank",
+        ],
+        "whole_number" | "decimal" | "text_length" => &[
+            "criteria",
+            "value",
+            "min",
+            "max",
+            "input_title",
+            "input_message",
+            "error_title",
+            "error_message",
+            "error_style",
+            "ignore_blank",
+        ],
+        "custom" => &[
+            "formula",
+            "input_title",
+            "input_message",
+            "error_title",
+            "error_message",
+            "error_style",
+            "ignore_blank",
+        ],
+        // Every entry is valid, so only the input prompt does anything.
+        "any" => &["input_title", "input_message"],
+        _ => &[],
+    }
+}
+
+/// One column's rule. A custom formula is kept as text, since its `{row}`
+/// is only known once the header row is.
+struct Rule {
+    column: String,
+    validation: DataValidation,
+    custom: Option<String>,
+}
+
 #[derive(Default)]
-pub struct DataValidations(Vec<(String, DataValidation)>);
-
-/// Read an optional key, as a `ValueError` naming the key when its value has
-/// the wrong type rather than pyo3's bare `TypeError`.
-pub fn typed<'py, T>(map: &Bound<'py, PyDict>, key: &str, what: &str) -> PyResult<Option<T>>
-where
-    T: for<'a> FromPyObject<'a, 'py>,
-    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
-{
-    match map.get_item(key)? {
-        Some(v) => crate::options::extract_as(&v, key, what).map(Some),
-        None => Ok(None),
-    }
-}
-
-/// Refuse a bool where a number is meant: `True` would pass as the int 1.
-pub fn not_bool(map: &Bound<'_, PyDict>, key: &str, what: &str) -> PyResult<()> {
-    match map.get_item(key)? {
-        Some(v) if v.extract::<bool>().is_ok() => Err(value_err(format!(
-            "{what}: '{key}' must be a number, not {v}"
-        ))),
-        _ => Ok(()),
-    }
-}
-
-/// Refuse the keys a rule's `criteria` does not read, which would otherwise
-/// be dropped without a word: `min` under `>`, `value` under `between`.
-pub fn unused(map: &Bound<'_, PyDict>, criteria: &str, what: &str) -> PyResult<()> {
-    let ignored: &[&str] = if matches!(criteria, "between" | "not_between") {
-        &["value"]
-    } else {
-        &["min", "max"]
-    };
-    for key in ignored {
-        if map.contains(*key)? {
-            return Err(value_err(format!(
-                "{what}: '{key}' is not used with criteria '{criteria}'"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// An error's message without its type name, to wrap in another.
-pub fn message(err: &PyErr) -> String {
-    Python::attach(|py| err.value(py).to_string())
-}
-
-/// Add the column a rule belongs to, so a bad value can be found.
-pub fn in_column(err: PyErr, column: &str) -> PyErr {
-    if Python::attach(|py| err.is_instance_of::<pyo3::exceptions::PyValueError>(py)) {
-        value_err(format!("{} (column '{column}')", message(&err)))
-    } else {
-        err
-    }
-}
+pub struct DataValidations(Vec<Rule>);
 
 fn get<'py, T>(map: &Bound<'py, PyDict>, key: &str) -> PyResult<Option<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
-    typed(map, key, "data_validations")
+    crate::options::opt_at(map, key, "data_validations")
 }
 
 fn need<'py, T>(map: &Bound<'py, PyDict>, key: &str, kind: &str) -> PyResult<T>
@@ -121,19 +114,6 @@ where
         .ok_or_else(|| value_err(format!("data_validations: a '{kind}' rule needs '{key}'")))
 }
 
-/// The comparison a numeric rule uses, before its values are narrowed.
-#[derive(Clone, Copy)]
-enum Cmp {
-    EqualTo,
-    NotEqualTo,
-    GreaterThan,
-    GreaterThanOrEqualTo,
-    LessThan,
-    LessThanOrEqualTo,
-    Between,
-    NotBetween,
-}
-
 /// Criteria and values, read once as `f64`.
 ///
 /// The three numeric rule kinds differ only in the type they end up holding,
@@ -142,26 +122,16 @@ enum Cmp {
 /// quietly truncating it.
 fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64)> {
     let criteria: String = need(map, "criteria", kind)?;
-    let cmp = match criteria.as_str() {
-        "==" | "equal_to" => Cmp::EqualTo,
-        "!=" | "not_equal_to" => Cmp::NotEqualTo,
-        ">" | "greater_than" => Cmp::GreaterThan,
-        ">=" => Cmp::GreaterThanOrEqualTo,
-        "<" | "less_than" => Cmp::LessThan,
-        "<=" => Cmp::LessThanOrEqualTo,
-        "between" => Cmp::Between,
-        "not_between" => Cmp::NotBetween,
-        other => {
-            return Err(value_err(format!(
-                "data_validations: unknown criteria '{other}' for a '{kind}' rule \
-                 (expected {CRITERIA})"
-            )))
-        }
-    };
-    unused(map, &criteria, "data_validations")?;
+    let cmp = comparison(&criteria).ok_or_else(|| {
+        value_err(format!(
+            "data_validations: unknown criteria '{criteria}' for a '{kind}' rule \
+             (expected {COMPARISONS})"
+        ))
+    })?;
+    crate::options::unused(map, cmp, &criteria, "data_validations")?;
     let num = |key: &str| -> PyResult<f64> {
-        not_bool(map, key, "data_validations")?;
-        let v: f64 = need(map, key, kind)?;
+        let v: f64 = crate::options::opt_num_at(map, key, "data_validations")?
+            .ok_or_else(|| value_err(format!("data_validations: a '{kind}' rule needs '{key}'")))?;
         // Written as text into the rule's formula, where NaN or inf is not a
         // number Excel can read.
         if !v.is_finite() {
@@ -228,16 +198,28 @@ where
 
 /// The messages and flags every rule type accepts.
 fn decorate(mut dv: DataValidation, map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
-    if let Some(v) = get::<String>(map, "input_title")? {
+    // Excel's limits, in UTF-16 units; the crate's own error names no key.
+    let text = |key: &str, max: usize| -> PyResult<Option<String>> {
+        let v = get::<String>(map, key)?;
+        if let Some(len) = v.as_ref().map(|t| t.encode_utf16().count()) {
+            if len > max {
+                return Err(value_err(format!(
+                    "data_validations: '{key}' is {len} characters; Excel allows {max}"
+                )));
+            }
+        }
+        Ok(v)
+    };
+    if let Some(v) = text("input_title", 32)? {
         dv = dv.set_input_title(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get::<String>(map, "input_message")? {
+    if let Some(v) = text("input_message", 255)? {
         dv = dv.set_input_message(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get::<String>(map, "error_title")? {
+    if let Some(v) = text("error_title", 32)? {
         dv = dv.set_error_title(v).map_err(xlsx_err)?;
     }
-    if let Some(v) = get::<String>(map, "error_message")? {
+    if let Some(v) = text("error_message", 255)? {
         dv = dv.set_error_message(v).map_err(xlsx_err)?;
     }
     if let Some(name) = get::<String>(map, "error_style")? {
@@ -262,10 +244,23 @@ fn decorate(mut dv: DataValidation, map: &Bound<'_, PyDict>) -> PyResult<DataVal
     Ok(dv)
 }
 
-fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
+fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<(DataValidation, Option<String>)> {
     reject_unknown_keys(map, "data_validations", &KEYS)?;
     let kind: String = need(map, "type", "data validation")?;
+    if TYPES.contains(&kind.as_str()) {
+        let used = type_keys(&kind);
+        for key in map.keys().iter() {
+            let name = crate::options::key_str(&key, "data_validations")?;
+            if name != "type" && !used.contains(&name.as_str()) {
+                return Err(value_err(format!(
+                    "data_validations: a '{kind}' rule does not use '{name}' (it takes {})",
+                    used.join(", ")
+                )));
+            }
+        }
+    }
     let dv = DataValidation::new();
+    let mut custom = None;
 
     let dv = match kind.as_str() {
         "list" => {
@@ -289,9 +284,20 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
                      would split into two dropdown items"
                 )));
             }
-            // Excel caps the inline list at 255 characters including
-            // separators; the crate reports that rather than writing a file
-            // Excel will refuse to open.
+            // Excel caps the inline list at 255 characters, counting the
+            // commas and a doubled quote; the crate's error echoes the list.
+            let len: usize = values
+                .iter()
+                .map(|v| v.encode_utf16().count() + v.matches('"').count())
+                .sum::<usize>()
+                + values.len()
+                - 1;
+            if len > 255 {
+                return Err(value_err(format!(
+                    "data_validations: the list's values are {len} characters long with \
+                     their commas, past the 255 Excel allows in an inline list"
+                )));
+            }
             dv.allow_list_strings(&values).map_err(xlsx_err)?
         }
         "whole_number" => {
@@ -317,7 +323,14 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
         "custom" => {
             let formula: String = need(map, "formula", "custom")?;
             crate::formula::check_formula(&formula, "data_validations")?;
-            dv.allow_custom(Formula::new(formula))
+            crate::formula::check_placeholders(
+                &formula,
+                crate::conditional_format::ROW_PLACEHOLDERS,
+                "data_validations",
+            )?;
+            custom = Some(formula);
+            // A placeholder rule until `apply` knows the row.
+            dv.allow_any_value()
         }
         "any" => dv.allow_any_value(),
         other => {
@@ -327,7 +340,7 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<DataValidation> {
             )))
         }
     };
-    decorate(dv, map)
+    Ok((decorate(dv, map)?, custom))
 }
 
 impl DataValidations {
@@ -347,8 +360,13 @@ impl DataValidations {
                     "data_validations: the rule for '{column}' must be a dict"
                 ))
             })?;
-            let rule = parse_rule(rule).map_err(|e| in_column(e, &column))?;
-            out.push((column, rule));
+            let (validation, custom) =
+                parse_rule(rule).map_err(|e| crate::options::in_column(e, &column))?;
+            out.push(Rule {
+                column,
+                validation,
+                custom,
+            });
         }
         Ok(DataValidations(out))
     }
@@ -363,21 +381,49 @@ impl DataValidations {
         data_rows: u32,
         py: Python,
     ) -> PyResult<()> {
-        if self.0.is_empty() || data_rows == 0 {
+        // No header at all (empty records): there is no column to check against.
+        if headers.is_empty() {
             return Ok(());
         }
         let first = header_row + 1;
         let last = header_row + data_rows;
 
-        for (column, validation) in &self.0 {
-            let Some(idx) = column_index(headers, column, "data_validations", py)? else {
+        for rule in &self.0 {
+            let Some(idx) = column_index(headers, &rule.column, "data_validations", py)? else {
                 continue;
             };
+            // Checked above for an unknown column, but there is no range.
+            if data_rows == 0 {
+                continue;
+            }
             let col = idx as u16;
+            let custom = rule.custom.as_ref().map(|f| {
+                let filled = crate::conditional_format::fill_rows(f, first);
+                rule.validation.clone().allow_custom(Formula::new(filled))
+            });
             worksheet
-                .add_data_validation(first, col, last, col, validation)
+                .add_data_validation(
+                    first,
+                    col,
+                    last,
+                    col,
+                    custom.as_ref().unwrap_or(&rule.validation),
+                )
                 .map_err(xlsx_err)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{type_keys, KEYS, TYPES};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn keys_are_the_union_of_every_types_keys() {
+        let mut union: BTreeSet<&str> = TYPES.iter().flat_map(|t| type_keys(t)).copied().collect();
+        union.insert("type");
+        assert_eq!(union, KEYS.iter().copied().collect());
     }
 }

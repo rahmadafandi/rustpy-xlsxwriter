@@ -143,13 +143,17 @@ def test_color_survives_a_style(tmp_path):
 
 
 def test_unknown_target_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match="sparklines on sheet 'Sheet1': unknown column in 'nope'"):
+    with pytest.warns(
+        UserWarning, match=r"sparklines\['nope'\] on sheet 'Sheet1': unknown column 'nope'"
+    ):
         path = _write(tmp_path, {"nope": {"from": "q1", "to": "q4"}})
     assert _lines(path) == []
 
 
 def test_unknown_span_column_warns(tmp_path):
-    with pytest.warns(UserWarning, match=r"\('q1'\.\.'q9'\)"):
+    with pytest.warns(
+        UserWarning, match=r"sparklines\['trend'\] on sheet 'Sheet1': unknown column 'q9'"
+    ):
         path = _write(tmp_path, {"trend": {"from": "q1", "to": "q9"}})
     assert _lines(path) == []
 
@@ -167,7 +171,7 @@ def test_needs_from_and_to(tmp_path):
 
 
 def test_unknown_key_raises(tmp_path):
-    with pytest.raises(ValueError, match="unknown key 'kind' for 'trend'"):
+    with pytest.raises(ValueError, match=r"sparklines\['trend'\]: unknown key 'kind'"):
         _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "kind": "line"}})
 
 

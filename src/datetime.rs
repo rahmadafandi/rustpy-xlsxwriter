@@ -133,41 +133,29 @@ pub fn misread_year(value: &Bound<'_, PyAny>) -> bool {
     matches!(true_year(value, field_year), Ok(year) if year != field_year)
 }
 
-/// The note for a far-year `Timestamp` on the object paths, which used to be
-/// written with the placeholder year from its C-level fields.
-pub const WRONG_YEAR_NOTE: &str =
-    " (Earlier versions wrote it with a wrong year without an error.)";
-
 /// The error for a date Excel's calendar cannot hold. Every writer uses this
 /// one sentence, so it reads the same whether the value came from a record or
-/// a column; only `loc` and `note` differ. `note` says what earlier versions
-/// did instead, where that was not an error.
-pub fn calendar_err(loc: Loc<'_>, value: &str, note: &str) -> PyErr {
+/// a column; only `loc` differs.
+pub fn calendar_err(loc: Loc<'_>, value: &str) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
         "{loc}: {value} is outside Excel's calendar (1900-01-01 to 9999-12-31), so there \
-         is no cell value for it. Convert the column to text to keep it.{note}"
+         is no cell value for it. Convert the column to text to keep it."
     ))
 }
 
 /// [`calendar_err`] for a Python `date` or `datetime` that
 /// [`py_datetime_to_excel`] or [`py_date_to_excel`] refused.
 pub fn py_calendar_err(value: &Bound<'_, PyAny>, loc: Loc<'_>) -> PyErr {
-    let note = if misread_year(value) {
-        WRONG_YEAR_NOTE
-    } else {
-        ""
-    };
-    calendar_err(loc, &iso_text(value), note)
+    calendar_err(loc, &iso_text(value))
 }
 
 /// The error for a date CSV cannot write: a year outside 0..=9999, which a
 /// plain ISO-8601 date has no digits for. CSV has no calendar floor, so 1850
-/// is fine there; this is the only date CSV refuses. `note` says what earlier
-/// versions did instead, where that differs from raising.
-pub fn iso_range_err(loc: Loc<'_>, value: &str, note: &str) -> PyErr {
+/// is fine there; this is the only date CSV refuses.
+pub fn iso_range_err(loc: Loc<'_>, value: &str) -> PyErr {
     PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
         "{loc}: {value} is outside the years 0 to 9999 that an ISO-8601 date can show, so \
-         there is no CSV value for it. Convert the column to text to keep it.{note}"
+         there is no CSV value for it. Convert the column to text to keep it."
     ))
 }
 
@@ -193,7 +181,7 @@ pub fn located<'a>(err: PyErr, value: &Bound<'_, PyAny>, loc: impl FnOnce() -> L
     {
         return err;
     }
-    iso_range_err(loc, &iso_text(value), WRONG_YEAR_NOTE)
+    iso_range_err(loc, &iso_text(value))
 }
 
 /// `value.isoformat()`, for an error message.
