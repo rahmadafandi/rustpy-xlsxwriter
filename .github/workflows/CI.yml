@@ -4,8 +4,9 @@
 #    maturin generate-ci github -o .github/workflows/CI.yml
 #
 # Every job except linux, musllinux, windows, macos and sdist is hand-added
-# (version, freethreaded, test, msrv, coverage, the release steps after the
-# PyPI upload), so regenerating this file discards them.
+# (version, test, msrv, coverage, the release steps after the PyPI upload),
+# and so are the explicit interpreter lists and the wheel smoke tests, so
+# regenerating this file discards them.
 #
 name: CI
 
@@ -43,34 +44,88 @@ jobs:
 
   linux:
     needs: [version]
+    # A push to master repeats the run of the pull request it merged; tags
+    # and the other events still build every wheel.
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.platform.runner }}
+    env:
+      CROSS: ${{ matrix.platform.cross }}
+      # Named, not discovered: --find-interpreter also picks up whatever
+      # pre-release the image ships.
+      INTERPRETERS: >-
+        python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
+        python3.14t python3.15t pypy3.11 pypy3.12
     strategy:
       matrix:
         platform:
           - runner: ubuntu-22.04
             target: x86_64
+          # cross: the wheels cannot run on the runner, so no smoke test.
           - runner: ubuntu-22.04
             target: x86
+            cross: true
           - runner: ubuntu-22.04
             target: aarch64
+            cross: true
           - runner: ubuntu-22.04
             target: armv7
+            cross: true
           - runner: ubuntu-22.04
             target: s390x
+            cross: true
           - runner: ubuntu-22.04
             target: ppc64le
+            cross: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
+        if: matrix.platform.cross
         with:
           python-version: 3.x
+      - uses: actions/setup-python@v7
+        if: ${{ !matrix.platform.cross }}
+        # Every CPython the smoke test imports the wheels with.
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.12
+            3.13
+            3.14
+            3.15
+            3.14t
+            3.15t
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
+      - &smoke
+        name: Smoke-test the wheels
+        if: env.CROSS != 'true'
+        shell: bash
+        # Outside the checkout, so the source package cannot shadow the wheel.
+        working-directory: ${{ runner.temp }}
+        run: |
+          for i in $INTERPRETERS; do
+            # PyPy is not installed on the runners.
+            case $i in pypy*) continue ;; esac
+            v=${i#python}
+            # Windows has no python3.X.exe; only the free-threaded builds
+            # ship a versioned name, the rest go through the py launcher.
+            if [[ $RUNNER_OS == Windows && $v != *t ]]; then
+              py=(py "-$v$PY_SUFFIX")
+            else
+              py=("$i")
+            fi
+            "${py[@]}" -m venv "smoke-$v"
+            bin="smoke-$v/bin"
+            [[ -d $bin ]] || bin="smoke-$v/Scripts"
+            "$bin/python" -m pip install -q --no-index --find-links "$GITHUB_WORKSPACE/dist" rustpy-xlsxwriter
+            "$bin/python" -c "import rustpy_xlsxwriter, sys; print(sys.version, rustpy_xlsxwriter.__file__)"
+          done
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -79,7 +134,12 @@ jobs:
 
   musllinux:
     needs: [version]
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.platform.runner }}
+    env:
+      INTERPRETERS: >-
+        python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
+        python3.14t python3.15t pypy3.11 pypy3.12
     strategy:
       matrix:
         platform:
@@ -96,11 +156,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: 3.x
+      # No smoke test: the glibc runner cannot load a musl wheel.
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
       - name: Upload wheels
@@ -111,31 +172,54 @@ jobs:
 
   windows:
     needs: [version]
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.platform.runner }}
+    env:
+      INTERPRETERS: ${{ matrix.platform.interpreters }}
+      PY_SUFFIX: ${{ matrix.platform.py_suffix }}
     strategy:
       matrix:
         platform:
+          # On Windows maturin cannot fall back to bundled sysconfig, so each
+          # interpreter listed must also be installed by setup-python.
           - runner: windows-latest
             target: x64
             python_arch: x64
+            py_suffix: -64
+            pythons: "3.10\n3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
+            interpreters: >-
+              python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
+              python3.14t python3.15t
           - runner: windows-latest
             target: x86
             python_arch: x86
+            py_suffix: -32
+            pythons: "3.10\n3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
+            interpreters: >-
+              python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
+              python3.14t python3.15t
+          # No cp310: there is no Windows arm64 build of CPython 3.10.
           - runner: windows-11-arm
             target: aarch64
             python_arch: arm64
+            py_suffix: -arm64
+            pythons: "3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
+            interpreters: >-
+              python3.11 python3.12 python3.13 python3.14 python3.15
+              python3.14t python3.15t
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: 3.13
+          python-version: ${{ matrix.platform.pythons }}
           architecture: ${{ matrix.platform.python_arch }}
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - *smoke
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -144,7 +228,12 @@ jobs:
 
   macos:
     needs: [version]
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.platform.runner }}
+    env:
+      INTERPRETERS: >-
+        python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
+        python3.14t python3.15t
     strategy:
       matrix:
         platform:
@@ -156,63 +245,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: 3.x
+          python-version: |
+            3.10
+            3.11
+            3.12
+            3.13
+            3.14
+            3.15
+            3.14t
+            3.15t
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - *smoke
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
           name: wheels-macos-${{ matrix.platform.target }}
-          path: dist
-
-  freethreaded:
-    needs: [version]
-    # The jobs above use --find-interpreter, which only sees the interpreters
-    # installed on the runner. A free-threaded build is a separate binary
-    # (python3.14t), so it is never picked up and no cp314t wheel is produced —
-    # even though the package advertises Python 3.14 support.
-    #
-    # Scoped to the platforms free-threading is actually run on. The exotic
-    # linux targets (s390x, ppc64le, armv7, x86) have no free-threaded
-    # interpreter available, and cross-building one is not worth it until
-    # somebody asks.
-    runs-on: ${{ matrix.platform.runner }}
-    strategy:
-      # One platform lacking a 3.14t interpreter must not hide the others.
-      fail-fast: false
-      matrix:
-        platform:
-          - runner: ubuntu-22.04
-            target: x86_64
-          - runner: ubuntu-22.04
-            target: aarch64
-          - runner: macos-latest
-            target: aarch64
-          - runner: macos-15-intel
-            target: x86_64
-          - runner: windows-latest
-            target: x64
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: 3.14t
-      - name: Build wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.platform.target }}
-          # Name the interpreter explicitly — discovery is what misses it.
-          args: --release --out dist -i python3.14t
-          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          manylinux: auto
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheels-freethreaded-${{ matrix.platform.runner }}-${{ matrix.platform.target }}
           path: dist
 
   test:
@@ -322,6 +374,7 @@ jobs:
 
   sdist:
     needs: [version]
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -339,8 +392,8 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    if: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
-    needs: [test, msrv, coverage, linux, musllinux, windows, macos, freethreaded, sdist]
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test, msrv, coverage, linux, musllinux, windows, macos, sdist]
     permissions:
       # Use to sign the release artifacts
       id-token: write
@@ -355,17 +408,16 @@ jobs:
         with:
           subject-path: 'wheels-*/*'
       - name: Install uv
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: astral-sh/setup-uv@v7
       - name: Publish to PyPI
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        # Trusted Publishing can replace the token once it is configured on
+        # PyPI for this workflow (the job already has id-token: write).
         run: uv publish 'wheels-*/*'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
       - name: Create GitHub release
         # After PyPI, so a release page never points at a version pip cannot
         # install. The title and notes come from the tag and the merged PRs.
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
