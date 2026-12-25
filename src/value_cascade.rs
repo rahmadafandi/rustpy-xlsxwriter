@@ -93,7 +93,11 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
                 w.loc()
             ))),
         },
-        _ => Ok(None),
+        // Before the `str()` fallback, which would write its repr.
+        _ => {
+            refuse_nested(value, w.loc())?;
+            Ok(None)
+        }
     }
 }
 
@@ -272,6 +276,8 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         .hasattr(pyo3::intern!(value.py(), "__complex__"))
         .unwrap_or(false)
     {
+        // An array of one value would pass the f64 fallback below.
+        refuse_nested(value, w.loc())?;
         numpy_kind(value)
     } else {
         None
