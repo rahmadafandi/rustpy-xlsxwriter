@@ -95,3 +95,8 @@ docs/                   mkdocs site
    publishes to PyPI once all of them pass, then creates the GitHub release
    with notes generated from the merged pull requests. Label pull requests
    (`feature`, `fix`, `performance`, `documentation`) so the notes group them.
+4. If the release run partly fails, use **Re-run failed jobs**, never
+   **Re-run all jobs**. Re-running only the failed jobs keeps the wheels
+   already built, so a retried publish skips the files PyPI already has. A
+   rebuilt wheel is not byte-identical, and PyPI rejects a different file
+   under a name it has already published.

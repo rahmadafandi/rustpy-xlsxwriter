@@ -20,14 +20,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Python wrapper. (The Rust core's dependency advisories are
-        # covered by Dependabot's cargo security updates.)
-        language: [python]
+        # The Python wrapper, the Rust core and these workflows.
+        language: [python, rust, actions]
     steps:
       - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
-          language: ${{ matrix.language }}
+          languages: ${{ matrix.language }}
       - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"

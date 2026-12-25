@@ -7,7 +7,6 @@ on:
     branches: [master]
     paths:
       - "rustpy_xlsxwriter/**"
-      - "src/**"
       - "docs/**"
       - "examples/**"
       - "mkdocs.yml"
@@ -16,7 +15,6 @@ on:
   pull_request:
     paths:
       - "rustpy_xlsxwriter/**"
-      - "src/**"
       - "docs/**"
       - "examples/**"
       - "mkdocs.yml"
@@ -26,8 +24,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   build:
@@ -39,14 +35,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      # `pip install .` builds the extension through the maturin backend so
-      # mkdocstrings can resolve the package; griffe then reads the prose from
-      # `rustpy_xlsxwriter.pyi`, which is where it lives — the compiled
-      # functions carry no `__doc__` of their own.
-      - name: Build & install package + docs toolchain
-        run: pip install ".[docs]"
+      # griffe reads the API prose from `rustpy_xlsxwriter.pyi`, where it
+      # lives (the compiled functions carry no `__doc__`), so the site builds
+      # without compiling the extension. Keep in step with the `docs` extra.
+      - name: Install the docs toolchain
+        run: pip install "mkdocs>=1.6,<2" mkdocs-material "mkdocstrings[python]" ruff
 
       - name: Build site
         run: mkdocs build --strict -d site
@@ -64,6 +57,9 @@ jobs:
       group: pages
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
