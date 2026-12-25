@@ -6,7 +6,7 @@
 //! criteria is written buffered, like one with a table.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyInt, PyString};
+use pyo3::types::{PyAnyMethods, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
 use crate::excel_write::MAX_EXACT_INT;
@@ -471,7 +471,7 @@ pub fn parse(
     let Some(spec) = spec else {
         return Ok(Autofilter::default());
     };
-    if spec.is_instance_of::<PyBool>() {
+    if crate::options::is_bool(spec) {
         return Ok(Autofilter {
             on: spec.extract()?,
             conditions: Vec::new(),
