@@ -782,13 +782,24 @@ fn emit_datetime_fields(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, year: u32)
         u32::from(dt.get_hour()),
         u32::from(dt.get_minute()),
         u32::from(dt.get_second()),
-        dt.get_microsecond() * 1_000,
+        dt.get_microsecond() * 1_000 + extra_nanos(dt),
     );
     // Naive values, the common case, stop at a pointer check.
     if dt.get_tzinfo().is_some() {
         emit_utc_offset(output, &dt.call_method0("utcoffset")?)?;
     }
     Ok(())
+}
+
+/// The nanoseconds past the microsecond a pandas `Timestamp` carries, which
+/// its `datetime` fields leave out. The Arrow path writes all nine digits.
+fn extra_nanos(dt: &Bound<PyDateTime>) -> u32 {
+    if crate::datetime::is_builtin_date(dt.as_any()) {
+        return 0;
+    }
+    dt.getattr(pyo3::intern!(dt.py(), "nanosecond"))
+        .and_then(|ns| ns.extract::<u32>())
+        .map_or(0, |ns| ns % 1_000)
 }
 
 /// A datetime whose year (in UTC with `utc`) lies outside the years 1 to

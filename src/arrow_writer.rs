@@ -1024,9 +1024,19 @@ fn emit_arrow_cell_csv(
             };
             crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
         }
+        // A date64 is milliseconds, so it may hold a time of day; a whole day
+        // is written as the date it is, as a date32 is.
         ColKind::Date64 => {
-            let (secs, nanos) = split_epoch(column.as_primitive::<Date64Type>().value(i), 1_000);
-            return Ok(emit_timestamp_csv(output, secs, nanos, false));
+            let ms = column.as_primitive::<Date64Type>().value(i);
+            if ms % 86_400_000 == 0 {
+                let Some((y, m, d)) = chrono_from_days(ms / 86_400_000) else {
+                    return Ok(false);
+                };
+                crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
+            } else {
+                let (secs, nanos) = split_epoch(ms, 1_000);
+                return Ok(emit_timestamp_csv(output, secs, nanos, false));
+            }
         }
         ColKind::Timestamp(unit, aware) => {
             let (secs, nanos) = timestamp_parts(column, unit, i);
