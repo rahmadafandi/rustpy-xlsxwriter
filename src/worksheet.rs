@@ -1228,24 +1228,28 @@ fn keyed_extract<'py, T>(
     key: &str,
 ) -> PyResult<Option<T>>
 where
-    T: for<'a> FromPyObject<'a, 'py, Error = PyErr>,
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
     keyed_get(dict, sheet)?
-        .filter(|v| !v.is_none())
         .map(|v| crate::options::extract_as(&v, key, &format!("sheet '{sheet}'")))
         .transpose()
 }
 
-/// [`keyed_extract`] for `Format`, which has its own `FromPyObject` error type
-/// and so does not fit that generic bound.
-fn keyed_format(
-    dict: Option<&Bound<'_, pyo3::types::PyDict>>,
+/// [`keyed_extract`] for a number, refusing a bool; see
+/// [`crate::options::num_as`].
+fn keyed_num<'py, T>(
+    dict: Option<&Bound<'py, pyo3::types::PyDict>>,
     sheet: &str,
-) -> PyResult<Option<crate::format::Format>> {
-    match keyed_get(dict, sheet)? {
-        Some(v) if !v.is_none() => Ok(Some(v.extract()?)),
-        _ => Ok(None),
-    }
+    key: &str,
+) -> PyResult<Option<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+    for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
+{
+    keyed_get(dict, sheet)?
+        .map(|v| crate::options::num_as(&v, key, &format!("sheet '{sheet}'")))
+        .transpose()
 }
 
 /// Resolve a per-sheet value from a dict keyed by sheet name, falling back
@@ -1502,7 +1506,7 @@ pub fn write_worksheets(
             .unwrap_or(false);
 
         let sheet_header_row =
-            keyed_extract::<u32>(header_row.as_ref(), &sheet_name, "header_row")?.unwrap_or(0);
+            keyed_num::<u32>(header_row.as_ref(), &sheet_name, "header_row")?.unwrap_or(0);
         check_header_row(sheet_header_row, &format!("header_row['{sheet_name}']"))?;
         let sheet_band = keyed_extract::<String>(banded_rows.as_ref(), &sheet_name, "banded_rows")?;
         let layout = crate::layout::resolve_layout(
@@ -1514,7 +1518,12 @@ pub fn write_worksheets(
             keyed_get(autofilter.as_ref(), &sheet_name)?.as_ref(),
             keyed_get(totals_row.as_ref(), &sheet_name)?.as_ref(),
             keyed_extract::<String>(totals_label.as_ref(), &sheet_name, "totals_label")?,
-            keyed_format(totals_format.as_ref(), &sheet_name)?.map(|f| f.inner),
+            keyed_extract::<crate::format::Format>(
+                totals_format.as_ref(),
+                &sheet_name,
+                "totals_format",
+            )?
+            .map(|f| f.inner),
             // Workbook-wide, like float_format: cloned per sheet because the
             // layout owns its strings.
             na_rep.clone(),
@@ -1556,13 +1565,16 @@ pub fn write_worksheets(
             .map(|c| c.resolve(&sheet_name))
             .unwrap_or_default();
 
-        let sheet_uniform =
-            keyed_extract::<f64>(column_width.as_ref(), &sheet_name, "column_width")?;
+        let sheet_uniform = keyed_num::<f64>(column_width.as_ref(), &sheet_name, "column_width")?;
         let sheet_spec: Option<Bound<'_, PyAny>> = keyed_get(column_widths.as_ref(), &sheet_name)?;
 
         let sheet_col_fmts: Option<Bound<'_, PyAny>> =
             keyed_get(column_formats.as_ref(), &sheet_name)?;
-        let sheet_hdr_fmt = keyed_format(header_format.as_ref(), &sheet_name)?;
+        let sheet_hdr_fmt = keyed_extract::<crate::format::Format>(
+            header_format.as_ref(),
+            &sheet_name,
+            "header_format",
+        )?;
 
         let sheet_urls = keyed_get(url_columns.as_ref(), &sheet_name)?;
 
@@ -1663,7 +1675,7 @@ pub fn write_worksheet(
     index_columns: Option<Vec<String>>,
     autofit: bool,
     bold_headers: bool,
-    column_width: Option<f64>,
+    column_width: Option<Bound<'_, PyAny>>,
     column_widths: Option<Bound<'_, PyAny>>,
     column_formats: Option<Bound<'_, PyAny>>,
     header_format: Option<Bound<'_, crate::format::Format>>,
@@ -1706,14 +1718,17 @@ pub fn write_worksheet(
     // Wider than the cell types, so a negative value is a ValueError that
     // names the argument, as `freeze_panes` gives, not a bare OverflowError.
     let freeze_row: Option<u32> = freeze_row
-        .map(|v| crate::options::extract_as(&v, "freeze_row", "write_worksheet"))
+        .map(|v| crate::options::num_as(&v, "freeze_row", "write_worksheet"))
         .transpose()?;
     let freeze_col: Option<u16> = freeze_col
-        .map(|v| crate::options::extract_as(&v, "freeze_col", "write_worksheet"))
+        .map(|v| crate::options::num_as(&v, "freeze_col", "write_worksheet"))
+        .transpose()?;
+    let column_width: Option<f64> = column_width
+        .map(|v| crate::options::num_as(&v, "column_width", "write_worksheet"))
         .transpose()?;
     let header_row: u32 = header_row
         .filter(|v| !v.is_none())
-        .map(|v| crate::options::extract_as(&v, "header_row", "write_worksheet"))
+        .map(|v| crate::options::num_as(&v, "header_row", "write_worksheet"))
         .transpose()?
         .unwrap_or(0);
     check_header_row(header_row, "header_row")?;

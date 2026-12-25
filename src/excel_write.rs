@@ -236,7 +236,10 @@ pub fn resolve_url_columns(
 
     let pairs: Vec<(String, Option<String>)> = if let Ok(map) = spec.cast::<PyDict>() {
         map.iter()
-            .map(|(k, v)| Ok((k.extract::<String>()?, Some(v.extract::<String>()?))))
+            .map(|(k, v)| {
+                let name = crate::options::key_str(&k, "url_columns")?;
+                Ok((name, Some(v.extract::<String>()?)))
+            })
             .collect::<PyResult<_>>()?
     } else {
         spec.extract::<Vec<String>>()?
