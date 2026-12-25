@@ -55,14 +55,9 @@ pub const PERIOD_ADVICE: &str = "Convert it with `.dt.to_timestamp()` for a date
      `.astype(str)` for text such as 2026-01.";
 
 /// The error for a column this writer cannot represent.
-///
-/// These columns used to be written as empty cells with no error, so the
-/// message says so: a caller whose export "worked" before needs to know the
-/// earlier files were missing this column.
 fn unsupported(name: &str, dt: &DataType, advice: &str) -> PyErr {
     value_err(format!(
-        "column '{name}' has Arrow type {dt}, which cannot be written. {advice} \
-         (Earlier versions wrote this column as empty cells without an error.)"
+        "column '{name}' has Arrow type {dt}, which cannot be written. {advice}"
     ))
 }
 
@@ -138,7 +133,7 @@ fn check_extension(field: &Field) -> PyResult<()> {
     };
     Err(value_err(format!(
         "column '{}' has the Arrow extension type '{name}', which cannot be written. \
-         {advice} (Earlier versions wrote the encoded values without an error.)",
+         {advice}",
         field.name()
     )))
 }
@@ -515,11 +510,7 @@ fn write_temporal(
 /// The error for a date Excel cannot store, naming the column and the value.
 fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     let value = expanded_iso(col, idx).unwrap_or_else(|| "the value".to_string());
-    crate::datetime::calendar_err(
-        crate::errors::Loc::Column(name),
-        &value,
-        " (Earlier versions wrote it as an empty cell without an error.)",
-    )
+    crate::datetime::calendar_err(crate::errors::Loc::Column(name), &value, "")
 }
 
 /// Mark the columns of a batch that get a number cell. A missing value, a
@@ -930,7 +921,7 @@ where
                 return Err(crate::datetime::iso_range_err(
                     crate::errors::Loc::Column(schema.field(col_idx).name()),
                     &value,
-                    " (Earlier versions wrote it as an empty field without an error.)",
+                    "",
                 ));
             }
         }

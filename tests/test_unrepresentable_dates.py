@@ -82,9 +82,9 @@ def test_arrow_date_before_year_0_raises():
         write_csv(df, io.BytesIO())
 
 
-def test_arrow_error_says_earlier_versions_wrote_an_empty_field():
+def test_arrow_error_carries_no_history():
     df = pl.Series("far", [10_500 * 366], dtype=pl.Int32).cast(pl.Date).to_frame()
-    with pytest.raises(ValueError, match="empty field without an error"):
+    with pytest.raises(ValueError, match=r"^column 'far': \S+ [^(]*$"):
         write_csv(df, io.BytesIO())
 
 
@@ -227,8 +227,7 @@ def test_arrow_dataframe_uses_the_same_sentence(tmp_path):
     df = pl.DataFrame({"born": [dt.datetime(1850, 1, 1)]})
     with pytest.raises(
         ValueError,
-        match=rf"^column 'born': 1850-01-01T00:00:00 {CALENDAR} \(Earlier versions wrote it "
-        r"as an empty cell without an error\.\)$",
+        match=rf"^column 'born': 1850-01-01T00:00:00 {CALENDAR}$",
     ):
         write_worksheet(df, str(tmp_path / "out.xlsx"))
 
