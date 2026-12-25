@@ -91,7 +91,9 @@ units:
 - In the positional list (or tuple), `None` skips a column: `[22, None, 7]`
   leaves the second at its default. Positional `column_formats` works the
   same way.
-- An unknown name or an out-of-range index warns and is skipped.
+- An unknown name or an out-of-range index warns and is skipped, here and in
+  `column_formats`; the warning names the sheet:
+  `column_widths on sheet 'S': unknown column 'x', skipped`.
 - A width above 255, Excel's maximum, is written as 255.
 
 ## Freeze panes
@@ -198,7 +200,8 @@ A value is text, `RichText`, a number, a bool, a date, a `datetime.time`
 read as a formula, so a formula goes under `formula`. The dict form also takes
 `format` and `note`. A cell, a merge value or a header that sits in a date
 column keeps the General format, so a number there is not shown as a date;
-only data cells take `datetime_format`.
+only data cells take `datetime_format`. That holds for a cell below the data
+on a `row_formats` row too: it gets the row format, not the date format.
 
 ??? note "Where a cell may go"
 

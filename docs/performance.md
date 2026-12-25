@@ -210,16 +210,19 @@ before any row is written, and the error names where it is.
 ## Replacing an existing file
 
 A workbook written to a path goes to a temporary file beside it, which is
-flushed to disk and renamed onto the path once the zip is complete, so a crash
+flushed to disk and renamed onto the path once the zip is complete, and the
+directory is synced after the rename, so a crash
 soon after `save()` returns cannot leave an empty file. If the write fails
 part-way, on a full disk say, the file that was there before is still there, and no
 temporary file is left behind. A mistake in the data, such as a table name
-used twice, is caught before anything is written at all.
+used twice, is caught before anything is written at all. An `OSError` from
+writing the path carries it as `filename`.
 
 ??? note "Targets written in place"
 
-    The replacement keeps the old file's permissions. A symlink is followed
-    rather than replaced, and a FIFO, a hard-linked file, a file you may not
+    The replacement keeps the old file's permissions. A symlink to a regular
+    file stays a link: the file it points to is replaced the same way, beside
+    itself, so a failed write keeps its old content. A FIFO, a hard-linked file, a file you may not
     write and one owned by another user or group are written through
     directly: a rename would leave the other links on the old content, replace
     a read-only file that should raise `PermissionError`, and hand someone

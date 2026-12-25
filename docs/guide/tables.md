@@ -208,6 +208,8 @@ A `data_bar` takes:
       `min` on a colour scale, `threshold_type` without `thresholds`, a `min`
       or `max` on a `cell` rule whose criteria is not `between` or
       `not_between`, or a `value` on one that is.
+    - A `between` or `not_between` rule whose `min` is above its `max`
+      raises, as in data validation.
     - A NaN or infinite value, or a bool where a number goes, raises.
 
 ## Data validation

@@ -149,9 +149,11 @@ through Arrow runs with the GIL released, so several exports in threads run
 in parallel.
 
 The rows go to a temporary file beside the target, flushed to disk and renamed
-onto it when the write finishes. If the write fails part-way, whatever was at
-the path before is still there, and a reader never sees half a file. The
-target keeps its permissions.
+onto it when the write finishes, and the directory is synced too. If the write
+fails part-way, or is stopped with Ctrl-C, whatever was at the path before is
+still there, and a reader never sees half a file. The target keeps its
+permissions, and a symlink to a regular file stays a link: the file it points
+to is replaced, beside itself.
 
 ??? note "Targets written in place"
 
@@ -160,7 +162,6 @@ target keeps its permissions.
 
     | Target | Why not renamed |
     |---|---|
-    | a symlink | a rename would overwrite it instead of following it |
     | a hard-linked file | the other links would keep the old content |
     | a file you may not write | it should raise rather than be replaced |
     | a file owned by another user or group | it would become yours |
@@ -170,5 +171,5 @@ target keeps its permissions.
     For these, a failure part-way empties a regular file, since a truncated
     CSV reads as a complete export with fewer rows, and leaves a FIFO or
     device alone: the error is raised, and rows already sent are not sent a
-    second time. The name itself is never removed, so a symlink stays a
-    symlink and another user's file stays theirs.
+    second time. The name itself is never removed, so another user's file
+    stays theirs.
