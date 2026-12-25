@@ -29,6 +29,8 @@ red = Format().set_background_color("#FFC7CE")
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 All three features are given per column by header name, and their ranges come
 from the rows actually written, so there are no cell bounds to compute.
 

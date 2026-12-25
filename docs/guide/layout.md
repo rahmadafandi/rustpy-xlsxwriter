@@ -21,6 +21,8 @@ rows = [
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 This page covers what surrounds the data: paper, the screen, grouping,
 protection, file properties and macros.
 

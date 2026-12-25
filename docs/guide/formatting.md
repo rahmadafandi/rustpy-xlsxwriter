@@ -20,6 +20,8 @@ header = Format().set_bold().set_background_color("#1F4E78").set_font_color("whi
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 That covers most reports: a header style, a number format per column, widths
 sized to the contents and a frozen header row. The rest of this page goes into
 each piece.

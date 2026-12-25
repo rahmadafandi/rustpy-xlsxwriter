@@ -12,6 +12,8 @@ rows = [
 FastExcel("filtered.xlsx").freeze(row=1).sheet("Data", rows, autofilter=True).save()
 ```
 
+The examples below reuse `rows` and the imports above.
+
 `autofilter=True` puts filter dropdowns on the header row. The range is sized
 from the rows actually written, so it follows `header_row` and stops above a
 [totals row](formulas.md#totals-row), so sorting never drags the total into

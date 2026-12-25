@@ -32,6 +32,8 @@ rows = [
 FastExcel("keys.xlsx").sheet("S", rows).save()
 ```
 
+The examples below reuse the imports above.
+
 A record carrying a key the first one did not have raises, because the header
 row has already been written:
 

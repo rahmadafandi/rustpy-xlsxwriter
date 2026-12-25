@@ -23,6 +23,8 @@ rows = [
 )
 ```
 
+The examples below reuse `rows` and the imports above.
+
 A computed `total` column, a totals row under the data, and clickable links.
 None of it needs a cell range written by hand.
 

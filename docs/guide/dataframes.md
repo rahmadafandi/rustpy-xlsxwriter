@@ -45,6 +45,8 @@
     FastExcel("arrow.xlsx").sheet("Data", table).save()
     ```
 
+The examples below reuse `rows`, `df` and the imports above.
+
 Records take their header from the first record. DataFrames and Arrow tables
 are read through the Arrow C Data Interface without copying, and no
 `.to_pandas()` is needed for polars. Anything that exposes
