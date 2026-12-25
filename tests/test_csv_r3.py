@@ -1,8 +1,8 @@
 """CSV writer: Ctrl-C, record errors, Arrow arrays, raw writers and option checks."""
 
+import _thread
 import io
 import os
-import signal
 import threading
 
 import numpy as np
@@ -13,7 +13,8 @@ from rustpy_xlsxwriter import write_csv, write_worksheet
 
 
 def _interrupted(data, path):
-    timer = threading.Timer(0.05, os.kill, (os.getpid(), signal.SIGINT))
+    # Portable Ctrl-C: os.kill(pid, SIGINT) ends the process on Windows.
+    timer = threading.Timer(0.05, _thread.interrupt_main)
     timer.start()
     try:
         with pytest.raises(KeyboardInterrupt):
