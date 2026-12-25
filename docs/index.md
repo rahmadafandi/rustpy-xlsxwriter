@@ -33,7 +33,8 @@ FastExcel("report.xlsx").sheet("Sheet1", records).save()
     ---
 
     Lists of dicts, generators, pandas, polars and pyarrow. DataFrames are
-    read through Arrow without copying.
+    read through Arrow, in place for polars, pyarrow and numeric pandas
+    columns.
 
     [Data sources](guide/dataframes.md)
 

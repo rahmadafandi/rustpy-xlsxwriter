@@ -30,7 +30,7 @@ Baselines: Excel against Python `xlsxwriter`; records CSV against Python's
 
     Measured on a separate machine, so only the ratio is shown;
     `benchmarks/benchmark.py` does not reproduce it. The pandas
-    path goes through the zero-copy Arrow C Data Interface.
+    path goes through the Arrow C Data Interface.
 
 ## Concurrency
 
@@ -90,8 +90,9 @@ Polars has no free-threaded wheel yet, so that input path is unavailable on
 
 ## Where the speed comes from
 
-1. **Arrow zero-copy** for DataFrames: column buffers are read directly through
-   the Arrow C Data Interface, for Excel and CSV.
+1. **Arrow** for DataFrames: column buffers are read directly through the
+   Arrow C Data Interface, for Excel and CSV. pandas `object` columns are
+   converted by pyarrow first, which copies them; numeric columns are not.
 2. **First-row type caching** for records: column types are detected once, not
    per cell.
 3. **[Constant-memory mode](#constant-memory-mode)**: rows are flushed as

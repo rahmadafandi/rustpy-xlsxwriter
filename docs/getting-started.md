@@ -165,7 +165,8 @@ A typo is caught before the code runs:
 
 ```text
 write_worksheet(users, "out.xlsx", page_setup={"landscap": True})
-# mypy: error: Extra key "landscap" for TypedDict "PageSetup"  [typeddict-unknown-key]
+# mypy: error: Argument "page_setup" to "write_worksheet" has incompatible type
+#       "dict[str, bool]"; expected "PageSetup | None"  [arg-type]
 ```
 
 At run time the same typo raises `ValueError`, since an unknown key is never
