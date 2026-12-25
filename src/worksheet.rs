@@ -1216,6 +1216,27 @@ fn warn_csv_path(py: Python, function: &str, target: &Py<PyAny>) -> PyResult<()>
     Ok(())
 }
 
+/// Refuse a path target ending in `.xlsm` without a `vba_project`: the file
+/// would be an xlsx under a macro workbook's name, which Excel refuses to
+/// open. The mirror of `vba_project`'s check that its target is `.xlsm`.
+fn check_xlsm(py: Python, target: &Py<PyAny>, has_vba: bool) -> PyResult<()> {
+    let Ok(path) = target.extract::<std::path::PathBuf>(py) else {
+        return Ok(());
+    };
+    if !has_vba
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("xlsm"))
+    {
+        return Err(crate::options::value_err(format!(
+            "'{}' ends in .xlsm, a workbook with macros, but no vba_project was given; \
+             pass vba_project, or save as .xlsx",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Refuse a header row past Excel's last row before anything is written; the
 /// crate would only refuse it once a cell landed there, and not at all for
 /// an empty sheet.
@@ -1434,6 +1455,7 @@ pub fn write_worksheets(
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
     warn_csv_path(py, "write_worksheets", &file_name)?;
+    check_xlsm(py, &file_name, vba_project.is_some())?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(
         py,
@@ -1587,6 +1609,12 @@ pub fn write_worksheets(
 
         let sheet_urls = keyed_get(url_columns.as_ref(), &sheet_name)?;
 
+        let sheet_columns = keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name, "columns")?;
+        if sheet_columns.as_ref().is_some_and(Vec::is_empty) {
+            return Err(crate::options::value_err(format!(
+                "columns on sheet '{sheet_name}': the list is empty, so there is nothing to write"
+            )));
+        }
         let (headers, rows) = write_worksheet_content(
             worksheet,
             &records,
@@ -1605,7 +1633,7 @@ pub fn write_worksheets(
             &layout,
             sheet_urls.as_ref(),
             keyed_get(formula_columns.as_ref(), &sheet_name)?.as_ref(),
-            keyed_extract::<Vec<String>>(columns.as_ref(), &sheet_name, "columns")?.as_ref(),
+            sheet_columns.as_ref(),
             buffered,
             py,
         )?;
@@ -1769,7 +1797,13 @@ pub fn write_worksheet(
         charts.as_ref(),
         table.as_ref(),
     )?;
+    if columns.as_ref().is_some_and(Vec::is_empty) {
+        return Err(crate::options::value_err(
+            "columns: the list is empty, so there is nothing to write".into(),
+        ));
+    }
     warn_csv_path(py, "write_worksheet", &file_name)?;
+    check_xlsm(py, &file_name, vba_project.is_some())?;
     let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
