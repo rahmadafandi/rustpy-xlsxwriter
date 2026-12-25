@@ -722,30 +722,40 @@ fn write_csv_via_arrow(
         write_csv_row_strings(output, &headers, delim, sanitize);
     }
 
-    // A frame built in one go is often a single batch, so the chunking has
-    // to happen per row inside it, not per batch.
-    let mut row_done = |out: &mut Vec<u8>| target.row_done(out);
-    for batch_result in reader {
-        let batch = batch_result.map_err(crate::arrow_ffi::batch_read_err)?;
-        *streamed = true;
-        // Projection is an Arc clone per column, so the zero-copy path stays
-        // zero-copy.
-        let batch = match &indices {
-            Some(ix) => batch
-                .project(ix)
-                .map_err(crate::arrow_ffi::batch_read_err)?,
-            None => batch,
+    // Encoding touches no Python object, so it runs without the GIL, and
+    // concurrent writes overlap; a file object's `write` takes it back for
+    // the call. A frame built in one go is often a single batch, so the
+    // chunking has to happen per row inside it, not per batch.
+    py.detach(|| {
+        let mut row_done = |out: &mut Vec<u8>| -> PyResult<()> {
+            if out.len() >= CHUNK {
+                target.send(out)?;
+                out.clear();
+            }
+            Ok(())
         };
-        crate::arrow_writer::write_arrow_batch_csv(
-            output,
-            &batch,
-            delim,
-            sanitize,
-            reps,
-            &mut row_done,
-        )?;
-    }
-    Ok(true)
+        for batch_result in reader {
+            let batch = batch_result.map_err(crate::arrow_ffi::batch_read_err)?;
+            *streamed = true;
+            // Projection is an Arc clone per column, so the zero-copy path
+            // stays zero-copy.
+            let batch = match &indices {
+                Some(ix) => batch
+                    .project(ix)
+                    .map_err(crate::arrow_ffi::batch_read_err)?,
+                None => batch,
+            };
+            crate::arrow_writer::write_arrow_batch_csv(
+                output,
+                &batch,
+                delim,
+                sanitize,
+                reps,
+                &mut row_done,
+            )?;
+        }
+        Ok(true)
+    })
 }
 
 /// Whether a selected column is a pandas object column of `Decimal`s.
