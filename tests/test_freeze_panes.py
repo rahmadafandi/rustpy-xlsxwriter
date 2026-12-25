@@ -166,3 +166,15 @@ class TestFreezePanesValidation:
             write_worksheets(
                 [("S", small_records)], str(tmp_path / "f.xlsx"), freeze_panes={"S": 1}
             )
+
+
+def test_none_for_a_sheet_means_no_pane():
+    buf = io.BytesIO()
+    write_worksheets(
+        [("A", [{"x": 1}]), ("B", [{"x": 2}])],
+        buf,
+        freeze_panes={"general": {"row": 1}, "B": None},
+    )
+    buf.seek(0)
+    wb = openpyxl.load_workbook(buf)
+    assert [ws.freeze_panes for ws in wb] == ["A2", None]

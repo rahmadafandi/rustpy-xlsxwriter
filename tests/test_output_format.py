@@ -6,11 +6,12 @@ buffer meant dropping down to ``write_csv``.
 """
 
 import io
+import warnings
 import zipfile
 
 import pytest
 
-from rustpy_xlsxwriter import FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
 ROWS = [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}]
 
@@ -42,7 +43,10 @@ def test_explicit_format_overrides_the_extension(tmp_path):
 
 def test_xlsx_forced_over_a_csv_extension(tmp_path):
     path = tmp_path / "confusing.csv"
-    FastExcel(str(path), output_format="xlsx").sheet("S", ROWS).save()
+    # Asked for on purpose, so the functions' warning about the extension stays quiet.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FastExcel(str(path), output_format="xlsx").sheet("S", ROWS).save()
     assert zipfile.is_zipfile(path)
 
 
@@ -88,3 +92,40 @@ def test_a_bytes_path_is_not_sniffed_as_csv():
             return b"out.csv"
 
     assert _detect_format(BytesPath()) == "xlsx"
+
+
+@pytest.mark.parametrize("ext", ["csv", "TSV"])
+def test_a_file_object_is_detected_by_its_name(tmp_path, ext):
+    path = tmp_path / f"data.{ext}"
+    with open(path, "wb") as f:
+        FastExcel(f).sheet("S", ROWS).save()
+    sep = "," if ext == "csv" else "\t"
+    assert path.read_text() == f"name{sep}age\nAlice{sep}30\nBob{sep}25\n"
+
+
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"header": False}, "header"),
+        ({"bom": True, "sanitize_formulas": True}, "bom, sanitize_formulas"),
+    ],
+)
+def test_csv_only_options_warn_on_xlsx(kwargs, names):
+    with pytest.warns(UserWarning, match=f"Excel output ignores CSV-only options: {names}\\."):
+        FastExcel(io.BytesIO(), **kwargs).sheet("S", ROWS).save()
+
+
+def test_csv_only_options_left_at_default_do_not_warn():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FastExcel(io.BytesIO(), header=True, bom=False).sheet("S", ROWS).save()
+
+
+@pytest.mark.parametrize("name", ["out.csv", "OUT.TSV"])
+def test_functions_warn_on_a_csv_path(tmp_path, name):
+    path = tmp_path / name
+    with pytest.warns(UserWarning, match="write_worksheet: .* always writes an xlsx workbook"):
+        write_worksheet(ROWS, path)
+    with pytest.warns(UserWarning, match="write_worksheets: .* always writes an xlsx workbook"):
+        write_worksheets([("S", ROWS)], str(path))
+    assert zipfile.is_zipfile(path)

@@ -12,7 +12,7 @@
 use indexmap::IndexMap;
 use pyo3::conversion::{FromPyObject, IntoPyObjectExt};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict};
+use pyo3::types::{PyAny, PyBytes, PyDict, PyString};
 use pyo3::Borrowed;
 use pyo3::Py;
 
@@ -28,6 +28,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        refuse_non_rows(&ob)?;
         crate::dataframe::refuse_unsupported_data(&ob)?;
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
@@ -42,6 +43,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     }
 }
 
+/// Refuse a dict, str or bytes as a sheet's data. Each is iterable, so it
+/// would otherwise fail on its first item with a message about records.
+pub fn refuse_non_rows(ob: &Bound<'_, PyAny>) -> PyResult<()> {
+    let message = if ob.is_instance_of::<PyDict>() {
+        "a dict is not a list of rows: wrap one row as [row], or pass pandas.DataFrame(...)"
+    } else if ob.is_instance_of::<PyString>() || ob.is_instance_of::<PyBytes>() {
+        "text is not a list of rows: pass a list of dicts, a DataFrame or an Arrow table"
+    } else {
+        return Ok(());
+    };
+    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(message))
+}
+
 /// Row/col offsets used when calling `set_freeze_panes`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FreezePane {
@@ -50,18 +64,22 @@ pub struct FreezePane {
 }
 
 /// Freeze-pane configuration. `default` applies to every sheet; `per_sheet`
-/// overrides by sheet name. Python wire format remains the existing
-/// `Dict[str, Dict[str, int]]` with the sentinel key `"general"`.
+/// overrides by sheet name, `None` meaning no pane for that sheet, as `None`
+/// does for every other per-sheet option. Python wire format remains the
+/// existing `Dict[str, Dict[str, int]]` with the sentinel key `"general"`.
 #[derive(Debug, Clone, Default)]
 pub struct FreezePanesConfig {
     pub default: FreezePane,
-    pub per_sheet: IndexMap<String, FreezePane>,
+    pub per_sheet: IndexMap<String, Option<FreezePane>>,
 }
 
 impl FreezePanesConfig {
     pub fn resolve(&self, sheet_name: &str) -> FreezePane {
         let mut pane = self.default;
         if let Some(override_pane) = self.per_sheet.get(sheet_name) {
+            let Some(override_pane) = override_pane else {
+                return FreezePane::default();
+            };
             if override_pane.row.is_some() {
                 pane.row = override_pane.row;
             }
@@ -94,9 +112,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
                 )?;
                 continue;
             };
+            if value.is_none() {
+                if key != "general" {
+                    config.per_sheet.insert(key, None);
+                }
+                continue;
+            }
             let Ok(inner_dict) = value.cast::<PyDict>() else {
                 return Err(crate::options::value_err(format!(
-                    "freeze_panes['{key}'] must be a dict of 'row' and 'col'"
+                    "freeze_panes['{key}'] must be a dict of 'row' and 'col', or None"
                 )));
             };
             let mut pane = FreezePane::default();
@@ -122,7 +146,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
             if key == "general" {
                 config.default = pane;
             } else {
-                config.per_sheet.insert(key, pane);
+                config.per_sheet.insert(key, Some(pane));
             }
         }
 

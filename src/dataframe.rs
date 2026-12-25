@@ -8,9 +8,7 @@ use rust_xlsxwriter::Format;
 use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
 use crate::errors::Loc;
 use crate::errors::{check_column_count, row_limit_err, xlsx_err, LAST_ROW};
-use crate::excel_write::{
-    write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
-};
+use crate::excel_write::{write_all_headers, write_num, write_opt};
 use crate::value_cascade::classify_and_write;
 use crate::worksheet::{index_mask, DateCol, ExcelCell};
 
@@ -31,7 +29,7 @@ pub(crate) enum ScalarKind {
 pub(crate) fn polars_kind(dtype_str: &str) -> ScalarKind {
     if dtype_str.starts_with("Int") || dtype_str.starts_with("UInt") {
         ScalarKind::Int
-    } else if dtype_str.starts_with("Float") || dtype_str == "Decimal" {
+    } else if dtype_str.starts_with("Float") {
         ScalarKind::Float
     } else if dtype_str == "Boolean" {
         ScalarKind::Bool
@@ -53,23 +51,6 @@ pub(crate) fn map_pandas_kind(kind: char) -> ScalarKind {
         'b' => ScalarKind::Bool,
         'M' => ScalarKind::Temporal,
         _ => ScalarKind::Other,
-    }
-}
-
-/// Per-column accessor. `.tolist()`/`.to_list()` return Python lists, so
-/// the fast path goes through `PyList` directly (`PyList_GET_ITEM`); the
-/// generic branch is kept only for non-list iterables.
-enum ColAccess<'py> {
-    List(Bound<'py, pyo3::types::PyList>),
-    Generic(Bound<'py, PyAny>),
-}
-
-impl<'py> ColAccess<'py> {
-    fn get(&self, row: usize) -> PyResult<Bound<'py, PyAny>> {
-        match self {
-            ColAccess::List(list) => list.get_item(row),
-            ColAccess::Generic(obj) => obj.get_item(row),
-        }
     }
 }
 
@@ -101,16 +82,11 @@ fn write_df_rows<F>(
 where
     F: Fn(usize) -> ScalarKind,
 {
-    let bound_cols: Vec<ColAccess> = col_lists
+    // `.tolist()` and `.to_list()` return lists, read with `PyList_GET_ITEM`.
+    let bound_cols: Vec<Bound<'_, pyo3::types::PyList>> = col_lists
         .iter()
-        .map(|c| {
-            let b = c.bind(py).clone();
-            match b.cast_into::<pyo3::types::PyList>() {
-                Ok(list) => ColAccess::List(list),
-                Err(e) => ColAccess::Generic(e.into_inner()),
-            }
-        })
-        .collect();
+        .map(|c| Ok(c.bind(py).cast::<pyo3::types::PyList>()?.clone()))
+        .collect::<PyResult<_>>()?;
 
     // Per-column format override is fixed for the whole column *within a
     // palette* — resolve both variants once instead of per cell.
@@ -148,7 +124,7 @@ where
 
         for (col_idx, col_list) in bound_cols.iter().enumerate() {
             let col_u16 = col_idx as u16;
-            let item = col_list.get(row)?;
+            let item = col_list.get_item(row)?;
             // An `index_columns` column takes the bold twin of the palette.
             let pal = row_pal.for_col(col_idx);
             let index_col = !std::ptr::eq(pal, row_pal);
@@ -163,7 +139,7 @@ where
             let url_text: Option<String> = match url_col.text_col {
                 Some(ti) => bound_cols
                     .get(ti)
-                    .and_then(|c| c.get(row).ok())
+                    .and_then(|c| c.get_item(row).ok())
                     .and_then(|v| v.cast_into::<PyString>().ok())
                     .map(|v| v.to_string_lossy().into_owned()),
                 None => None,
@@ -188,7 +164,7 @@ where
                 if layout.reps().na_text().is_empty() {
                     layout.unfilterable.mark_blank(col_u16);
                 }
-                write_string_opt(
+                write_opt(
                     worksheet,
                     row_u32,
                     col_u16,
@@ -228,7 +204,7 @@ where
                 }
                 ScalarKind::Bool => {
                     let val: bool = item.extract()?;
-                    write_bool_opt(worksheet, row_u32, col_u16, val, col_override.or(text_fmt))?;
+                    write_opt(worksheet, row_u32, col_u16, val, col_override.or(text_fmt))?;
                 }
                 ScalarKind::Temporal
                     if item.cast::<PyDate>().is_ok() || item.cast::<PyTime>().is_ok() =>
@@ -242,18 +218,18 @@ where
                     if let Ok(dt) = item.cast::<PyDateTime>() {
                         let excel_dt = py_datetime_to_excel(dt)?
                             .ok_or_else(|| py_calendar_err(&item, loc()))?;
-                        write_datetime_opt(worksheet, row_u32, col_u16, &excel_dt, dt_fmt)?;
+                        write_opt(worksheet, row_u32, col_u16, &excel_dt, dt_fmt)?;
                     } else if let Ok(d) = item.cast::<PyDate>() {
                         let excel_dt =
                             py_date_to_excel(d)?.ok_or_else(|| py_calendar_err(&item, loc()))?;
-                        write_datetime_opt(worksheet, row_u32, col_u16, &excel_dt, dt_fmt)?;
+                        write_opt(worksheet, row_u32, col_u16, &excel_dt, dt_fmt)?;
                     } else if let Ok(t) = item.cast::<PyTime>() {
                         // The datetime column format set for this column would
                         // show a time as a date in 1900, so the time format
                         // rides on every cell.
                         let excel_time = py_time_to_excel(t)?;
                         let fmt = col_override.unwrap_or(&pal.time);
-                        write_datetime_opt(worksheet, row_u32, col_u16, &excel_time, Some(fmt))?;
+                        write_opt(worksheet, row_u32, col_u16, &excel_time, Some(fmt))?;
                     }
                 }
                 // A polars Duration reaches here as a `timedelta`, which the
@@ -338,16 +314,11 @@ pub fn check_dtype(name: &str, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
 }
 
 /// Shared Pandas/Polars writer. Both expose `columns`, `dtypes`, `__len__`
-/// and per-column series access; they differ only in the series accessor
-/// method names and how a dtype maps to a [`ScalarKind`]. Those three points
-/// are passed in so the surrounding orchestration lives in one place.
-///
-/// - `polars`: whether `df` is a polars frame, which reads a column with
-///   `to_series(i)` where pandas uses `iloc[:, i]`
-/// - `to_list_method`: `"tolist"` (Pandas) or `"to_list"` (Polars)
-/// - `classify_dtype`: maps one dtype object to a `ScalarKind`
+/// and per-column series access; `polars` picks the accessor names
+/// (`to_series(i)` and `to_list` against `iloc[:, i]` and `tolist`) and how a
+/// dtype maps to a [`ScalarKind`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_dataframe<C>(
+pub(crate) fn write_dataframe(
     worksheet: &mut rust_xlsxwriter::Worksheet,
     py: Python,
     df: &Py<PyAny>,
@@ -365,12 +336,15 @@ pub(crate) fn write_dataframe<C>(
     formula_cols: &[crate::formula::FormulaColumn],
     columns: Option<&Vec<String>>,
     polars: bool,
-    to_list_method: &str,
-    classify_dtype: C,
-) -> PyResult<()>
-where
-    C: Fn(&Bound<'_, PyAny>) -> PyResult<ScalarKind>,
-{
+) -> PyResult<()> {
+    let to_list_method = if polars { "to_list" } else { "tolist" };
+    let classify_dtype = |dtype: &Bound<'_, PyAny>| -> PyResult<ScalarKind> {
+        if polars {
+            return Ok(polars_kind(&dtype.to_string()));
+        }
+        let kind: String = dtype.getattr("kind")?.extract()?;
+        Ok(map_pandas_kind(kind.chars().next().unwrap_or('O')))
+    };
     // A pandas column name need not be a string. The header is its `str()`,
     // as the Arrow export names the field. Columns are read by position:
     // labels such as `True` and `1` are equal, so a label can name two.

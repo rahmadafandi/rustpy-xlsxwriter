@@ -385,7 +385,9 @@ class CellSpec(TypedDict, total=False):
     """One cell of ``cells``, for a value that needs a format, a note, or is
     a formula. A bare value is the short form for ``{"value": ...}``."""
 
-    value: Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None]
+    value: Union[
+        str, "RichText", float, int, bool, datetime.date, datetime.datetime, datetime.time, None
+    ]
     formula: str
     format: "Format"
     note: str
@@ -409,7 +411,18 @@ Buttons = List[Button]
 
 Cells = Dict[
     str,
-    Union[str, "RichText", float, int, bool, datetime.date, datetime.datetime, None, CellSpec],
+    Union[
+        str,
+        "RichText",
+        float,
+        int,
+        bool,
+        datetime.date,
+        datetime.datetime,
+        datetime.time,
+        None,
+        CellSpec,
+    ],
 ]
 """Single cells keyed by A1 reference, such as ``{"A1": "Report"}``."""
 

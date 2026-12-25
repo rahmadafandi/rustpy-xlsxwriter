@@ -808,3 +808,21 @@ def test_totals_keep_dates_on_banded_and_index_formatted_columns(tmp_path):
     )
     ws = openpyxl.load_workbook(path).active
     assert ws["A4"].number_format == "0.000" and ws["A4"].font.b
+
+
+@pytest.mark.parametrize("rows", [[{"a": 1}], []])
+@pytest.mark.parametrize("header_row", [1_048_576, 2**32 - 1])
+def test_header_row_past_the_last_row_is_refused(rows, header_row, tmp_path):
+    with pytest.raises(ValueError, match=rf"^header_row: {header_row} is past Excel's last row"):
+        write_worksheet(rows, str(tmp_path / "h.xlsx"), header_row=header_row)
+
+
+def test_header_row_past_the_last_row_names_the_sheet(tmp_path):
+    with pytest.raises(ValueError, match=r"^header_row\['B'\]: 1048576 is past"):
+        write_worksheets(
+            [("A", [{"a": 1}]), ("B", [])], str(tmp_path / "h.xlsx"), header_row={"B": 1_048_576}
+        )
+
+
+def test_header_row_on_the_last_row_still_writes_an_empty_sheet(tmp_path):
+    write_worksheet([], str(tmp_path / "h.xlsx"), header_row=1_048_575)
