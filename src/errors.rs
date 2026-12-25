@@ -110,3 +110,64 @@ pub(crate) fn aware_column_err(aware: &[(String, String)]) -> PyErr {
          or pass a DataFrame."
     ))
 }
+
+/// Where a value came from, for an error message about it.
+#[derive(Clone, Copy, Debug)]
+pub enum Loc<'a> {
+    /// A dict in a list of records, and the key it was under.
+    Record { index: usize, key: &'a str },
+    /// A DataFrame column.
+    Column(&'a str),
+    /// Not known where the error was raised; [`crate::datetime::located`] fills it in.
+    Unknown,
+}
+
+impl std::fmt::Display for Loc<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Loc::Record { index, key } => write!(f, "record {index}, key '{key}'"),
+            Loc::Column(name) => write!(f, "column '{name}'"),
+            Loc::Unknown => write!(f, "a value"),
+        }
+    }
+}
+
+/// Name where an over-long string came from. The crate's error names no
+/// cell, and counting characters on every write would tax the hot path, so
+/// the length is only looked at once a write has failed.
+#[cold]
+pub fn string_err(err: PyErr, val: &str, loc: Loc<'_>) -> PyErr {
+    if val.len() <= 32_767 || val.chars().count() <= 32_767 {
+        return err;
+    }
+    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+        "{loc}: a string of {} characters is past Excel's limit of 32,767 per cell. \
+         Shorten it, or split it across cells.",
+        val.chars().count()
+    ))
+}
+
+/// Emit a Python `UserWarning` from Rust.
+pub fn warn_py(py: Python, msg: &str) -> PyResult<()> {
+    py.import("warnings")?.call_method1("warn", (msg,))?;
+    Ok(())
+}
+
+/// A polars column that could not be read as Python values (a date outside
+/// the years 1 to 9999 nested in a list or struct, say), as a `ValueError`
+/// naming the column. polars raises `ValueError` or `OverflowError`, or
+/// aborts with a `PanicException`, which `except Exception` would not catch.
+pub fn polars_read_err(err: PyErr, column: &str) -> PyErr {
+    let wrap = Python::attach(|py| {
+        err.is_instance_of::<pyo3::exceptions::PyValueError>(py)
+            || err.is_instance_of::<pyo3::exceptions::PyOverflowError>(py)
+            || err.get_type(py).name().is_ok_and(|n| n == "PanicException")
+    });
+    if !wrap {
+        return err;
+    }
+    crate::options::value_err(format!(
+        "column '{column}' could not be read value by value: {}",
+        crate::data_validation::message(&err)
+    ))
+}

@@ -281,7 +281,7 @@ impl Cell<'_, '_> {
         let given = given.map(|w| w.extract::<f64>()).transpose()?.filter(valid);
         let given = given.or(self.column_width.filter(valid));
         Ok(
-            match given.map(|w| w.min(crate::helpers::MAX_COLUMN_WIDTH)) {
+            match given.map(|w| w.min(crate::column_widths::MAX_COLUMN_WIDTH)) {
                 // The crate's character-width-to-pixel conversion for its
                 // default font, capped at Excel's 255 characters.
                 Some(w) if w < 1.0 => Some((w * 12.0).round() as u32),

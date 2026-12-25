@@ -11,10 +11,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDate, PyDateTime, PyDict, PyInt, PyString};
 use rust_xlsxwriter::{ExcelDateTime, Format, Formula, Note, Worksheet};
 
+use crate::datetime::{py_date_to_excel, py_datetime_to_excel};
+use crate::errors::warn_py;
 use crate::errors::xlsx_err;
-use crate::helpers::{
-    py_date_to_excel, py_datetime_to_excel, warn_py, write_num, NumReps, MAX_EXACT_INT,
-};
+use crate::excel_write::{write_num, NumReps, MAX_EXACT_INT};
 use crate::options::{extract_as, value_err};
 
 const KEYS: [&str; 4] = ["value", "formula", "format", "note"];
@@ -59,7 +59,7 @@ fn parse_ref(reference: &str) -> Option<(u32, u16)> {
 /// The value, or `None` for a type no cell takes as itself.
 fn known(v: &Bound<'_, PyAny>, at: &str) -> PyResult<Option<Value>> {
     // `pd.NaT` is a datetime whose fields are NaN, so it is caught here.
-    if v.is_none() || crate::helpers::is_pandas_missing(v)? {
+    if v.is_none() || crate::cell::is_pandas_missing(v)? {
         return Ok(Some(Value::Blank));
     }
     if let Ok(s) = v.cast::<PyString>() {

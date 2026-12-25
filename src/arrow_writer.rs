@@ -5,10 +5,9 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use pyo3::prelude::*;
 use rust_xlsxwriter::{ExcelDateTime, Format, Worksheet};
 
+use crate::csv_text::write_csv_escaped_guarded;
 use crate::errors::xlsx_err;
-use crate::helpers::{
-    write_bool_opt, write_csv_escaped_guarded, write_num, write_number_opt, write_string_opt,
-};
+use crate::excel_write::{write_bool_opt, write_num, write_number_opt, write_string_opt};
 use crate::options::value_err;
 
 /// Column type classification done once (outside the row loop) to avoid
@@ -175,7 +174,7 @@ fn is_uuid(field: &Field) -> bool {
         .is_some_and(|n| n == "arrow.uuid")
 }
 
-/// [`crate::helpers::select_indices`] over the columns of `schema` that hold
+/// [`crate::columns::select_indices`] over the columns of `schema` that hold
 /// data. A pandas frame's Arrow export adds its index as columns when the
 /// index is named or is not a plain range, and lists them in the `pandas`
 /// schema metadata. They are left out, as the column-by-column writer leaves
@@ -194,10 +193,10 @@ pub fn select_data_columns(
     // index's name, so they are dropped by position.
     let n_data = names.len().saturating_sub(index.len());
     if index.is_empty() || names[n_data..] != index[..] {
-        return crate::helpers::select_indices(&names, columns, read_only);
+        return crate::columns::select_indices(&names, columns, read_only);
     }
     Ok(Some(
-        crate::helpers::select_indices(&names[..n_data], columns, read_only)?
+        crate::columns::select_indices(&names[..n_data], columns, read_only)?
             .unwrap_or_else(|| (0..n_data).collect()),
     ))
 }
@@ -271,7 +270,7 @@ pub fn check_object_timestamps(
     frame: &Bound<'_, PyAny>,
     schema: &Schema,
     indices: Option<&[usize]>,
-    err: impl Fn(crate::helpers::Loc<'_>, &str, &str) -> PyErr,
+    err: impl Fn(crate::errors::Loc<'_>, &str, &str) -> PyErr,
 ) -> PyResult<bool> {
     let fields = schema.fields();
     let selected: Vec<usize> = match indices {
@@ -281,7 +280,7 @@ pub fn check_object_timestamps(
     // UUIDs are written as their text by the column-by-column writer, which
     // only a pandas frame can take.
     if let Some(&i) = selected.iter().find(|&&i| is_uuid(&fields[i])) {
-        if crate::utils::is_pandas_frame(frame)? {
+        if crate::dataframe::is_pandas_frame(frame)? {
             return Ok(true);
         }
         check_extension(&fields[i])?;
@@ -319,9 +318,9 @@ pub fn check_object_timestamps(
         helper.call1(py, (frame, positions))?.extract(py)?;
     match found {
         Some((i, value, true)) => Err(err(
-            crate::helpers::Loc::Column(fields[i].name()),
-            &crate::helpers::iso_text(&value),
-            crate::helpers::WRONG_YEAR_NOTE,
+            crate::errors::Loc::Column(fields[i].name()),
+            &crate::datetime::iso_text(&value),
+            crate::datetime::WRONG_YEAR_NOTE,
         )),
         Some(_) => Ok(true),
         None => Ok(false),
@@ -502,9 +501,13 @@ fn write_temporal(
     out_of_range: impl FnOnce() -> PyErr,
 ) -> PyResult<()> {
     match value {
-        Some(dt) => {
-            crate::helpers::write_datetime_opt(worksheet, row, col, &dt, banding.then_some(dt_fmt))
-        }
+        Some(dt) => crate::excel_write::write_datetime_opt(
+            worksheet,
+            row,
+            col,
+            &dt,
+            banding.then_some(dt_fmt),
+        ),
         None => Err(out_of_range()),
     }
 }
@@ -512,8 +515,8 @@ fn write_temporal(
 /// The error for a date Excel cannot store, naming the column and the value.
 fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
     let value = expanded_iso(col, idx).unwrap_or_else(|| "the value".to_string());
-    crate::helpers::calendar_err(
-        crate::helpers::Loc::Column(name),
+    crate::datetime::calendar_err(
+        crate::errors::Loc::Column(name),
         &value,
         " (Earlier versions wrote it as an empty cell without an error.)",
     )
@@ -523,7 +526,7 @@ fn out_of_range(name: &str, col: &Col, idx: usize) -> PyErr {
 /// NaN, an infinity and an int past 2^53 are written as text, so a numeric
 /// column of only those holds no number. Stops at a column's first number.
 fn mark_numbers(cols: &[Col], num_rows: usize, unfilterable: &crate::filter::Unfilterable) {
-    use crate::helpers::MAX_EXACT_INT;
+    use crate::excel_write::MAX_EXACT_INT;
     for (c, col) in cols.iter().enumerate() {
         let numeric = !matches!(
             col.kind,
@@ -579,7 +582,7 @@ fn mark_blanks(
     cols: &[Col],
     num_rows: usize,
     unfilterable: &crate::filter::Unfilterable,
-    reps: crate::helpers::NumReps<'_>,
+    reps: crate::excel_write::NumReps<'_>,
 ) {
     let na_blank = reps.na_text().is_empty();
     let blank_num = |f: f64| !f.is_finite() && reps.text_for(f).is_none_or(|t| t.is_empty());
@@ -617,7 +620,7 @@ pub fn write_arrow_batch(
     plain: &crate::format::RowPalette,
     banded: Option<&crate::format::RowPalette>,
     layout: &crate::layout::SheetLayout,
-    url_cols: &[crate::helpers::UrlCol],
+    url_cols: &[crate::excel_write::UrlCol],
     formula_cols: &[crate::formula::FormulaColumn],
     n_data_cols: usize,
 ) -> PyResult<()> {
@@ -732,7 +735,7 @@ pub fn write_arrow_batch(
                 ($val:expr) => {{
                     let val: &str = $val;
                     if as_url && !val.is_empty() {
-                        crate::helpers::write_url_or_text(
+                        crate::excel_write::write_url_or_text(
                             worksheet,
                             row_u32,
                             col_u16,
@@ -745,10 +748,10 @@ pub fn write_arrow_batch(
                         write_string_opt(worksheet, row_u32, col_u16, val, col_override)
                     }
                     .map_err(|e| {
-                        crate::helpers::string_err(
+                        crate::errors::string_err(
                             e,
                             val,
-                            crate::helpers::Loc::Column(schema.field(col_idx).name()),
+                            crate::errors::Loc::Column(schema.field(col_idx).name()),
                         )
                     })?
                 }};
@@ -863,7 +866,7 @@ pub fn write_arrow_batch(
                         worksheet,
                         row_u32,
                         col_u16,
-                        crate::helpers::excel_time(h, m, s, ns),
+                        crate::datetime::excel_time(h, m, s, ns),
                         true,
                         own.unwrap_or(&pal.time),
                         || out_of_range(schema.field(col_idx).name(), col, i),
@@ -898,7 +901,7 @@ pub fn write_arrow_batch_csv<F>(
     batch: &RecordBatch,
     delim: u8,
     sanitize: bool,
-    reps: crate::helpers::NumReps<'_>,
+    reps: crate::excel_write::NumReps<'_>,
     row_done: &mut F,
 ) -> PyResult<()>
 where
@@ -918,20 +921,20 @@ where
                 // The representations are the caller's own text, not data,
                 // so the formula guard does not apply to them.
                 if let Some(text) = reps.na {
-                    crate::helpers::write_csv_escaped_guarded(output, text, delim, false);
+                    crate::csv_text::write_csv_escaped_guarded(output, text, delim, false);
                 }
                 continue;
             };
             if !emit_arrow_cell_csv(output, col, i, delim, sanitize, reps)? {
                 let value = expanded_iso(col, i).unwrap_or_else(|| "the value".to_string());
-                return Err(crate::helpers::iso_range_err(
-                    crate::helpers::Loc::Column(schema.field(col_idx).name()),
+                return Err(crate::datetime::iso_range_err(
+                    crate::errors::Loc::Column(schema.field(col_idx).name()),
                     &value,
                     " (Earlier versions wrote it as an empty field without an error.)",
                 ));
             }
         }
-        crate::helpers::end_csv_row(output, row_start, cols.len());
+        crate::csv_text::end_csv_row(output, row_start, cols.len());
         row_done(output)?;
     }
     Ok(())
@@ -945,7 +948,7 @@ fn emit_arrow_cell_csv(
     i: usize,
     delim: u8,
     sanitize: bool,
-    reps: crate::helpers::NumReps<'_>,
+    reps: crate::excel_write::NumReps<'_>,
 ) -> PyResult<bool> {
     let column = &col.values;
 
@@ -966,7 +969,7 @@ fn emit_arrow_cell_csv(
                 // Without a representation the field stays empty, as it always
                 // has — matching the Records path exactly.
                 if let Some(text) = reps.text_for(v) {
-                    crate::helpers::write_csv_escaped_guarded(output, &text, delim, false);
+                    crate::csv_text::write_csv_escaped_guarded(output, &text, delim, false);
                 }
             } else {
                 let mut buf = ryu::Buffer::new();
@@ -1019,7 +1022,7 @@ fn emit_arrow_cell_csv(
             let Some((y, m, d)) = chrono_from_days(days as i64) else {
                 return Ok(false);
             };
-            crate::helpers::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
+            crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
         }
         ColKind::Date64 => {
             let (secs, nanos) = split_epoch(column.as_primitive::<Date64Type>().value(i), 1_000);
@@ -1031,7 +1034,7 @@ fn emit_arrow_cell_csv(
         }
         ColKind::Time(unit) => {
             let (h, m, s, ns) = time_parts(column, unit, i);
-            crate::helpers::write_iso_time(output, h, m, s, ns);
+            crate::csv_text::write_iso_time(output, h, m, s, ns);
         }
         ColKind::Null => unreachable!("`Col::at` is None for every Null row"),
     }
@@ -1096,11 +1099,11 @@ fn emit_timestamp_csv(output: &mut Vec<u8>, secs: i64, nanos: u32, aware: bool) 
     let Some((y, m, d, hour, minute, second)) = epoch_to_civil(secs) else {
         return false;
     };
-    crate::helpers::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
+    crate::csv_text::write_iso_date(output, u32::from(y), u32::from(m), u32::from(d));
     output.push(b'T');
-    crate::helpers::write_iso_time(output, hour, minute, second, nanos);
+    crate::csv_text::write_iso_time(output, hour, minute, second, nanos);
     if aware {
-        crate::helpers::write_iso_offset(output, 0);
+        crate::csv_text::write_iso_offset(output, 0);
     }
     true
 }
@@ -1132,15 +1135,15 @@ pub fn set_datetime_column_formats(
 
 fn days_to_excel_date(days_since_epoch: i64) -> Option<ExcelDateTime> {
     let (y, m, d) = chrono_from_days(days_since_epoch)?;
-    crate::helpers::excel_ymd(y, m, d)
+    crate::datetime::excel_ymd(y, m, d)
 }
 
 fn epoch_to_excel_datetime(secs: i64, nanos: u32) -> Option<ExcelDateTime> {
     let (year, month, day, hour, minute, second) = epoch_to_civil(secs)?;
-    let whole = crate::helpers::excel_ymd(year, month, day)?
+    let whole = crate::datetime::excel_ymd(year, month, day)?
         .and_hms(hour as u16, minute as u8, second)
         .ok()?;
-    Some(crate::helpers::with_subsecond(whole, nanos))
+    Some(crate::datetime::with_subsecond(whole, nanos))
 }
 
 /// [`civil_from_days`], limited to the years 0..=9999 that a plain ISO-8601

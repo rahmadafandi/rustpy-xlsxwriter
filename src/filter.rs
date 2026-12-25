@@ -9,7 +9,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyBool, PyDict, PyInt, PyList, PyString};
 use rust_xlsxwriter::{FilterCondition, FilterCriteria};
 
-use crate::helpers::{is_pandas_missing, MAX_EXACT_INT};
+use crate::cell::is_pandas_missing;
+use crate::excel_write::MAX_EXACT_INT;
 use crate::options::{reject_unknown_keys, value_err};
 
 const KEYS: [&str; 4] = ["criteria", "value", "and", "or"];
@@ -154,7 +155,7 @@ fn add_custom(
         // An infinity is written as `inf_value`, so, as in a list, that text
         // is what its cells hold.
         Value::Number(n) if n.is_infinite() && inf_text.is_some() => {
-            let reps = crate::helpers::NumReps {
+            let reps = crate::excel_write::NumReps {
                 na: None,
                 inf: inf_text,
             };
@@ -293,7 +294,7 @@ fn condition(
                     // An infinity is written as `inf_value`, so, as for a
                     // missing value, that text is what its cells hold.
                     Value::Number(n) if n.is_infinite() => {
-                        let num_reps = crate::helpers::NumReps {
+                        let num_reps = crate::excel_write::NumReps {
                             na: None,
                             inf: inf_text,
                         };

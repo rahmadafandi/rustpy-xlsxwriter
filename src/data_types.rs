@@ -28,11 +28,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WorksheetData {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        crate::utils::refuse_unsupported_data(&ob)?;
+        crate::dataframe::refuse_unsupported_data(&ob)?;
         if ob.hasattr("__arrow_c_stream__")? {
             return Ok(WorksheetData::ArrowDataFrame(ob.into_py_any(ob.py())?));
         }
-        if ob.hasattr("schema")? && crate::utils::is_polars_frame(&ob)? {
+        if ob.hasattr("schema")? && crate::dataframe::is_polars_frame(&ob)? {
             return Ok(WorksheetData::PolarsDataFrame(ob.into_py_any(ob.py())?));
         }
         if ob.hasattr("columns")? {
@@ -84,7 +84,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for FreezePanesConfig {
             // Warned and skipped, as `warn_unknown_sheet_keys` does for every
             // other per-sheet option.
             let Ok(key) = key.extract::<String>() else {
-                crate::helpers::warn_py(
+                crate::errors::warn_py(
                     ob.py(),
                     &format!(
                         "write_worksheets: freeze_panes has a key that is not a str: {}; \

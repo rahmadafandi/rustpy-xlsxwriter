@@ -6,10 +6,11 @@ use pyo3::{Py, PyAny, Python};
 use rust_xlsxwriter::Format;
 
 use crate::cell::classify_and_write;
+use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
+use crate::errors::Loc;
 use crate::errors::{check_column_count, row_limit_err, xlsx_err, LAST_ROW};
-use crate::helpers::{
-    py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel, write_all_headers,
-    write_bool_opt, write_datetime_opt, write_num, write_string_opt, Loc,
+use crate::excel_write::{
+    write_all_headers, write_bool_opt, write_datetime_opt, write_num, write_string_opt,
 };
 use crate::worksheet::{index_mask, DateCol, ExcelCell};
 
@@ -92,7 +93,7 @@ fn write_df_rows<F>(
     plain: &crate::format::RowPalette,
     banded: Option<&crate::format::RowPalette>,
     layout: &crate::layout::SheetLayout,
-    url_cols: &[crate::helpers::UrlCol],
+    url_cols: &[crate::excel_write::UrlCol],
     formula_cols: &[crate::formula::FormulaColumn],
     n_data_cols: usize,
     headers: &[String],
@@ -173,7 +174,7 @@ where
             // for the lookup; the cascade checks the Other kind itself.
             let kind = kind_at(col_idx);
             let missing = |native: bool| -> PyResult<bool> {
-                Ok(!native && crate::helpers::is_pandas_missing(&item)?)
+                Ok(!native && crate::cell::is_pandas_missing(&item)?)
             };
             let is_missing = item.is_none()
                 || match kind {
@@ -393,7 +394,7 @@ where
         }
     };
     let selected =
-        crate::helpers::select_indices(&all_headers, columns, &layout.note_columns.sources())?;
+        crate::columns::select_indices(&all_headers, columns, &layout.note_columns.sources())?;
     // Each output column with its position in the frame, which is where its
     // dtype sits.
     let picked: Vec<(usize, String)> = match &selected {
@@ -402,7 +403,7 @@ where
     };
     if polars {
         let positions: Vec<usize> = picked.iter().map(|(i, _)| *i).collect();
-        crate::utils::refuse_polars_far_years(df.bind(py), &positions)?;
+        crate::dataframe::refuse_polars_far_years(df.bind(py), &positions)?;
     }
     let headers: Vec<String> = picked.iter().map(|(_, h)| h.clone()).collect();
     let n_data_cols = headers.len();
@@ -488,7 +489,7 @@ where
     }
     crate::format::apply_column_formats(worksheet, &plain)?;
 
-    let url_cols = crate::helpers::resolve_url_columns(url_columns, final_headers, py)?;
+    let url_cols = crate::excel_write::resolve_url_columns(url_columns, final_headers, py)?;
 
     // A temporal column has its datetime column format already.
     let mut date_cols: Vec<DateCol> = col_kinds
@@ -511,7 +512,7 @@ where
                     return Ok(s
                         .call_method1("slice", (start, len))?
                         .call_method0(to_list_method)
-                        .map_err(|e| crate::utils::polars_read_err(e, name))?
+                        .map_err(|e| crate::errors::polars_read_err(e, name))?
                         .unbind());
                 }
                 let rows = pyo3::types::PySlice::new(py, start as isize, (start + len) as isize, 1);
@@ -551,5 +552,61 @@ where
             crate::notes::insert_text_py(worksheet, row, col, &text?, source)?;
         }
     }
+    Ok(())
+}
+
+/// `true` for a pandas DataFrame; see `_timezones.frame_kind`.
+pub fn is_pandas_frame(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = data.py();
+    let kind = py
+        .import("rustpy_xlsxwriter._timezones")?
+        .getattr("frame_kind")?
+        .call1((data,))?;
+    kind.eq("pandas")
+}
+
+/// `true` for a frame read the polars way, by `get_column`. A pandas frame
+/// (`_timezones.frame_kind`) never is: it shows its columns as attributes, so
+/// a column named `get_column` would pass the attribute test.
+pub fn is_polars_frame(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = data.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("frame_kind")?
+            .unbind())
+    })?;
+    Ok(!helper.call1(py, (data,))?.bind(py).eq("pandas")? && data.hasattr("get_column")?)
+}
+
+/// Refuse a pandas or polars object that is not a DataFrame (a `Series`, a
+/// `LazyFrame`) with a `TypeError`; see `_timezones.refuse_unsupported`.
+pub fn refuse_unsupported_data(data: &Bound<'_, PyAny>) -> PyResult<()> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = data.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("refuse_unsupported")?
+            .unbind())
+    })?;
+    helper.call1(py, (data,))?;
+    Ok(())
+}
+
+/// Refuse a polars date outside the years 1 to 9999 in the columns at
+/// `positions`, which the column-by-column paths cannot read; see
+/// `_timezones.refuse_polars_far_years`.
+pub fn refuse_polars_far_years(frame: &Bound<'_, PyAny>, positions: &[usize]) -> PyResult<()> {
+    static HELPER: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = frame.py();
+    let helper = HELPER.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("rustpy_xlsxwriter._timezones")?
+            .getattr("refuse_polars_far_years")?
+            .unbind())
+    })?;
+    helper.call1(py, (frame, positions.to_vec()))?;
     Ok(())
 }

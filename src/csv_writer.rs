@@ -11,11 +11,13 @@ use pyo3::types::{
 use pyo3::Py;
 
 use crate::atomic_file::io_err;
+use crate::cell::ColType;
 use crate::cell::{classify_and_write, try_cached, CellWriter};
-use crate::helpers::{
-    apply_selection, end_csv_row, located, select_indices, write_csv_escaped_guarded, ColType, Loc,
-    NumReps,
-};
+use crate::columns::{apply_selection, select_indices};
+use crate::csv_text::{end_csv_row, write_csv_escaped_guarded};
+use crate::datetime::located;
+use crate::errors::Loc;
+use crate::excel_write::NumReps;
 use crate::options::value_err;
 
 /// Output grows to about this much before a path target is written to.
@@ -350,10 +352,10 @@ pub fn write_csv(
     // mistake. Non-string column labels (pandas allows them) are left to the
     // paths that know what to do with them.
     let bound = records.bind(py);
-    crate::utils::refuse_unsupported_data(bound)?;
+    crate::dataframe::refuse_unsupported_data(bound)?;
     if let Ok(labels) = bound.getattr("columns") {
         if let Ok(names) = labels.extract::<Vec<String>>() {
-            crate::helpers::reject_duplicate_headers(&names)?;
+            crate::columns::reject_duplicate_headers(&names)?;
         }
     }
 
@@ -479,9 +481,9 @@ fn write_csv_rows(
         // Each column is read as Python lists one block of rows at a time,
         // so each keeps its own type (a row of pandas `.values` would upcast
         // an all-numeric frame to float64) and memory stays at one block.
-        let polars = crate::utils::is_polars_frame(bound)?;
+        let polars = crate::dataframe::is_polars_frame(bound)?;
         if polars {
-            crate::utils::refuse_polars_far_years(bound, &positions)?;
+            crate::dataframe::refuse_polars_far_years(bound, &positions)?;
         }
         let series: Vec<Bound<'_, PyAny>> = positions
             .iter()
@@ -507,7 +509,7 @@ fn write_csv_rows(
                     let block = if polars {
                         s.call_method1("slice", (start, len))?
                             .call_method0("to_list")
-                            .map_err(|e| crate::utils::polars_read_err(e, name))?
+                            .map_err(|e| crate::errors::polars_read_err(e, name))?
                     } else {
                         let rows = pyo3::types::PySlice::new(
                             py,
@@ -697,7 +699,7 @@ fn write_csv_via_arrow(
         records.bind(py),
         &schema,
         indices.as_deref(),
-        crate::helpers::iso_range_err,
+        crate::datetime::iso_range_err,
     )? {
         // Not a ValueError, so the caller writes the frame column by column,
         // unless the target cannot be rewound.
@@ -753,11 +755,11 @@ fn write_csv_row_strings(output: &mut Vec<u8>, values: &[String], delim: u8, san
 ///
 /// A pandas `Timestamp` in year 0 is written through [`emit_shifted`]; any
 /// other year its fields cannot hold raises. See
-/// [`crate::helpers::true_year`].
+/// [`crate::datetime::true_year`].
 fn emit_datetime(output: &mut Vec<u8>, dt: &Bound<PyDateTime>) -> PyResult<()> {
     let year = dt.get_year();
-    if !crate::helpers::is_builtin_date(dt.as_any())
-        && crate::helpers::true_year(dt.as_any(), year)? != year
+    if !crate::datetime::is_builtin_date(dt.as_any())
+        && crate::datetime::true_year(dt.as_any(), year)? != year
     {
         // The caller knows where the value came from and says so through
         // `located`, which also rebuilds any error raised for this value.
@@ -768,14 +770,14 @@ fn emit_datetime(output: &mut Vec<u8>, dt: &Bound<PyDateTime>) -> PyResult<()> {
 
 /// [`emit_datetime`] with the year given, the other fields read from `dt`.
 fn emit_datetime_fields(output: &mut Vec<u8>, dt: &Bound<PyDateTime>, year: u32) -> PyResult<()> {
-    crate::helpers::write_iso_date(
+    crate::csv_text::write_iso_date(
         output,
         year,
         u32::from(dt.get_month()),
         u32::from(dt.get_day()),
     );
     output.push(b'T');
-    crate::helpers::write_iso_time(
+    crate::csv_text::write_iso_time(
         output,
         u32::from(dt.get_hour()),
         u32::from(dt.get_minute()),
@@ -804,18 +806,18 @@ fn emit_shifted(
     utc: bool,
 ) -> PyResult<()> {
     let py = dt.py();
-    let note = if crate::helpers::is_builtin_date(dt.as_any()) {
+    let note = if crate::datetime::is_builtin_date(dt.as_any()) {
         ""
     } else {
-        crate::helpers::WRONG_YEAR_NOTE
+        crate::datetime::WRONG_YEAR_NOTE
     };
-    let year = crate::helpers::true_year(dt.as_any(), dt.get_year())?;
+    let year = crate::datetime::true_year(dt.as_any(), dt.get_year())?;
     // Past 9999 a naive value has no output, as on the Arrow path. With
     // `utc` the year it is written in decides; `replace` reaches it from
     // 400 years back.
     if year > 9999 && !(utc && year < 10400) {
-        let iso = crate::helpers::iso_text(dt.as_any());
-        return Err(crate::helpers::iso_range_err(loc, &iso, note));
+        let iso = crate::datetime::iso_text(dt.as_any());
+        return Err(crate::datetime::iso_range_err(loc, &iso, note));
     }
     let shift = if year < 5000 { 400 } else { -400 };
     let kwargs = pyo3::types::PyDict::new(py);
@@ -825,9 +827,9 @@ fn emit_shifted(
         moved = moved.call_method1("astimezone", (PyTzInfo::utc(py)?,))?;
     }
     let moved = moved.cast::<PyDateTime>()?;
-    let out_year = crate::helpers::true_year(moved.as_any(), moved.get_year())? - shift;
+    let out_year = crate::datetime::true_year(moved.as_any(), moved.get_year())? - shift;
     if !(0..=9999).contains(&out_year) {
-        let iso = crate::helpers::iso_text(moved.as_any());
+        let iso = crate::datetime::iso_text(moved.as_any());
         // The fields after the year, without the `+00:00` every UTC value
         // carries, as the Arrow path shows it.
         let rest = iso.get(4..).unwrap_or_default();
@@ -837,14 +839,14 @@ fn emit_shifted(
         } else {
             format!("+{out_year}{rest}")
         };
-        return Err(crate::helpers::iso_range_err(loc, &value, note));
+        return Err(crate::datetime::iso_range_err(loc, &value, note));
     }
     emit_datetime_fields(output, moved, out_year as u32)
 }
 
 /// The same for a `datetime.time`.
 fn emit_time(output: &mut Vec<u8>, t: &Bound<PyTime>) -> PyResult<()> {
-    crate::helpers::write_iso_time(
+    crate::csv_text::write_iso_time(
         output,
         u32::from(t.get_hour()),
         u32::from(t.get_minute()),
@@ -868,7 +870,7 @@ fn emit_utc_offset(output: &mut Vec<u8>, offset: &Bound<PyAny>) -> PyResult<()> 
     let total = i64::from(delta.get_days()) * 86_400 + i64::from(delta.get_seconds());
     let micros = delta.get_microseconds();
     if micros == 0 {
-        crate::helpers::write_iso_offset(output, total);
+        crate::csv_text::write_iso_offset(output, total);
     } else {
         // `+01:00:00.000005`, as `isoformat()` writes it.
         let all = total * 1_000_000 + i64::from(micros);
@@ -890,7 +892,7 @@ fn emit_utc_offset(output: &mut Vec<u8>, offset: &Bound<PyAny>) -> PyResult<()> 
 }
 
 fn emit_date(output: &mut Vec<u8>, d: &Bound<PyDate>) {
-    crate::helpers::write_iso_date(
+    crate::csv_text::write_iso_date(
         output,
         d.get_year() as u32,
         u32::from(d.get_month()),
@@ -904,7 +906,7 @@ fn emit_date(output: &mut Vec<u8>, d: &Bound<PyDate>) {
 /// strings).
 ///
 /// A value it cannot write raises without saying where it came from; the
-/// caller adds that with [`crate::helpers::located`], on the error path only.
+/// caller adds that with [`crate::datetime::located`], on the error path only.
 struct CsvCell<'a> {
     output: &'a mut Vec<u8>,
     delim: u8,
@@ -991,7 +993,7 @@ impl CellWriter for CsvCell<'_> {
                 Ok(offset) => offset,
                 // A zone such as `Asia/Jakarta` cannot give the offset of a
                 // `Timestamp` outside the years 1 to 9999.
-                Err(_) if crate::helpers::misread_year(dt) => {
+                Err(_) if crate::datetime::misread_year(dt) => {
                     return emit_shifted(self.output, dt, self.loc, true);
                 }
                 Err(e) => return Err(e),
@@ -1010,7 +1012,7 @@ impl CellWriter for CsvCell<'_> {
                 // A `Timestamp` can, and keeps a placeholder year in its
                 // fields, which `emit_datetime` refuses before writing.
                 return emit_datetime(self.output, converted.cast()?).or_else(|e| {
-                    if crate::helpers::misread_year(&converted) {
+                    if crate::datetime::misread_year(&converted) {
                         emit_shifted(self.output, dt, self.loc, true)
                     } else {
                         Err(e)

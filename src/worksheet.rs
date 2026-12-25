@@ -4,18 +4,19 @@ use pyo3::{Py, PyAny, Python};
 use rust_xlsxwriter::Format;
 use std::collections::HashMap;
 
+use crate::cell::ColType;
 use crate::cell::{classify_and_write, try_cached, CellWriter};
 use crate::data_types::{FreezePanesConfig, WorksheetData};
 use crate::dataframe::{map_pandas_kind, polars_kind, write_dataframe};
+use crate::datetime::{py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel};
 use crate::errors::{
     aware_column_err, check_column_count, row_limit_err, xlsx_err, LAST_COL, LAST_ROW,
 };
-use crate::helpers::{
-    py_calendar_err, py_date_to_excel, py_datetime_to_excel, py_time_to_excel, save_workbook,
-    string_err, write_all_headers, write_bool_opt, write_num, write_string_opt, write_url_or_text,
-    ColType, Loc,
+use crate::errors::{string_err, Loc};
+use crate::excel_write::{
+    write_all_headers, write_bool_opt, write_num, write_string_opt, write_url_or_text,
 };
-use crate::utils::ensure_valid_sheet_name;
+use crate::workbook_io::save_workbook;
 
 /// Run `rustpy_xlsxwriter._timezones.local_wall_clock` on a frame; see that
 /// module for why the conversion is done in Python. `None` means the object
@@ -61,8 +62,8 @@ pub(crate) struct ExcelCell<'a> {
     /// one-shot column format — a column format is fixed for every row and so
     /// cannot alternate.
     pub(crate) per_cell_datetime: bool,
-    /// Text for NaN and the infinities; see [`crate::helpers::NumReps`].
-    pub(crate) reps: crate::helpers::NumReps<'a>,
+    /// Text for NaN and the infinities; see [`crate::excel_write::NumReps`].
+    pub(crate) reps: crate::excel_write::NumReps<'a>,
     /// This column was listed in `url_columns`, so strings become links.
     pub(crate) is_url: bool,
     /// The sheet's headers, and the record index on the records path, for an
@@ -75,7 +76,7 @@ pub(crate) struct ExcelCell<'a> {
     /// does not outlive the lookup. One allocation per link cell, and link
     /// columns are few.
     pub(crate) url_text: Option<String>,
-    pub(crate) big_ints: &'a crate::helpers::BigInts,
+    pub(crate) big_ints: &'a crate::excel_write::BigInts,
     pub(crate) unfilterable: &'a crate::filter::Unfilterable,
     /// The row has a `row_formats` entry, merged into the formats above. A
     /// datetime is then formatted on the cell, so the merged format never
@@ -400,7 +401,7 @@ fn write_worksheet_content(
                         stream_obj.bind(py),
                         &schema,
                         selected.as_deref(),
-                        crate::helpers::calendar_err,
+                        crate::datetime::calendar_err,
                     )?;
                     layout
                         .unfilterable
@@ -457,7 +458,7 @@ fn write_worksheet_content(
                 Err(stream_err) => Err(stream_err),
                 Ok(reader) => (|| -> PyResult<()> {
                     let schema = reader.schema();
-                    final_headers = crate::helpers::apply_selection(
+                    final_headers = crate::columns::apply_selection(
                         schema
                             .fields()
                             .iter()
@@ -496,7 +497,7 @@ fn write_worksheet_content(
                         index_mask(index_columns, &final_headers, &bold_fmt),
                     )?;
                     let url_cols =
-                        crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
+                        crate::excel_write::resolve_url_columns(url_columns, &final_headers, py)?;
                     // Note text comes from columns the projection drops, so
                     // it is read from the batch as it arrives.
                     let notes: Vec<(u16, usize)> = layout
@@ -570,7 +571,7 @@ fn write_worksheet_content(
                     return Err(stream_err);
                 }
                 let df = stream_obj.bind(py);
-                let polars = crate::utils::is_polars_frame(df)?;
+                let polars = crate::dataframe::is_polars_frame(df)?;
                 if !df.hasattr("columns")? || !df.hasattr("dtypes")? {
                     return Err(stream_err);
                 }
@@ -643,7 +644,7 @@ fn write_worksheet_content(
                 crate::format::RowPalette,
                 Option<crate::format::RowPalette>,
             )> = None;
-            let mut url_cols: Vec<crate::helpers::UrlCol> = Vec::new();
+            let mut url_cols: Vec<crate::excel_write::UrlCol> = Vec::new();
             let mut n_data_cols: usize = 0;
             // Data columns by name, for a record whose keys arrive in a
             // different order than the first one's. Formula columns are left
@@ -696,14 +697,14 @@ fn write_worksheet_content(
                         .copied()
                         .filter(|s| keys.iter().any(|k| k == s))
                         .collect();
-                    let selected = crate::helpers::select_indices(&keys, columns, &present)?;
+                    let selected = crate::columns::select_indices(&keys, columns, &present)?;
                     pos_to_col = (0..keys.len())
                         .map(|p| match &selected {
                             Some(ix) => ix.iter().position(|&i| i == p),
                             None => Some(p),
                         })
                         .collect();
-                    let mut headers = crate::helpers::apply_selection(keys, selected.as_ref());
+                    let mut headers = crate::columns::apply_selection(keys, selected.as_ref());
                     crate::formula::append_formula_headers(&mut headers, &formula_cols)?;
                     check_column_count(worksheet, &headers)?;
                     write_all_headers(
@@ -740,7 +741,7 @@ fn write_worksheet_content(
                     crate::format::apply_column_formats(worksheet, &built.0)?;
                     palettes = Some(built);
                     url_cols =
-                        crate::helpers::resolve_url_columns(url_columns, &final_headers, py)?;
+                        crate::excel_write::resolve_url_columns(url_columns, &final_headers, py)?;
                     note_targets =
                         layout
                             .note_columns
@@ -1011,7 +1012,7 @@ fn write_worksheet_content(
     if autofit {
         worksheet.autofit();
     }
-    crate::helpers::apply_column_widths(
+    crate::column_widths::apply_column_widths(
         worksheet,
         &final_headers,
         column_width,
@@ -1094,7 +1095,7 @@ fn warn_unknown_sheet_keys<'a, 'py>(
     for (option, keys) in options {
         for key in keys {
             let Ok(key) = key.extract::<String>() else {
-                crate::helpers::warn_py(
+                crate::errors::warn_py(
                     py,
                     &format!(
                         "write_worksheets: {option} has a key that is not a str: {}; \
@@ -1112,7 +1113,7 @@ fn warn_unknown_sheet_keys<'a, 'py>(
                 .find(|s| s.to_lowercase() == key.to_lowercase())
                 .map(|s| format!(" (sheet keys match case exactly; did you mean '{s}'?)"))
                 .unwrap_or_default();
-            crate::helpers::warn_py(
+            crate::errors::warn_py(
                 py,
                 &format!(
                     "write_worksheets: {option} names no sheet: '{key}'{hint}; it is ignored."
@@ -1121,6 +1122,43 @@ fn warn_unknown_sheet_keys<'a, 'py>(
         }
     }
     Ok(())
+}
+
+/// Why `name` is not a valid Excel sheet name, or `None` when it is. Excel
+/// counts the 31 in UTF-16 units, so an emoji takes two.
+fn sheet_name_error(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("cannot be empty")
+    } else if name.encode_utf16().count() > 31 {
+        Some("must be at most 31 characters (an emoji counts as two)")
+    } else if name.contains(['[', ']', ':', '*', '?', '/', '\\']) {
+        Some("cannot contain [ ] : * ? / \\")
+    } else if name.contains('\0') {
+        Some("cannot contain a NUL character")
+    } else if name.starts_with('\'') || name.ends_with('\'') {
+        Some("cannot start or end with an apostrophe")
+    } else {
+        None
+    }
+}
+
+// Not a `///` doc comment: pyo3 turns those into `__doc__`, which then
+// shadows the richer stub entry in `rustpy_xlsxwriter.pyi` — the one
+// mypy, IDEs and the docs site all read. Keep the prose in one place.
+#[pyfunction]
+pub fn validate_sheet_name(name: &str) -> bool {
+    sheet_name_error(name).is_none()
+}
+
+/// Validate a sheet name or return a `PyValueError` with a consistent message.
+fn ensure_valid_sheet_name(name: &str) -> PyResult<()> {
+    match sheet_name_error(name) {
+        None => Ok(()),
+        Some(reason) => Err(crate::options::value_err(format!(
+            "Invalid sheet name '{}': a sheet name {reason}",
+            name.replace('\0', "\\0")
+        ))),
+    }
 }
 
 /// Refuse a sheet name already taken, ignoring case as Excel does. The
@@ -1200,14 +1238,14 @@ pub fn write_worksheets(
     chartsheets: Option<Bound<'_, PyAny>>,
     vba_project: Option<std::path::PathBuf>,
 ) -> PyResult<()> {
-    let mut workbook = crate::helpers::new_workbook();
+    let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(
         py,
         buttons.as_ref().map(|b| b.as_any()),
         vba_project.is_some(),
     )?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
-    crate::helpers::apply_compression_level(&mut workbook, compression_level.as_ref())?;
+    crate::workbook_io::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     let mut chartsheets = crate::charts::parse_chartsheets(chartsheets.as_ref())?;
@@ -1512,10 +1550,10 @@ pub fn write_worksheet(
         charts.as_ref(),
         table.as_ref(),
     )?;
-    let mut workbook = crate::helpers::new_workbook();
+    let mut workbook = crate::workbook_io::new_workbook();
     crate::buttons::warn_without_vba(py, buttons.as_ref(), vba_project.is_some())?;
     crate::workbook_extras::apply_vba_project(py, &mut workbook, vba_project, &file_name)?;
-    crate::helpers::apply_compression_level(&mut workbook, compression_level.as_ref())?;
+    crate::workbook_io::apply_compression_level(&mut workbook, compression_level.as_ref())?;
     crate::workbook_extras::apply_properties(&mut workbook, properties.as_ref())?;
     let protection = crate::workbook_extras::parse_protection(protection.as_ref())?;
     // Tables and filter criteria need the buffered writer; see

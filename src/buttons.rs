@@ -35,7 +35,7 @@ pub fn warn_without_vba(
         }
     };
     if !has_vba && buttons.map(any).transpose()?.unwrap_or(false) {
-        crate::helpers::warn_py(
+        crate::errors::warn_py(
             py,
             "buttons: no vba_project given, so the buttons have no macro to run",
         )?;
