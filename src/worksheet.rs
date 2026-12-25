@@ -652,24 +652,43 @@ fn write_worksheet_content(
             let fill_gaps = layout.reps().na.is_some() || banding || layout.unfilterable.on();
             let mut filled: Vec<bool> = Vec::new();
 
-            for (row_idx, row_res) in rows.enumerate() {
-                let row_obj = row_res?;
-                let row_dict = row_obj.cast::<pyo3::types::PyDict>().map_err(|_| {
-                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                        "Items in records must be dictionaries",
-                    )
-                })?;
+            let mut rows = rows.enumerate();
+            loop {
+                let (row_idx, row_obj) = match rows.next() {
+                    Some((i, row)) => (i, Some(row?)),
+                    None => (0, None),
+                };
+                let row_dict = row_obj
+                    .as_ref()
+                    .map(|row| {
+                        row.cast::<pyo3::types::PyDict>().map_err(|_| {
+                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                                "Items in records must be dictionaries",
+                            )
+                        })
+                    })
+                    .transpose()?;
 
                 if !headers_written {
                     let mut keys: Vec<String> = Vec::new();
-                    for key in row_dict.keys().iter() {
-                        let key = key.cast_into::<PyString>().map_err(|_| {
-                            PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                                "Record keys must be strings",
-                            )
-                        })?;
-                        keys.push(key.to_str()?.to_owned());
-                        header_keys.push(key.unbind());
+                    match row_dict {
+                        Some(row_dict) => {
+                            for key in row_dict.keys().iter() {
+                                let key = key.cast_into::<PyString>().map_err(|_| {
+                                    PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                                        "Record keys must be strings",
+                                    )
+                                })?;
+                                keys.push(key.to_str()?.to_owned());
+                                header_keys.push(key.unbind());
+                            }
+                        }
+                        // No records, but `columns` names the header, as an
+                        // empty DataFrame's columns do.
+                        None => match columns {
+                            Some(names) => keys.clone_from(names),
+                            None => break,
+                        },
                     }
                     // Validated against the first record, the only one whose
                     // keys are known before the stream is consumed. A note
@@ -732,6 +751,7 @@ fn write_worksheet_content(
                     note_seen = vec![false; note_targets.len()];
                     headers_written = true;
                 }
+                let Some(row_dict) = row_dict else { break };
 
                 let row_u32 = match u32::try_from(row_idx)
                     .ok()
@@ -872,7 +892,7 @@ fn write_worksheet_content(
                 }
                 data_rows = row_idx as u32 + 1;
             }
-            if let Some(i) = note_seen.iter().position(|seen| !seen) {
+            if let Some(i) = note_seen.iter().position(|seen| !seen && data_rows > 0) {
                 return Err(crate::options::value_err(format!(
                     "note_columns on sheet '{}': '{}' is in no record",
                     worksheet.name(),
