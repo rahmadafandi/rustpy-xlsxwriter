@@ -47,6 +47,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Getting started: getting-started.md
   - Guide:
       - Data sources: guide/dataframes.md
       - Formatting: guide/formatting.md
@@ -55,4 +56,11 @@ nav:
       - Sheet layout: guide/layout.md
       - Data integrity: guide/data-integrity.md
       - CSV and TSV: guide/csv.md
-  - API reference: api.md
+  - API reference:
+      - Writers: api/index.md
+      - Formats and rich text: api/formats.md
+      - Option types: api/options.md
+      - Package metadata: api/metadata.md
+  - Performance: performance.md
+  - Examples: https://github.com/rahmadafandi/rustpy-xlsxwriter/tree/master/examples
+  - Changelog: https://github.com/rahmadafandi/rustpy-xlsxwriter/releases
