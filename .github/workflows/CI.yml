@@ -548,7 +548,8 @@ jobs:
       - name: Publish to PyPI
         # Trusted Publishing can replace the token once it is configured on
         # PyPI for this workflow (the job already has id-token: write).
-        run: uv publish 'wheels-*/*'
+        # --check-url skips files PyPI already has, so a rerun can finish.
+        run: uv publish --check-url https://pypi.org/simple/ 'wheels-*/*'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
       - name: Create GitHub release
