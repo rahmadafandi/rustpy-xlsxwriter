@@ -957,7 +957,8 @@ fn write_worksheet_content(
                 }
                 // Iterate the dict directly (insertion order == header order)
                 // to avoid allocating a fresh `values()` list per row.
-                for (pos, (key, value)) in row_dict.iter().enumerate() {
+                let mut items = crate::value_cascade::RecordItems::new(row_dict, row_idx);
+                while let Some((pos, key, value)) = items.next()? {
                     // Same key object at the same position means the column is
                     // known from the position. Otherwise look it up by name.
                     let col = if header_keys.get(pos).is_some_and(|k| k.is(&key)) {

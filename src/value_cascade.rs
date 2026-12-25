@@ -454,3 +454,75 @@ pub fn is_pandas_missing(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     let ty = value.get_type();
     Ok(matches!(&*ty.name()?.to_cow()?, "NAType" | "NaTType"))
 }
+
+/// A position, key and value from [`RecordItems`].
+pub type RecordItem<'py> = (usize, Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+/// A record's items in order with their positions, as
+/// `dict.iter().enumerate()` gives them, but a dict that changes while its
+/// row is written (a value's `__str__` or `__float__` can do that) is a
+/// `RuntimeError`, as Python raises, rather than a panic.
+pub struct RecordItems<'py> {
+    dict: Bound<'py, pyo3::types::PyDict>,
+    record: usize,
+    pos: pyo3::ffi::Py_ssize_t,
+    len: pyo3::ffi::Py_ssize_t,
+    left: pyo3::ffi::Py_ssize_t,
+}
+
+impl<'py> RecordItems<'py> {
+    pub fn new(dict: &Bound<'py, pyo3::types::PyDict>, record: usize) -> Self {
+        let len = dict.len() as pyo3::ffi::Py_ssize_t;
+        RecordItems {
+            dict: dict.clone(),
+            record,
+            pos: 0,
+            len,
+            left: len,
+        }
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> PyResult<Option<RecordItem<'py>>> {
+        let py = self.dict.py();
+        let dict = self.dict.as_ptr();
+        let (pos, len, left) = (&mut self.pos, self.len, self.left);
+        let step = pyo3::sync::critical_section::with_critical_section(self.dict.as_any(), || {
+            if unsafe { pyo3::ffi::PyDict_Size(dict) } != len {
+                return Err("size");
+            }
+            let (mut key, mut value) = (std::ptr::null_mut(), std::ptr::null_mut());
+            if unsafe { pyo3::ffi::PyDict_Next(dict, pos, &mut key, &mut value) } == 0 {
+                return Ok(None);
+            }
+            // More items than it had, at the same size: a key was swapped.
+            if left == 0 {
+                return Err("keys");
+            }
+            // Owned before the lock is let go: another thread could drop them.
+            Ok(Some(unsafe {
+                (
+                    Bound::from_borrowed_ptr(py, key),
+                    Bound::from_borrowed_ptr(py, value),
+                )
+            }))
+        });
+        match step {
+            Ok(Some((key, value))) => {
+                self.left -= 1;
+                Ok(Some(((self.len - self.left - 1) as usize, key, value)))
+            }
+            Ok(None) if self.left == 0 => Ok(None),
+            Ok(None) | Err("keys") => Err(self.changed("keys changed")),
+            Err(_) => Err(self.changed("changed size")),
+        }
+    }
+
+    #[cold]
+    fn changed(&self, how: &str) -> PyErr {
+        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+            "record {}: the dict {how} while it was written",
+            self.record
+        ))
+    }
+}
