@@ -3,17 +3,14 @@ import io
 import openpyxl
 import pandas as pd
 import pytest
+from conftest import XLSX_MAGIC
 
 from rustpy_xlsxwriter import FastExcel, write_csv, write_worksheet
-
-from conftest import XLSX_MAGIC
 
 
 class TestDataFrameSingleSheet:
     def test_content_roundtrip(self, tmp_path):
-        df = pd.DataFrame(
-            {"Name": ["Alice", "Bob"], "Age": [30, 25], "Score": [95.5, 88.0]}
-        )
+        df = pd.DataFrame({"Name": ["Alice", "Bob"], "Age": [30, 25], "Score": [95.5, 88.0]})
         path = str(tmp_path / "df.xlsx")
         FastExcel(path).sheet("Sheet1", df).save()
 
@@ -88,9 +85,7 @@ class TestDataFrameNumpyTypes:
         wb = openpyxl.load_workbook(path)
         ws = wb.active
         val = ws.cell(2, 1).value
-        assert isinstance(
-            val, (int, float)
-        ), f"Expected number, got {type(val).__name__}: {val!r}"
+        assert isinstance(val, (int, float)), f"Expected number, got {type(val).__name__}: {val!r}"
         assert val == pytest.approx(1.0)
         wb.close()
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://rahmadafandi.github.io/rustpy-xlsxwriter/
+    about: Guides and the API reference, for how-to questions.
+  - name: Report a security vulnerability
+    url: https://github.com/rahmadafandi/rustpy-xlsxwriter/blob/master/SECURITY.md
+    about: Please report privately, not in a public issue.

@@ -61,9 +61,7 @@ def test_note_picks_the_named_column(tmp_path):
 
 
 def test_note_follows_header_row(tmp_path):
-    ws = openpyxl.load_workbook(
-        _write(tmp_path, notes={"revenue": "hi"}, header_row=2)
-    ).active
+    ws = openpyxl.load_workbook(_write(tmp_path, notes={"revenue": "hi"}, header_row=2)).active
     assert ws["A3"].comment is not None
 
 
@@ -257,16 +255,17 @@ def test_multi_sheet_is_keyed_by_sheet_name(tmp_path):
 
 def test_builder(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, notes={"revenue": "hi"}, images=[{"data": _png()}]
-    ).save()
+    FastExcel(path).sheet("S", ROWS, notes={"revenue": "hi"}, images=[{"data": _png()}]).save()
     assert _parts(path, "media")
     assert openpyxl.load_workbook(path).active["A1"].comment is not None
 
 
 def test_two_images_at_one_cell_are_refused(tmp_path):
     with pytest.raises(ValueError, match=r"images\[0\] and images\[1\] are both at row 2, col 1"):
-        _write(tmp_path, images=[{"data": _png(), "row": 2, "col": 1}, {"data": _png(), "row": 2, "col": 1}])
+        _write(
+            tmp_path,
+            images=[{"data": _png(), "row": 2, "col": 1}, {"data": _png(), "row": 2, "col": 1}],
+        )
 
 
 @pytest.mark.parametrize("key", ["width", "height"])
@@ -380,12 +379,18 @@ def test_a_fitted_image_that_fills_the_last_cell_is_refused(tmp_path, image, axi
             {"outline": {"columns": [{"from": "revenue", "to": "revenue", "collapsed": True}]}},
             "column is hidden or 0 wide",
         ),
-        ({"outline": {"rows": [{"from": 1, "to": 2, "collapsed": True}]}}, "row is hidden or 0 high"),
+        (
+            {"outline": {"rows": [{"from": 1, "to": 2, "collapsed": True}]}},
+            "row is hidden or 0 high",
+        ),
     ],
 )
 def test_fit_to_cell_on_a_hidden_or_empty_cell_is_refused(tmp_path, kwargs, what):
     # The crate would keep the image's own size there.
-    with pytest.raises(ValueError, match=rf"images\[0\] at row 1, col 0: 'fit_to_cell' has no cell to fit to, its {what}"):
+    with pytest.raises(
+        ValueError,
+        match=rf"images\[0\] at row 1, col 0: 'fit_to_cell' has no cell to fit to, its {what}",
+    ):
         _write(tmp_path, images=[{**FIT, "data": _png(2000, 1000), "row": 1}], **kwargs)
 
 

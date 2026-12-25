@@ -45,7 +45,9 @@ def test_write_worksheets_defaults_to_after_the_data():
 def test_header_row_moves_the_ranges():
     buf = io.BytesIO()
     write_worksheets(
-        [("Sales", ROWS)], buf, header_row={"Sales": 2},
+        [("Sales", ROWS)],
+        buf,
+        header_row={"Sales": 2},
         chartsheets={"C": {"source": "Sales", "type": "line", "series": ["q1"]}},
     )
     chart = zipfile.ZipFile(buf).read("xl/charts/chart1.xml").decode()
@@ -59,10 +61,22 @@ def test_header_row_moves_the_ranges():
         ({"source": "Nope", "type": "line", "series": ["q1"]}, "no data sheet named 'Nope'"),
         ({"source": "Sales", "type": "line", "series": ["zz"]}, "no column 'zz'"),
         ({"source": "Sales", "type": "line", "series": ["q1"], "row": 3}, "'row' places a chart"),
-        ({"source": "Sales", "type": "line", "series": ["q1"], "width": 600}, "'width' sizes a chart"),
-        ({"source": "Sales", "type": "line", "series": ["q1"], "height": 400}, "'height' sizes a chart"),
-        ({"source": "Sales", "type": "line", "series": ["q1"], "colour": 1}, "unknown key 'colour'"),
-        ({"source": "Sales", "type": "line", "series": ["q1"], "position": -1}, "'position' is out of range: -1"),
+        (
+            {"source": "Sales", "type": "line", "series": ["q1"], "width": 600},
+            "'width' sizes a chart",
+        ),
+        (
+            {"source": "Sales", "type": "line", "series": ["q1"], "height": 400},
+            "'height' sizes a chart",
+        ),
+        (
+            {"source": "Sales", "type": "line", "series": ["q1"], "colour": 1},
+            "unknown key 'colour'",
+        ),
+        (
+            {"source": "Sales", "type": "line", "series": ["q1"], "position": -1},
+            "'position' is out of range: -1",
+        ),
     ],
 )
 def test_bad_chartsheets_are_refused(spec, match):
@@ -74,7 +88,8 @@ def test_a_name_taken_by_a_data_sheet_is_refused():
     """A runtime error, like two data sheets with one name."""
     with pytest.raises(RuntimeError, match="already been used"):
         write_worksheets(
-            [("Sales", ROWS)], io.BytesIO(),
+            [("Sales", ROWS)],
+            io.BytesIO(),
             chartsheets={"Sales": {"source": "Sales", "type": "line", "series": ["q1"]}},
         )
 
@@ -115,7 +130,9 @@ def test_password_and_protection_lock_the_chartsheet_too():
 )
 def test_a_protected_chartsheet_locks_its_chart_unless_edit_objects(kwargs, locked):
     buf = io.BytesIO()
-    FastExcel(buf, **kwargs).chartsheet("C", source="Sales", chart=CHART).sheet("Sales", ROWS).save()
+    FastExcel(buf, **kwargs).chartsheet("C", source="Sales", chart=CHART).sheet(
+        "Sales", ROWS
+    ).save()
     z, _ = _parts(buf)
     xml = z.read("xl/chartsheets/sheet1.xml").decode()
     assert 'content="1"' in xml

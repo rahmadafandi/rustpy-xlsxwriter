@@ -50,9 +50,7 @@ MIRRORED = {
 
 def _rust_keys(filename: str, const: str) -> set:
     source = (SRC / filename).read_text()
-    match = re.search(
-        rf"const {const}: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL
-    )
+    match = re.search(rf"const {const}: \[&str; \d+\] = \[(.*?)\];", source, re.DOTALL)
     assert match, f"{const} not found in {filename}"
     return set(re.findall(r'"([^"]+)"', match.group(1)))
 
@@ -66,7 +64,7 @@ def test_typed_dict_matches_the_rust_keys(name):
 def test_outline_groups_match_their_inline_keys():
     """These keys are an inline array in ``group_parts``, not a named const."""
     source = (SRC / "outline.rs").read_text()
-    match = re.search(r'if !\[(.*?)\]\.contains', source, re.DOTALL)
+    match = re.search(r"if !\[(.*?)\]\.contains", source, re.DOTALL)
     assert match, "the group key list moved"
     keys = set(re.findall(r'"([^"]+)"', match.group(1)))
 

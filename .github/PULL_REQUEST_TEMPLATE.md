@@ -17,7 +17,6 @@
 ## Checklist
 
 - [ ] Tests added/updated
-- [ ] `pytest tests/ -m "not benchmark"` passes
-- [ ] `cargo check` has no warnings
-- [ ] Type stubs (`.pyi`) updated if API changed
-- [ ] README updated if applicable
+- [ ] `make test` and `make lint` pass
+- [ ] Type stubs (`.pyi`) and docstrings updated if the API changed
+- [ ] Docs or examples updated if applicable

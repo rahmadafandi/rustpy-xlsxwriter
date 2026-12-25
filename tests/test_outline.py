@@ -22,9 +22,7 @@ ROWS = [{"region": r, "q1": 1, "q2": 2, "total": 3} for r in "abcde"]
 
 def _write(tmp_path, spec, rows=None, **kwargs):
     path = tmp_path / "o.xlsx"
-    write_worksheet(
-        rows if rows is not None else ROWS, str(path), outline=spec, **kwargs
-    )
+    write_worksheet(rows if rows is not None else ROWS, str(path), outline=spec, **kwargs)
     return path
 
 
@@ -73,9 +71,7 @@ def test_row_group_works_without_dedupe_strings(tmp_path):
 
 
 def test_nested_row_groups_raise_the_level(tmp_path):
-    path = _write(
-        tmp_path, {"rows": [{"from": 1, "to": 4}, {"from": 2, "to": 3}]}
-    )
+    path = _write(tmp_path, {"rows": [{"from": 1, "to": 4}, {"from": 2, "to": 3}]})
     levels = {r: lvl for r, lvl, _ in _rows(path)}
     assert levels.get(2) == 1
     assert levels.get(3) == 2
@@ -102,7 +98,12 @@ def _row_tags(path):
         {"rows": [{"from": 2, "to": 3, "collapsed": True}]},
         {"rows": [{"from": 1, "to": 9, "collapsed": True}]},
         {"rows": [{"from": 0, "to": 1}]},
-        {"rows": [{"from": 1, "to": 3, "collapsed": True}, {"from": 2, "to": 2, "collapsed": True}]},
+        {
+            "rows": [
+                {"from": 1, "to": 3, "collapsed": True},
+                {"from": 2, "to": 2, "collapsed": True},
+            ]
+        },
         {"rows": [{"from": 1, "to": 2, "collapsed": True}], "symbols_above": True},
     ],
     ids=["to the last row", "past the data", "over the header", "nested", "symbols above"],
@@ -153,7 +154,7 @@ def test_row_and_column_options_set_elsewhere_still_win(tmp_path):
     by_min = {re.search(r'min="(\d+)"', c).group(1): c for c in cols}
     assert 'width="9.140625"' in by_min["2"] and "customWidth" not in by_min["2"]
     assert 'width="20.7109375"' in by_min["3"]
-    assert 'style=' in by_min["4"] and 'customWidth' not in by_min["4"]
+    assert "style=" in by_min["4"] and "customWidth" not in by_min["4"]
     assert all('outlineLevel="1"' in c for c in cols)
 
 
@@ -177,9 +178,7 @@ def test_reversed_row_bounds_raise(tmp_path):
 
 def test_column_group_by_header_name(tmp_path):
     """q1 and q2 are the second and third columns."""
-    assert _cols(_write(tmp_path, {"columns": [{"from": "q1", "to": "q2"}]})) == [
-        ("2", "3", "1")
-    ]
+    assert _cols(_write(tmp_path, {"columns": [{"from": "q1", "to": "q2"}]})) == [("2", "3", "1")]
 
 
 def test_column_group_collapsed(tmp_path):
@@ -230,7 +229,9 @@ def test_autofit_fits_the_column_after_a_collapsed_group(tmp_path, buffered):
     which autofit would only ever widen."""
     rows = [{"a": 1, "b": 2, "c": 3, "d": 4}]
     cols = r'<col min="(\d+)" max="(\d+)" width="([\d.]+)"'
-    plain = re.findall(cols, _xml(_write(tmp_path, None, rows=rows, autofit=True, dedupe_strings=buffered)))
+    plain = re.findall(
+        cols, _xml(_write(tmp_path, None, rows=rows, autofit=True, dedupe_strings=buffered))
+    )
     path = _write(
         tmp_path,
         {"columns": [{"from": "b", "to": "b", "collapsed": True}]},
@@ -239,12 +240,8 @@ def test_autofit_fits_the_column_after_a_collapsed_group(tmp_path, buffered):
         dedupe_strings=buffered,
     )
     xml = _xml(path)
-    widths = {
-        col: w for lo, hi, w in re.findall(cols, xml) for col in range(int(lo), int(hi) + 1)
-    }
-    assert widths == {
-        col: w for lo, hi, w in plain for col in range(int(lo), int(hi) + 1)
-    }
+    widths = {col: w for lo, hi, w in re.findall(cols, xml) for col in range(int(lo), int(hi) + 1)}
+    assert widths == {col: w for lo, hi, w in plain for col in range(int(lo), int(hi) + 1)}
     assert re.search(r'<col min="3" max="3" [^>]*collapsed="1"', xml)
 
 
@@ -314,7 +311,5 @@ def test_multi_sheet_is_keyed_by_sheet_name(tmp_path):
 
 def test_builder(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, outline={"columns": [{"from": "q1", "to": "q2"}]}
-    ).save()
+    FastExcel(path).sheet("S", ROWS, outline={"columns": [{"from": "q1", "to": "q2"}]}).save()
     assert _cols(path) == [("2", "3", "1")]

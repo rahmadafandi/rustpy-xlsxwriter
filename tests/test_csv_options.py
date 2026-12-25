@@ -10,10 +10,9 @@ is the only way to reach the other two branches.
 import io
 
 import pytest
+from conftest import StubSeries
 
 from rustpy_xlsxwriter import FastExcel, write_csv
-
-from conftest import StubSeries
 
 ROWS = [
     {"name": "a", "score": 1.5, "count": 1},
@@ -197,9 +196,7 @@ def test_builder_tsv_with_options(tmp_path):
 
 def test_builder_rejects_unknown_column():
     with pytest.raises(ValueError, match="columns: 'nope'"):
-        FastExcel(io.BytesIO(), output_format="csv", columns=["nope"]).sheet(
-            "S", ROWS
-        ).save()
+        FastExcel(io.BytesIO(), output_format="csv", columns=["nope"]).sheet("S", ROWS).save()
 
 
 # --- delimiter --------------------------------------------------------------
@@ -262,7 +259,9 @@ def test_the_representations_are_not_guarded():
     write_csv(rows, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
     assert buf.getvalue() == b"a,b\n-INF,-\n"
     buf = io.BytesIO()
-    frame = pl.DataFrame({"a": [float("-inf")], "b": [None]}, schema={"a": pl.Float64, "b": pl.Float64})
+    frame = pl.DataFrame(
+        {"a": [float("-inf")], "b": [None]}, schema={"a": pl.Float64, "b": pl.Float64}
+    )
     write_csv(frame, buf, sanitize_formulas=True, inf_value="INF", na_rep="-")
     assert buf.getvalue() == b"a,b\n-INF,-\n"
 
@@ -393,3 +392,42 @@ def test_a_delimiter_found_in_numbers_and_dates_is_refused(delimiter):
 
     with pytest.raises(ValueError, match="numbers, dates and times"):
         write_csv([{"n": -1.5}], io.BytesIO(), delimiter=delimiter)
+
+
+# ---------------------------------------------------------------------------
+# ``header=False`` does not make the write append.
+#
+# The stub used to say "Set ``False`` to append to an existing file", which is
+# the one thing it must not be used for: a path target is truncated, so a caller
+# following that sentence lost the rows already there. Appending works through a
+# file object the caller opened in append mode, and these tests pin both halves
+# so the documentation cannot drift back.
+# ---------------------------------------------------------------------------
+
+
+FIRST = [{"a": 1, "b": 2}]
+SECOND = [{"a": 3, "b": 4}]
+
+
+def test_a_path_is_overwritten_not_appended(tmp_path):
+    path = tmp_path / "out.csv"
+    write_csv(FIRST, str(path))
+    write_csv(SECOND, str(path), header=False)
+    assert path.read_text() == "3,4\n"
+
+
+def test_a_file_opened_for_append_appends(tmp_path):
+    path = tmp_path / "out.csv"
+    write_csv(FIRST, str(path))
+    with open(path, "ab") as handle:
+        write_csv(SECOND, handle, header=False)
+    assert path.read_text() == "a,b\n1,2\n3,4\n"
+
+
+def test_the_appended_part_carries_no_header(tmp_path):
+    """Without `header=False` the second write would repeat the names."""
+    path = tmp_path / "out.csv"
+    write_csv(FIRST, str(path))
+    with open(path, "ab") as handle:
+        write_csv(SECOND, handle)
+    assert path.read_text() == "a,b\n1,2\na,b\n3,4\n"

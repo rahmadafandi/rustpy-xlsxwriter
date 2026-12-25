@@ -67,9 +67,7 @@ def test_an_io_error_part_way_leaves_the_old_file(tmp_path, name):
     # Under coverage instrumentation the child's profile would be cut off at
     # the same limit, and a cut-off profile fails the whole coverage merge.
     env = {**os.environ, "LLVM_PROFILE_FILE": os.devnull}
-    done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, env=env
-    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("OSError"), done.stdout + done.stderr
     assert path.read_bytes() == old
@@ -80,9 +78,7 @@ def test_a_failed_check_leaves_the_old_file(tmp_path):
     path = tmp_path / "out.xlsx"
     old = _old_workbook(path)
     with pytest.raises(ValueError):
-        write_worksheets(
-            [("A", ROWS), ("B", ROWS)], str(path), table={"general": {"name": "Same"}}
-        )
+        write_worksheets([("A", ROWS), ("B", ROWS)], str(path), table={"general": {"name": "Same"}})
     assert path.read_bytes() == old
     assert [p.name for p in tmp_path.iterdir()] == ["out.xlsx"]
 

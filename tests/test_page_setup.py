@@ -243,6 +243,4 @@ def test_builder(tmp_path):
 
 def test_csv_warns_that_it_is_dropped(tmp_path):
     with pytest.warns(UserWarning, match="page_setup"):
-        FastExcel(str(tmp_path / "o.csv")).sheet(
-            "S", ROWS, page_setup={"landscape": True}
-        ).save()
+        FastExcel(str(tmp_path / "o.csv")).sheet("S", ROWS, page_setup={"landscape": True}).save()

@@ -1,66 +1,49 @@
 # CSV and TSV
 
-## CSV / TSV Output
-
 ```python
-# Auto-detected from file extension
-FastExcel("output.csv").sheet("Sheet1", records).save()
-FastExcel("output.tsv").sheet("Sheet1", records).save()
+from rustpy_xlsxwriter import FastExcel, write_csv
 
-# A buffer has no extension, so name the format — this is how you get CSV
-# out of a web handler without touching the filesystem
-buf = io.BytesIO()
-FastExcel(buf, output_format="csv").sheet("Sheet1", records).save()
+rows = [
+    {"sku": "A1", "name": "Café au lait", "qty": 3},
+    {"sku": "B2", "name": "Tea", "qty": 10},
+    {"sku": "C3", "name": "Juice", "qty": 0},
+]
 
-# Or use write_csv directly
-from rustpy_xlsxwriter import write_csv
-
-write_csv(records, "output.csv")
-write_csv(records, "output.csv", delimiter=";")  # custom delimiter
+FastExcel("output.csv").sheet("Sheet1", rows).save()   # format from the extension
+FastExcel("output.tsv").sheet("Sheet1", rows).save()
+write_csv(rows, "semicolon.csv", delimiter=";")        # any other delimiter
 ```
+
+The same inputs as for Excel work here: records, generators, DataFrames and
+Arrow tables. DataFrames go through Arrow, about 12x faster than
+`DataFrame.to_csv()`.
+
+## Choosing the format
 
 `output_format` accepts `"xlsx"`, `"csv"` or `"tsv"` and overrides the
-extension, so a `.txt` target can hold CSV. For any other delimiter, call
-`write_csv` directly. A field that contains the delimiter, a quote or a line
-break is quoted. A quote, a line break, a letter, a digit, or one of `.`, `-`,
-`+` and `:` (which numbers, dates and times hold) as the delimiter raises
-`ValueError`, since no reader could split such a file back into fields.
-In a one-column file an empty field is written as `""`, as pandas and Python's
-`csv` module do: left bare it would be a blank line, which readers skip.
-
-## Large files
-
-Writing to a path streams: the rows go to disk in 64 KiB pieces as they are
-produced, so a multi-gigabyte export needs no more memory than a small one.
-A list of dicts is of course already in memory; pass a generator to keep
-the input flat as well. A DataFrame that cannot go through Arrow is read
-65,536 rows at a time, so it stays flat too.
+extension, so a `.txt` target can hold CSV. A buffer has no extension, so
+name the format there; this is how a web handler returns CSV without touching
+the disk:
 
 ```python
-write_csv((row_to_dict(r) for r in cursor), "export.csv")
+import io
+
+buf = io.BytesIO()
+FastExcel(buf, output_format="csv").sheet("Sheet1", rows).save()
+csv_bytes = buf.getvalue()
 ```
 
-The rows go to a sibling temporary file that is renamed onto the target when
-the write finishes. So if the write fails part-way — on a record with a key
-the header does not have, say — whatever was at the path before is still
-there, untouched, however far the write got. A reader never sees half a
-file either: the rename is the moment the new export appears. The target
-keeps its permissions across the replacement.
+For a delimiter other than `,` or tab, call `write_csv` directly.
 
-A few targets cannot be replaced this way and are written through directly:
-a symlink, which a rename would overwrite instead of follow, a hard-linked
-file, whose other links would keep the old content, a file you may not write,
-which should raise rather than be replaced, a file owned by another user or
-group, which would become yours, a file in a directory where you may not
-create a file, which leaves no room for the temporary one, and a FIFO or a
-device such as `/dev/stdout`, which have nothing to rename. For those a failure part-way
-empties a regular file, since a truncated CSV reads as a complete export with
-fewer rows, and leaves a FIFO or device alone: the error is raised, and the
-rows it already received are not sent a second time. The name itself is never
-removed, so a symlink stays a symlink and another user's file stays theirs.
+??? note "Quoting and delimiter rules"
 
-A buffer such as `io.BytesIO` gets the whole file in one `write()` call, so
-the output is held in memory before it is handed over.
+    - A field that contains the delimiter, a quote or a line break is quoted.
+    - A quote, a line break, a letter, a digit, or one of `.`, `-`, `+` and `:`
+      (which numbers, dates and times hold) as the delimiter raises
+      `ValueError`, since no reader could split such a file back into fields.
+    - In a one-column file an empty field is written as `""`, as pandas and
+      Python's `csv` module do: left bare it would be a blank line, which
+      readers skip.
 
 ## Excel on Windows and the byte order mark
 
@@ -68,30 +51,97 @@ A UTF-8 CSV without a BOM opens in Excel as the system code page, which turns
 every non-ASCII character into mojibake. `bom=True` fixes it:
 
 ```python
-write_csv(records, "out.csv", bom=True)      # "Café" stays "Café" in Excel
+write_csv(rows, "excel-friendly.csv", bom=True)   # "Café" stays "Café" in Excel
 ```
 
 Off by default, so output stays byte-identical for anything that parses it.
 
-## Selecting columns
+## Columns, header and appending
+
+`columns` picks and orders the columns; it works the same as for Excel, see
+[Selecting columns](dataframes.md#selecting-columns). `header=False` leaves
+the header row out:
 
 ```python
-write_csv(records, "out.csv", columns=["sku", "name"])  # subset and order
-write_csv(records, "out.csv", header=False)             # no header row
+write_csv(rows, "subset.csv", columns=["sku", "qty"])
+write_csv(rows, "no-header.csv", header=False)
 ```
 
 `header=False` does not make the write append. A path is always overwritten,
 so appending means opening the file yourself:
 
 ```python
-with open("out.csv", "ab") as fh:
-    write_csv(more_records, fh, header=False)
+more_rows = [{"sku": "D4", "name": "Water", "qty": 7}]
+
+with open("subset.csv", "ab") as fh:
+    write_csv(more_rows, fh, columns=["sku", "qty"], header=False)
 ```
 
-`columns` works on every input type and stays zero-copy on the Arrow path, so
-you no longer have to slice a DataFrame in Python first — which is what threw
-away the speed this library is for. A name that is not in the data raises
-`ValueError`: unlike the styling options this one decides the shape of the
-file, so a silent drop would hand back something that looks complete. The
-Excel writers take the same option; see
-[Data sources](dataframes.md#selecting-columns).
+## Formula injection
+
+`sanitize_formulas=True` prefixes a single quote to any text field that starts
+with `=`, `+`, `-` or `@`, so a spreadsheet opens it as text instead of
+running it as a formula. Use it for CSV files built from user input:
+
+```python
+write_csv([{"comment": "=HYPERLINK(\"http://evil\")"}], "safe.csv", sanitize_formulas=True)
+```
+
+## Excel-only options are dropped
+
+CSV carries no formatting, so every Excel-only option is dropped:
+`float_format`, `column_formats`, `header_format`, freeze panes, merges,
+banding, row heights and formats, `password`, `dedupe_strings` and the rest.
+Only `delimiter`, `sanitize_formulas`, `bom`, `columns`, `header`, `na_rep`
+and `inf_value` apply. Switching a target from `.xlsx` to `.csv` would
+silently change the output, so the builder warns and names what it discarded:
+
+```python
+FastExcel("styled.csv").format(float_format="0.00").sheet("S", rows).save()
+# UserWarning: CSV/TSV output ignores Excel-only options: float_format. ...
+```
+
+The data is still written correctly; only the styling is gone.
+
+## Large files
+
+Writing to a path streams: rows go to disk in 64 KiB pieces as they are
+produced, so a multi-gigabyte export needs no more memory than a small one.
+Pass a generator to keep the input flat as well:
+
+```python
+def generate():
+    for i in range(100_000):
+        yield {"id": i, "value": i * 2}
+
+write_csv(generate(), "export.csv")
+```
+
+A DataFrame that cannot go through Arrow is read 65,536 rows at a time, so it
+stays flat too. A buffer such as `io.BytesIO` gets the whole file in one
+`write()` call, so the output is held in memory first.
+
+The rows go to a temporary file beside the target, renamed onto it when the
+write finishes. If the write fails part-way, whatever was at the path before
+is still there, and a reader never sees half a file. The target keeps its
+permissions.
+
+??? note "Targets written in place"
+
+    A few targets cannot be replaced by a rename and are written through
+    directly:
+
+    | Target | Why not renamed |
+    |---|---|
+    | a symlink | a rename would overwrite it instead of following it |
+    | a hard-linked file | the other links would keep the old content |
+    | a file you may not write | it should raise rather than be replaced |
+    | a file owned by another user or group | it would become yours |
+    | a file in a directory where you may not create files | there is no room for the temporary file |
+    | a FIFO, or a device such as `/dev/stdout` | there is nothing to rename |
+
+    For these, a failure part-way empties a regular file, since a truncated
+    CSV reads as a complete export with fewer rows, and leaves a FIFO or
+    device alone: the error is raised, and rows already sent are not sent a
+    second time. The name itself is never removed, so a symlink stays a
+    symlink and another user's file stays theirs.

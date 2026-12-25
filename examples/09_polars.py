@@ -1,8 +1,13 @@
 """Write a Polars DataFrame to Excel (native support, no .to_pandas() needed)."""
 
+from pathlib import Path
+
 import polars as pl
 
 from rustpy_xlsxwriter import FastExcel
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 df = pl.DataFrame(
     {
@@ -13,14 +18,14 @@ df = pl.DataFrame(
 )
 
 # Basic
-FastExcel("output_polars.xlsx").sheet("Results", df).save()
-print("✅ output_polars.xlsx created")
+FastExcel(OUT / "polars.xlsx").sheet("Results", df).save()
+print("output/polars.xlsx created")
 
 # With styling
 (
-    FastExcel("output_polars_styled.xlsx")
+    FastExcel(OUT / "polars_styled.xlsx")
     .format(float_format="0.00", bold_headers=True, index_columns=["Name"])
     .sheet("Results", df)
     .save()
 )
-print("✅ output_polars_styled.xlsx created (float_format + bold headers + bold index)")
+print("output/polars_styled.xlsx created (float_format + bold headers + bold index)")

@@ -5,7 +5,6 @@ objects (file paths as str, file-like buffers) through unchanged."""
 from pathlib import Path
 
 import openpyxl
-import pytest
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 

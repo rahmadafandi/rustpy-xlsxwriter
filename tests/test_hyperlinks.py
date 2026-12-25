@@ -126,9 +126,7 @@ def test_links_keep_banding_and_column_format(tmp_path):
 @pytest.mark.parametrize("frame", ["pandas", "polars"])
 def test_dataframe_paths(tmp_path, frame):
     mod = pytest.importorskip(frame)
-    df = mod.DataFrame(
-        {"name": ["a", "b"], "link": ["https://example.com", "not a link"]}
-    )
+    df = mod.DataFrame({"name": ["a", "b"], "link": ["https://example.com", "not a link"]})
     path = tmp_path / f"{frame}.xlsx"
     write_worksheet(df, str(path), url_columns=["link"])
 
@@ -275,9 +273,7 @@ class TestDisplayText:
 
     def test_multi_sheet(self, tmp_path):
         path = tmp_path / "m.xlsx"
-        write_worksheets(
-            [("A", self.ROWS)], str(path), url_columns={"A": {"url": "name"}}
-        )
+        write_worksheets([("A", self.ROWS)], str(path), url_columns={"A": {"url": "name"}})
         ws = openpyxl.load_workbook(path)["A"]
         assert ws.cell(2, 1).value == "Product A"
         assert ws.cell(2, 1).hyperlink.target == "https://example.com/a"

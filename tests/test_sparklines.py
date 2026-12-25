@@ -20,9 +20,7 @@ ROWS = [
 
 def _write(tmp_path, spec, rows=None, **kwargs):
     path = tmp_path / "s.xlsx"
-    write_worksheet(
-        rows if rows is not None else ROWS, str(path), sparklines=spec, **kwargs
-    )
+    write_worksheet(rows if rows is not None else ROWS, str(path), sparklines=spec, **kwargs)
     return path
 
 
@@ -115,8 +113,15 @@ def test_point_toggles(tmp_path):
     group = _group(
         _write(
             tmp_path,
-            {"trend": {"from": "q1", "to": "q4", "high_point": True,
-                       "low_point": True, "markers": True}},
+            {
+                "trend": {
+                    "from": "q1",
+                    "to": "q4",
+                    "high_point": True,
+                    "low_point": True,
+                    "markers": True,
+                }
+            },
         )
     )
     assert 'high="1"' in group
@@ -150,7 +155,9 @@ def test_unknown_span_column_warns(tmp_path):
 
 
 def test_reversed_span_raises(tmp_path):
-    with pytest.raises(ValueError, match="sparklines on sheet 'Sheet1': 'q4' comes after 'q1' in the data"):
+    with pytest.raises(
+        ValueError, match="sparklines on sheet 'Sheet1': 'q4' comes after 'q1' in the data"
+    ):
         _write(tmp_path, {"trend": {"from": "q4", "to": "q1"}})
 
 
@@ -184,9 +191,7 @@ def test_rule_must_be_a_dict(tmp_path):
 
 def test_builder(tmp_path):
     path = tmp_path / "b.xlsx"
-    FastExcel(path).sheet(
-        "S", ROWS, sparklines={"trend": {"from": "q1", "to": "q4"}}
-    ).save()
+    FastExcel(path).sheet("S", ROWS, sparklines={"trend": {"from": "q1", "to": "q4"}}).save()
     assert len(_lines(path)) == 2
 
 

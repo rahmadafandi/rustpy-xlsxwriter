@@ -130,6 +130,7 @@ def test_quote_prefix_reaches_the_file(tmp_path):
 
 def test_locked_undoes_unlocked(tmp_path):
     """`set_locked` writes nothing on its own; what it does is cancel this."""
+
     def protection(fmt, name):
         path = tmp_path / f"{name}.xlsx"
         write_worksheet([{"a": "x"}], str(path), column_formats={"a": fmt})

@@ -11,8 +11,7 @@ from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 def _repetitive_records(n=2000):
     statuses = ["pending", "shipped", "delivered", "cancelled"]
     return [
-        {"id": i, "status": statuses[i % len(statuses)], "note": "no remarks"}
-        for i in range(n)
+        {"id": i, "status": statuses[i % len(statuses)], "note": "no remarks"} for i in range(n)
     ]
 
 
@@ -124,11 +123,7 @@ def test_multi_sheet_dedupe_is_per_sheet(tmp_path, key):
 
 def test_fastexcel_sheet_flag(tmp_path):
     path = tmp_path / "builder.xlsx"
-    (
-        FastExcel(str(path))
-        .sheet("Data", _repetitive_records(200), dedupe_strings=True)
-        .save()
-    )
+    (FastExcel(str(path)).sheet("Data", _repetitive_records(200), dedupe_strings=True).save())
     assert _shared_strings(path) is not None
 
 

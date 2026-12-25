@@ -3,10 +3,9 @@ import io
 import openpyxl
 import pandas as pd
 import pytest
+from conftest import XLSX_MAGIC
 
 from rustpy_xlsxwriter import FastExcel
-
-from conftest import XLSX_MAGIC
 
 
 class TestFloatFormat:

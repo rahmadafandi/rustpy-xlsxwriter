@@ -26,7 +26,9 @@ def test_color_fills_a_column_and_lines_a_line():
 
 
 def test_point_colors_give_each_point_its_own():
-    xml = _chart_xml({"type": "pie", "series": [{"values": "sales", "point_colors": ["red", "#00FF00"]}]})
+    xml = _chart_xml(
+        {"type": "pie", "series": [{"values": "sales", "point_colors": ["red", "#00FF00"]}]}
+    )
     assert xml.count("<c:dPt>") == 2
     assert 'val="FF0000"' in xml and 'val="00FF00"' in xml
 
@@ -42,13 +44,32 @@ def test_point_colors_give_each_point_its_own():
     ],
 )
 def test_trendline(spec, tag):
-    xml = _chart_xml({"type": "scatter", "categories": "share", "series": [{"values": "sales", "trendline": spec}]})
+    xml = _chart_xml(
+        {
+            "type": "scatter",
+            "categories": "share",
+            "series": [{"values": "sales", "trendline": spec}],
+        }
+    )
     assert tag in xml
 
 
 def test_trendline_equation_and_r_squared():
     xml = _chart_xml(
-        {"type": "line", "series": [{"values": "sales", "trendline": {"type": "linear", "equation": True, "r_squared": True, "name": "fit"}}]}
+        {
+            "type": "line",
+            "series": [
+                {
+                    "values": "sales",
+                    "trendline": {
+                        "type": "linear",
+                        "equation": True,
+                        "r_squared": True,
+                        "name": "fit",
+                    },
+                }
+            ],
+        }
     )
     assert '<c:dispEq val="1"/>' in xml and '<c:dispRSqr val="1"/>' in xml
     assert "<c:name>fit</c:name>" in xml
@@ -69,7 +90,11 @@ def test_error_bars(spec, tag):
 
 def test_secondary_axis_and_its_title():
     xml = _chart_xml(
-        {"type": "line", "y2_axis": "Share", "series": ["sales", {"values": "share", "secondary_axis": True}]}
+        {
+            "type": "line",
+            "y2_axis": "Share",
+            "series": ["sales", {"values": "share", "secondary_axis": True}],
+        }
     )
     assert xml.count("<c:lineChart>") == 2
     assert "Share" in xml
@@ -93,16 +118,26 @@ def test_bad_series_options_are_refused(series, match):
 
 
 def test_color_on_a_scatter_goes_on_the_markers_and_keeps_the_line_hidden():
-    xml = _chart_xml({"type": "scatter", "categories": "sales",
-                      "series": [{"values": "share", "color": "#FF0000"}]})
-    assert re.search(r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"', xml)
+    xml = _chart_xml(
+        {
+            "type": "scatter",
+            "categories": "sales",
+            "series": [{"values": "share", "color": "#FF0000"}],
+        }
+    )
+    assert re.search(
+        r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"', xml
+    )
     assert re.search(r'<a:ln w="28575"><a:noFill/>', xml)
 
 
 def test_color_on_a_marked_radar_colours_line_and_markers():
-    xml = _chart_xml({"type": "radar_with_markers",
-                      "series": [{"values": "sales", "color": "#00FF00"}]})
-    assert re.search(r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"', xml)
+    xml = _chart_xml(
+        {"type": "radar_with_markers", "series": [{"values": "sales", "color": "#00FF00"}]}
+    )
+    assert re.search(
+        r'<c:marker><c:symbol val="diamond"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"', xml
+    )
     assert re.search(r'<a:ln[^>]*><a:solidFill><a:srgbClr val="00FF00"', xml)
 
 
@@ -149,7 +184,9 @@ def test_error_bars_outside_excels_limits_are_refused(spec):
 
 def test_zero_percent_error_bars_are_allowed():
     spec = {"type": "percent", "value": 0}
-    assert '<c:val val="0"/>' in _chart_xml({"type": "column", "series": [{"values": "sales", "error_bars": spec}]})
+    assert '<c:val val="0"/>' in _chart_xml(
+        {"type": "column", "series": [{"values": "sales", "error_bars": spec}]}
+    )
 
 
 @pytest.mark.parametrize(
@@ -169,7 +206,10 @@ def test_an_out_of_range_trendline_int_is_a_value_error(trendline, match):
     "series, match",
     [
         ({"trendline": {"type": "linear", "order": 4}}, "'order' only applies to 'polynomial'"),
-        ({"trendline": {"type": "polynomial", "period": 2}}, "'period' only applies to 'moving_average'"),
+        (
+            {"trendline": {"type": "polynomial", "period": 2}},
+            "'period' only applies to 'moving_average'",
+        ),
         ({"error_bars": {"type": "std_err", "value": 3}}, "'std_err' error bars take no 'value'"),
     ],
 )

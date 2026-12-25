@@ -198,7 +198,9 @@ def test_fast_excel_takes_all_three():
 
 @pytest.mark.parametrize("option", ["properties", "protection", "defined_names"])
 def test_csv_output_warns_that_they_are_dropped(option):
-    value = {"defined_names": {"X": "=S!$A$1"}}.get(option, {"title": "x"} if option == "properties" else {"sort": True})
+    value = {"defined_names": {"X": "=S!$A$1"}}.get(
+        option, {"title": "x"} if option == "properties" else {"sort": True}
+    )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         FastExcel(io.BytesIO(), output_format="csv", **{option: value}).sheet("S", ROWS).save()

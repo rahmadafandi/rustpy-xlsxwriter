@@ -4,10 +4,9 @@ import datetime
 
 import openpyxl
 import pytest
+from conftest import Positional, StubSeries
 
 from rustpy_xlsxwriter import FastExcel, Format, write_worksheet, write_worksheets
-
-from conftest import Positional, StubSeries
 
 BAND = "#F2F2F2"
 BAND_ARGB = "FFF2F2F2"
@@ -379,9 +378,7 @@ def test_banding_on_datetime_dataframe_column(tmp_path):
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame(
         {
-            "when": pd.to_datetime(
-                ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]
-            ),
+            "when": pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]),
             "n": [1, 2, 3, 4],
         }
     )
@@ -454,7 +451,7 @@ def test_banding_keeps_column_formats_on_text_and_bools(tmp_path, path_kind):
     dropping its column format there."""
     data = {"name": ["a", "b", "c"], "ok": [True, False, True]}
     if path_kind == "records":
-        src = [dict(zip(data, row)) for row in zip(*data.values())]
+        src = [dict(zip(data, row, strict=True)) for row in zip(*data.values(), strict=True)]
     elif path_kind == "fallback":
         src = _FakeFrame(data, kinds=["O", "b"])
     else:
@@ -476,9 +473,7 @@ def test_banding_keeps_column_formats_on_text_and_bools(tmp_path, path_kind):
 def test_header_row_offset_on_dataframe_fallback_path(tmp_path):
     df = _FakeFrame({"a": [1, 2], "b": [3, 4]}, kinds=["i", "i"])
     path = tmp_path / "fallback-offset.xlsx"
-    write_worksheet(
-        df, str(path), header_row=1, merge_ranges=[(0, 0, 0, 1, "Banner")]
-    )
+    write_worksheet(df, str(path), header_row=1, merge_ranges=[(0, 0, 0, 1, "Banner")])
     ws = openpyxl.load_workbook(path).active
     assert ws["A1"].value == "Banner"
     assert [c.value for c in ws[2]] == ["a", "b"]
@@ -534,7 +529,7 @@ def _dated(kind, n=5):
         "x": list(range(n)),
     }
     if kind == "records":
-        return [dict(zip(cols, row)) for row in zip(*cols.values())]
+        return [dict(zip(cols, row, strict=True)) for row in zip(*cols.values(), strict=True)]
     return pytest.importorskip(kind).DataFrame(cols)
 
 
@@ -639,15 +634,18 @@ def test_row_format_on_the_first_date_stays_on_its_row(tmp_path):
             pd.DataFrame, "__arrow_c_stream__", side_effect=ImportError("no pyarrow"), create=True
         ):
             write_worksheet(data, str(path), row_formats={1: red})
-        assert _cell_fills(path, ["A1", "A2", "A3", "A4"]) == [NO_FILL, "FFFF0000", NO_FILL, NO_FILL]
+        assert _cell_fills(path, ["A1", "A2", "A3", "A4"]) == [
+            NO_FILL,
+            "FFFF0000",
+            NO_FILL,
+            NO_FILL,
+        ]
 
 
 def test_row_format_reaches_numbers_after_dates_cells_merges_and_links(tmp_path):
     red = Format().set_background_color("#FF0000")
     path = tmp_path / "a.xlsx"
-    write_worksheet(
-        [{"m": datetime.date(2024, 1, 1)}, {"m": 5}], str(path), row_formats={2: red}
-    )
+    write_worksheet([{"m": datetime.date(2024, 1, 1)}, {"m": 5}], str(path), row_formats={2: red})
     assert _cell_fills(path, ["A3"]) == ["FFFF0000"]
 
     path = tmp_path / "b.xlsx"
@@ -656,13 +654,18 @@ def test_row_format_reaches_numbers_after_dates_cells_merges_and_links(tmp_path)
         str(path),
         header_row=2,
         row_formats={0: red, 1: red},
-        cells={"C1": datetime.date(2024, 1, 1), "D1": {"value": "x", "format": Format().set_bold()}},
+        cells={
+            "C1": datetime.date(2024, 1, 1),
+            "D1": {"value": "x", "format": Format().set_bold()},
+        },
         merge_ranges=[(1, 0, 1, 1, "Banner", Format().set_bold())],
     )
     assert _cell_fills(path, ["C1", "D1", "A2"]) == ["FFFF0000"] * 3
 
     path = tmp_path / "c.xlsx"
-    write_worksheet([{"u": "https://example.org"}], str(path), url_columns=["u"], row_formats={1: red})
+    write_worksheet(
+        [{"u": "https://example.org"}], str(path), url_columns=["u"], row_formats={1: red}
+    )
     assert _cell_fills(path, ["A2"]) == ["FFFF0000"]
 
 
@@ -690,14 +693,19 @@ def test_links_keep_their_style_on_band_rows_and_text_stays_plain(tmp_path, arro
         return pd.DataFrame(rows) if arrow else rows
 
     path = tmp_path / "l.xlsx"
-    write_worksheet(data([{"u": "https://a.org"}] * 3), str(path), url_columns=["u"], banded_rows=BAND)
+    write_worksheet(
+        data([{"u": "https://a.org"}] * 3), str(path), url_columns=["u"], banded_rows=BAND
+    )
     ws = openpyxl.load_workbook(path).active
     assert [ws[f"A{i}"].font.u for i in (2, 3, 4)] == ["single"] * 3
     assert ws["A3"].fill.fgColor.rgb == BAND_ARGB
 
     path = tmp_path / "t.xlsx"
     write_worksheet(
-        data([{"u": "not a url"}, {"u": "x"}]), str(path), url_columns=["u"], row_formats={1: Format().set_bold()}
+        data([{"u": "not a url"}, {"u": "x"}]),
+        str(path),
+        url_columns=["u"],
+        row_formats={1: Format().set_bold()},
     )
     ws = openpyxl.load_workbook(path).active
     assert ws["A2"].font.u is None and ws["A2"].font.b
@@ -710,13 +718,19 @@ def test_formula_columns_are_banded(tmp_path, arrow):
     rows = [{"a": 1}, {"a": 2}]
     path = tmp_path / "f.xlsx"
     write_worksheet(
-        pd.DataFrame(rows) if arrow else rows, str(path), banded_rows=BAND, formula_columns={"t": "=A{row}*2"}
+        pd.DataFrame(rows) if arrow else rows,
+        str(path),
+        banded_rows=BAND,
+        formula_columns={"t": "=A{row}*2"},
     )
     ws = openpyxl.load_workbook(path).active
     assert ws["B3"].fill.fgColor.rgb == BAND_ARGB
 
 
-@pytest.mark.parametrize("kwargs", [{"header_format": Format().set_italic()}, {"float_format": "0.00"}, {"banded_rows": BAND}, {}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"header_format": Format().set_italic()}, {"float_format": "0.00"}, {"banded_rows": BAND}, {}],
+)
 def test_index_columns_stay_bold(tmp_path, kwargs):
     import pandas as pd
     import polars as pl
@@ -740,7 +754,12 @@ def test_an_index_date_column_keeps_bold_and_date_on_totals(tmp_path, arrow):
 
     rows = [{"d": datetime.datetime(2024, 1, 1)}, {"d": datetime.datetime(2024, 1, 5)}]
     path = tmp_path / "t.xlsx"
-    write_worksheet(pd.DataFrame(rows) if arrow else rows, str(path), index_columns=["d"], totals_row={"d": "max"})
+    write_worksheet(
+        pd.DataFrame(rows) if arrow else rows,
+        str(path),
+        index_columns=["d"],
+        totals_row={"d": "max"},
+    )
     ws = openpyxl.load_workbook(path).active
     assert ws["A4"].number_format == ws["A2"].number_format and ws["A4"].font.b
     assert ws["A2"].is_date and ws["A2"].font.b

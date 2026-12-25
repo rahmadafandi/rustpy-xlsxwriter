@@ -25,7 +25,7 @@ Record = Dict[str, Any]
 """A single row of data represented as ``{column_name: value}``."""
 
 Records = Union[List[Record], Iterable[Record]]
-"""A list (or any iterable, including generators) of :data:`Record` dicts."""
+"""A list (or any iterable, including generators) of `Record` dicts."""
 
 DataFrame = Any
 """A *pandas* or *polars* ``DataFrame`` – kept as ``Any`` to avoid a hard dependency."""
@@ -33,69 +33,69 @@ DataFrame = Any
 import os as _os
 
 FileTarget = Union[str, _os.PathLike, BinaryIO]
-"""A file path (``str`` / :class:`os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
+"""A file path (``str`` / `os.PathLike`) or a writable binary buffer (e.g. ``io.BytesIO``)."""
 
 FreezePanesConfig = Dict[str, Dict[str, int]]
 """Freeze-pane configuration.
 
-Example::
+Example:
 
+    ```python
     {
         "general":  {"row": 1, "col": 0},   # applies to every sheet
         "Sheet1":   {"row": 1, "col": 2},   # override for Sheet1
     }
+    ```
 """
 
 ColumnWidths = Union[Dict[str, float], List[float]]
 """Per-column width — a dict keyed by header name or a positional list of widths."""
 
 ColumnFormats = Union[Dict[str, "Format"], List[Optional["Format"]]]
-"""Per-column formats — a dict keyed by header name or a positional list of :class:`Format` (``None`` skips a column)."""
+"""Per-column formats — a dict keyed by header name or a positional list of [`Format`][rustpy_xlsxwriter.Format] (``None`` skips a column)."""
 
 MergeRange = Union[
     Tuple[int, int, int, int, Any],
     Tuple[int, int, int, int, Any, Optional["Format"]],
 ]
 """One merged cell range: ``(first_row, first_col, last_row, last_col, value)``,
-optionally followed by a :class:`Format`."""
+optionally followed by a [`Format`][rustpy_xlsxwriter.Format]."""
 
 # The dict-shaped options have their keys spelled out in ``_types``, so a
 # checker catches a misspelled one instead of leaving it to ``save()``.
-from ._types import (
-    Chart as Chart,
-    ChartErrorBars as ChartErrorBars,
-    ChartSeries as ChartSeries,
-    ChartTrendline as ChartTrendline,
-    Charts as Charts,
-    Chartsheet as Chartsheet,
-    ConditionalFormats as ConditionalFormats,
-    ConditionalRule as ConditionalRule,
-    DataValidation as DataValidation,
-    DataValidations as DataValidations,
-    DocProperties as DocProperties,
-    Image as Image,
-    Images as Images,
-    Textbox as Textbox,
-    Textboxes as Textboxes,
-    Button as Button,
-    Buttons as Buttons,
-    Margins as Margins,
-    Note as Note,
-    Notes as Notes,
-    CellSpec as CellSpec,
-    Cells as Cells,
-    Outline as Outline,
-    OutlineColumnGroup as OutlineColumnGroup,
-    OutlineRowGroup as OutlineRowGroup,
-    PageSetup as PageSetup,
-    Protection as Protection,
-    SheetView as SheetView,
-    Sparkline as Sparkline,
-    Sparklines as Sparklines,
-    FilterRule as FilterRule,
-    FilterSpec as FilterSpec,
-    TableOptions as TableOptions,
-)
+from ._types import Button as Button
+from ._types import Buttons as Buttons
+from ._types import Cells as Cells
+from ._types import CellSpec as CellSpec
+from ._types import Chart as Chart
+from ._types import ChartErrorBars as ChartErrorBars
+from ._types import Charts as Charts
+from ._types import ChartSeries as ChartSeries
+from ._types import Chartsheet as Chartsheet
+from ._types import ChartTrendline as ChartTrendline
+from ._types import ConditionalFormats as ConditionalFormats
+from ._types import ConditionalRule as ConditionalRule
+from ._types import DataValidation as DataValidation
+from ._types import DataValidations as DataValidations
+from ._types import DocProperties as DocProperties
+from ._types import FilterRule as FilterRule
+from ._types import FilterSpec as FilterSpec
+from ._types import Image as Image
+from ._types import Images as Images
+from ._types import Margins as Margins
+from ._types import Note as Note
+from ._types import Notes as Notes
+from ._types import Outline as Outline
+from ._types import OutlineColumnGroup as OutlineColumnGroup
+from ._types import OutlineRowGroup as OutlineRowGroup
+from ._types import PageSetup as PageSetup
+from ._types import Protection as Protection
+from ._types import SheetView as SheetView
+from ._types import Sparkline as Sparkline
+from ._types import Sparklines as Sparklines
+from ._types import TableOptions as TableOptions
+from ._types import Textbox as Textbox
+from ._types import Textboxes as Textboxes
 
 IgnoreErrors = Union[List[str], Dict[str, str]]
 """Error indicators to suppress, by column."""
@@ -104,13 +104,13 @@ UrlColumns = Union[List[str], Dict[str, str]]
 """Link columns — a list of column names, or ``{url column: display-text column}``."""
 
 SheetData = Union[Records, DataFrame]
-"""Data accepted per sheet – either :data:`Records` or a :data:`DataFrame`."""
+"""Data accepted per sheet – either `Records` or a `DataFrame`."""
 
 SheetMap = Dict[str, SheetData]
 """(Legacy alias) Maps a sheet name to its data."""
 
 SheetEntry = Tuple[str, SheetData]
-"""A ``(sheet_name, data)`` pair as accepted by :func:`write_worksheets`."""
+"""A ``(sheet_name, data)`` pair as accepted by [`write_worksheets`][rustpy_xlsxwriter.write_worksheets]."""
 
 # ---------------------------------------------------------------------------
 # Cell format
@@ -119,9 +119,11 @@ SheetEntry = Tuple[str, SheetData]
 class Format:
     """A reusable cell format (font, fill, border, alignment, number format).
 
-    Setters are chainable — each returns ``self``::
+    Setters are chainable — each returns ``self``:
 
+        ```python
         Format().set_bold().set_font_color("#FF0000").set_num_format("0.00%")
+        ```
 
     Colors accept ``"#RRGGBB"`` / ``"RRGGBB"`` hex or a color name
     (e.g. ``"red"``). Enum-valued setters accept lowercase string names.
@@ -177,9 +179,11 @@ class Format:
     def set_hyperlink(self) -> Format: ...
 
 class RichText:
-    """Text with more than one style in one cell, such as a bold label::
+    """Text with more than one style in one cell, such as a bold label:
 
+        ```python
         RichText(("Total: ", Format().set_bold()), "5 items")
+        ```
 
     Each segment is plain text or a ``(text, Format)`` pair, and none may be
     empty. Use it as a value in records, an object column or ``cells``. The
@@ -454,10 +458,12 @@ def write_worksheet(
             unknown target column warns and is skipped. A note column no
             record and no DataFrame column holds raises ``ValueError``.
         cells: Single cells outside the data, keyed by A1 reference, for a
-            title above the header or a line below the data::
+            title above the header or a line below the data:
 
+                ```python
                 cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                        "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+                ```
 
             A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
@@ -479,10 +485,12 @@ def write_worksheet(
             placed or sized past Excel's last row or column raises
             ``ValueError``.
         textboxes: Textboxes floating above the grid, as a list of dicts,
-            placed by 0-based ``row`` and ``col`` like images::
+            placed by 0-based ``row`` and ``col`` like images:
 
+                ```python
                 textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
                             "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+                ```
 
             Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
@@ -495,10 +503,12 @@ def write_worksheet(
             they warn, having no macro to run.
         sparklines: A one-cell chart per data row, as ``{column: rule}``.
             The column is one you left empty in the records, and ``from`` and
-            ``to`` name the span each row summarises, two different columns::
+            ``to`` name the span each row summarises, two different columns:
 
+                ```python
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"trend": {"from": "q1", "to": "q4"}}
+                ```
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
             ``color``, ``style`` (a ``color`` wins over the style's line
@@ -511,10 +521,12 @@ def write_worksheet(
             ``formula_columns`` uses, in both row loops, which is far more than
             the feature is worth. An unknown column warns and is skipped.
         charts: Charts anchored to a cell, as a list of dicts. Each needs a
-            ``type`` and a ``series``::
+            ``type`` and a ``series``:
 
+                ```python
                 charts=[{"type": "column", "series": ["q1", "q2"],
                          "categories": "region", "title": "Quarterly"}]
+                ```
 
             ``series`` is a list of column names, or of dicts with ``values``
             and an optional ``name`` — left out, the series name links to that
@@ -523,11 +535,13 @@ def write_worksheet(
 
             A series dict also takes ``color``, ``point_colors`` (one colour per
             point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
-            and ``secondary_axis``::
+            and ``secondary_axis``:
 
+                ```python
                 {"values": "sales", "color": "#1F4E78",
                  "trendline": {"type": "polynomial", "order": 2, "equation": True},
                  "error_bars": {"type": "percent", "value": 5}}
+                ```
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
@@ -679,10 +693,10 @@ def write_worksheets(
         index_columns: Column names that should be rendered **bold**.
         autofit: Automatically adjust column widths (default ``False``).
         column_width: Uniform width per sheet — dict keyed by sheet name (``"general"`` applies to all).
-        column_widths: Per-column width per sheet — dict keyed by sheet name mapping to :data:`ColumnWidths`.
+        column_widths: Per-column width per sheet — dict keyed by sheet name mapping to `ColumnWidths`.
         dedupe_strings: Per-sheet shared-string deduplication — dict keyed by
             sheet name (``"general"`` applies to all). See
-            :func:`write_worksheet` for the trade-off.
+            [`write_worksheet`][rustpy_xlsxwriter.write_worksheet] for the trade-off.
         header_row: Per-sheet header row index — dict keyed by sheet name.
         merge_ranges: Per-sheet merged cells — dict keyed by sheet name.
         row_heights: Per-sheet row heights — dict keyed by sheet name.
@@ -836,10 +850,12 @@ def write_worksheets(
             record and no DataFrame column holds raises ``ValueError``.
         cells: Per sheet, keyed by sheet name (``"general"`` for all). Each
             value is that sheet's single cells outside the data, keyed by A1
-            reference, for a title above the header or a line below the data::
+            reference, for a title above the header or a line below the data:
 
+                ```python
                 cells={"Sales": {"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                                  "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}}
+                ```
 
             A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
             read as a formula, so a formula goes under ``formula``. The dict form
@@ -863,10 +879,12 @@ def write_worksheets(
             ``ValueError``.
         textboxes: Per sheet, keyed by sheet name (``"general"`` for all).
             Each value is that sheet's textboxes floating above the grid, as a
-            list of dicts, placed by 0-based ``row`` and ``col`` like images::
+            list of dicts, placed by 0-based ``row`` and ``col`` like images:
 
+                ```python
                 textboxes={"Sales": [{"text": "Figures are provisional", "row": 1, "col": 6,
                                       "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]}
+                ```
 
             Also takes ``width`` and ``height`` (pixels, at least 5), ``font_color``,
             ``font_size`` (1 to 4000 points), ``italic``, ``align`` (``left``, ``center``,
@@ -882,10 +900,12 @@ def write_worksheets(
             Each value is that sheet's one-cell charts per data row, as
             ``{column: rule}``. The column is one you left empty in the
             records, and ``from`` and ``to`` name the span each row
-            summarises, two different columns::
+            summarises, two different columns:
 
+                ```python
                 rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                 sparklines={"Sales": {"trend": {"from": "q1", "to": "q4"}}}
+                ```
 
             Also takes ``type`` (``line``, ``column``, ``win_lose``),
             ``color``, ``style`` (a ``color`` wins over the style's line
@@ -899,10 +919,12 @@ def write_worksheets(
             the feature is worth. An unknown column warns and is skipped.
         charts: Per sheet, keyed by sheet name (``"general"`` for all). Each
             value is that sheet's charts anchored to a cell, as a list of
-            dicts. Each chart needs a ``type`` and a ``series``::
+            dicts. Each chart needs a ``type`` and a ``series``:
 
+                ```python
                 charts={"Sales": [{"type": "column", "series": ["q1", "q2"],
                                    "categories": "region", "title": "Quarterly"}]}
+                ```
 
             ``series`` is a list of column names, or of dicts with ``values``
             and an optional ``name`` — left out, the series name links to that
@@ -911,11 +933,13 @@ def write_worksheets(
 
             A series dict also takes ``color``, ``point_colors`` (one colour per
             point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
-            and ``secondary_axis``::
+            and ``secondary_axis``:
 
+                ```python
                 {"values": "sales", "color": "#1F4E78",
                  "trendline": {"type": "polynomial", "order": 2, "equation": True},
                  "error_bars": {"type": "percent", "value": 5}}
+                ```
 
             Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
             ``polynomial`` (``order``), ``moving_average`` (``period``), with
@@ -942,7 +966,7 @@ def write_worksheets(
             so there is nothing to default them to.
         columns: Per-sheet column selection — dict keyed by sheet name (or
             ``"general"`` for every sheet) of column-name lists. Each works as
-            ``columns`` does in :func:`write_worksheet`.
+            ``columns`` does in [`write_worksheet`][rustpy_xlsxwriter.write_worksheet].
         compression_level: Zip deflate level, 1 to 9, default 6. Saving
             compresses every sheet's XML and that is most of the write, so
             this is the one knob that moves it: on four sheets of 200k rows,
@@ -984,10 +1008,12 @@ def write_worksheets(
             ``height`` (the chart fills its tab), plus
             ``source``, the data sheet it reads, and an optional
             ``position``, its 0-based place among all the sheets (left out,
-            it goes after them)::
+            it goes after them):
 
+                ```python
                 chartsheets={"Overview": {"source": "Sales", "position": 0,
                                           "type": "column", "series": ["q1"]}}
+                ```
 
             A column the source lacks raises ``ValueError``: a chartsheet
             without its chart would be an empty tab.

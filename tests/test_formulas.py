@@ -60,9 +60,7 @@ def test_multiple_columns_keep_their_order(tmp_path):
 
 def test_first_placeholder(tmp_path):
     path = tmp_path / "first.xlsx"
-    write_worksheet(
-        _rows(3), str(path), formula_columns={"cum": "=SUM(B${first}:B{row})"}
-    )
+    write_worksheet(_rows(3), str(path), formula_columns={"cum": "=SUM(B${first}:B{row})"})
     ws = _sheet(path)
     assert ws["C2"].value == "=SUM(B$2:B2)"
     assert ws["C4"].value == "=SUM(B$2:B4)"
@@ -72,23 +70,20 @@ def test_last_placeholder_raises_with_a_useful_message(tmp_path):
     """It cannot be resolved while rows are still streaming."""
     with pytest.raises(ValueError, match=r"\{last\}.*still streaming"):
         write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"),
+            _rows(),
+            str(tmp_path / "bad.xlsx"),
             formula_columns={"share": "=B{row}/SUM(B{first}:B{last})"},
         )
 
 
 def test_empty_formula_raises(tmp_path):
     with pytest.raises(ValueError, match="is empty"):
-        write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"), formula_columns={"x": "  "}
-        )
+        write_worksheet(_rows(), str(tmp_path / "bad.xlsx"), formula_columns={"x": "  "})
 
 
 def test_non_string_formula_raises(tmp_path):
     with pytest.raises(ValueError, match="must be a formula string"):
-        write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"), formula_columns={"x": 42}
-        )
+        write_worksheet(_rows(), str(tmp_path / "bad.xlsx"), formula_columns={"x": 42})
 
 
 def test_formula_columns_shift_with_header_row(tmp_path):
@@ -165,7 +160,7 @@ def test_future_functions_get_the_xlfn_prefix(tmp_path, formula, expected_prefix
         pytest.param("=XLOOKUP(A{row},A:A,B:B)", "_xlfn.XLOOKUP", id="xlookup"),
         pytest.param("=UNIQUE(A$2:A$4)", "_xlfn.UNIQUE", id="unique"),
         pytest.param("=SORT(A$2:A$4)", "_xlfn._xlws.SORT", id="sort-needs-xlws"),
-        pytest.param('=FILTER(A$2:A$4,B$2:B$4>2)', "_xlfn._xlws.FILTER", id="filter"),
+        pytest.param("=FILTER(A$2:A$4,B$2:B$4>2)", "_xlfn._xlws.FILTER", id="filter"),
     ],
 )
 def test_dynamic_array_functions(tmp_path, formula, expected_prefix):
@@ -244,9 +239,7 @@ def test_totals_formula_and_aggregate_mix(tmp_path):
 def test_a_typo_still_raises_rather_than_becoming_a_label(tmp_path):
     """Only a leading '=' opts into raw-formula mode."""
     with pytest.raises(ValueError, match="unknown aggregate 'summ'"):
-        write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"), totals_row={"qty": "summ"}
-        )
+        write_worksheet(_rows(), str(tmp_path / "bad.xlsx"), totals_row={"qty": "summ"})
 
 
 # --- all four data paths --------------------------------------------------
@@ -280,9 +273,7 @@ def test_dataframe_fallback_path(tmp_path):
 def test_generator_input(tmp_path):
     """Streaming input is the reason {last} is unavailable — check it works."""
     path = tmp_path / "gen.xlsx"
-    write_worksheet(
-        (r for r in _rows(4)), str(path), formula_columns={"total": "=A{row}*B{row}"}
-    )
+    write_worksheet((r for r in _rows(4)), str(path), formula_columns={"total": "=A{row}*B{row}"})
     ws = _sheet(path)
     assert ws["C5"].value == "=A5*B5"
 
@@ -346,9 +337,7 @@ def test_csv_warns_that_formula_columns_are_dropped(tmp_path):
 )
 def test_malformed_formulas_are_rejected(tmp_path, formula, problem):
     with pytest.raises(ValueError, match=problem):
-        write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"), formula_columns={"f": formula}
-        )
+        write_worksheet(_rows(), str(tmp_path / "bad.xlsx"), formula_columns={"f": formula})
 
 
 @pytest.mark.parametrize(
@@ -365,9 +354,7 @@ def test_malformed_formulas_are_rejected(tmp_path, formula, problem):
 )
 def test_valid_formulas_are_not_rejected(tmp_path, formula):
     """False positives are the failure mode that matters here."""
-    write_worksheet(
-        _rows(), str(tmp_path / "ok.xlsx"), formula_columns={"f": formula}
-    )
+    write_worksheet(_rows(), str(tmp_path / "ok.xlsx"), formula_columns={"f": formula})
 
 
 def test_totals_formula_is_validated_too(tmp_path):
@@ -381,9 +368,7 @@ def test_totals_formula_is_validated_too(tmp_path):
 
 def test_error_message_names_the_column_and_shows_the_formula(tmp_path):
     with pytest.raises(ValueError) as excinfo:
-        write_worksheet(
-            _rows(), str(tmp_path / "bad.xlsx"), formula_columns={"margin": "=A2/("}
-        )
+        write_worksheet(_rows(), str(tmp_path / "bad.xlsx"), formula_columns={"margin": "=A2/("})
     message = str(excinfo.value)
     assert "formula_columns['margin']" in message
     assert "=A2/(" in message

@@ -1,39 +1,30 @@
-from importlib.metadata import metadata, version
+from importlib.metadata import version
 
-from rustpy_xlsxwriter import (
-    get_authors,
-    get_description,
-    get_homepage,
-    get_license,
-    get_name,
-    get_repository,
-    get_version,
-)
+import pytest
+
+import rustpy_xlsxwriter
+from rustpy_xlsxwriter import get_version
 
 
 def test_version():
-    assert get_version() == version("rustpy-xlsxwriter")
+    assert get_version() == rustpy_xlsxwriter.__version__ == version("rustpy-xlsxwriter")
 
 
-def test_name():
-    assert get_name() == "rustpy-xlsxwriter"
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("get_name", "rustpy-xlsxwriter"),
+        ("get_authors", "Rahmad Afandi <rahmadafandiii@gmail.com>"),
+        ("get_repository", "https://github.com/rahmadafandi/rustpy-xlsxwriter"),
+        ("get_homepage", "https://github.com/rahmadafandi/rustpy-xlsxwriter"),
+        ("get_license", "MIT"),
+    ],
+)
+def test_deprecated_getters_still_answer(name, expected):
+    with pytest.warns(DeprecationWarning, match=rf"{name}\(\) is deprecated"):
+        assert getattr(rustpy_xlsxwriter, name)() == expected
 
 
-def test_authors():
-    assert get_authors() == "Rahmad Afandi <rahmadafandiii@gmail.com>"
-
-
-def test_description():
-    assert get_description() == metadata("rustpy-xlsxwriter")["Summary"]
-
-
-def test_repository():
-    assert get_repository() == "https://github.com/rahmadafandi/rustpy-xlsxwriter"
-
-
-def test_homepage():
-    assert get_homepage() == "https://github.com/rahmadafandi/rustpy-xlsxwriter"
-
-
-def test_license():
-    assert get_license() == "MIT"
+def test_get_description_warns():
+    with pytest.warns(DeprecationWarning):
+        assert rustpy_xlsxwriter.get_description()

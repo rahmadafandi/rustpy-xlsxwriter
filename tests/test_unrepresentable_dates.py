@@ -21,10 +21,9 @@ import datetime as dt
 import io
 
 import pytest
+from conftest import Positional, StubSeries
 
 from rustpy_xlsxwriter import write_csv, write_worksheet
-
-from conftest import Positional, StubSeries
 
 pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
@@ -100,7 +99,9 @@ def test_arrow_far_date_left_out_by_columns():
 
 
 def test_records_far_timestamp_raises_naming_record_and_key():
-    with pytest.raises(ValueError, match=rf"record 0, key 'born': 10500-03-04T05:06:07 {ISO_RANGE}"):
+    with pytest.raises(
+        ValueError, match=rf"record 0, key 'born': 10500-03-04T05:06:07 {ISO_RANGE}"
+    ):
         write_csv([{"id": 1, "born": _far_timestamp()}], io.BytesIO())
 
 
@@ -126,7 +127,9 @@ def test_polars_to_list_cannot_produce_a_far_year():
     """The polars non-Arrow path goes through `to_list`, which refuses such
     a date itself, so it cannot reach the writer silently."""
     far = pl.Series("far", [10_500 * 366], dtype=pl.Int32).cast(pl.Date)
-    with pytest.raises(ValueError, match="out of range"):
+    # The message is CPython's: "year 12491 is out of range" before 3.14,
+    # "year must be in 1..9999, not 12491" from 3.14.
+    with pytest.raises(ValueError, match=r"out of range|must be in 1\.\.9999"):
         far.to_list()
 
 
@@ -161,6 +164,7 @@ CALENDAR = (
 
 
 _Series = StubSeries
+
 
 class _Dtype:
     def __init__(self, kind):
@@ -280,7 +284,11 @@ def test_csv_fallback_matches_arrow_where_utc_leaves_the_datetime_range(box, hou
     """A built-in datetime raised a bare OverflowError in `astimezone`. Year 0
     in UTC is written, as Arrow writes it; year 10000 is refused, as there."""
     tz = dt.timezone(dt.timedelta(hours=hours))
-    edge = dt.datetime(year, 12, 31, 23, tzinfo=tz) if year == 9999 else dt.datetime(1, 1, 1, 1, tzinfo=tz)
+    edge = (
+        dt.datetime(year, 12, 31, 23, tzinfo=tz)
+        if year == 9999
+        else dt.datetime(1, 1, 1, 1, tzinfo=tz)
+    )
     column = pd.Series([box(edge), box(dt.datetime(2020, 1, 1, tzinfo=tz))], dtype=object)
     arrow, fallback = pd.DataFrame({"x": column}), pd.DataFrame({"x": column, "m": [1, "a"]})
     if year == 9999:
@@ -449,8 +457,14 @@ def _csv_fallback(df):
     "vals",
     [
         [dt.date(2020, 1, 1), dt.datetime(2020, 1, 1, 5, 30)],
-        [dt.datetime(2020, 1, 1, 1), dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7)))],
-        [dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))), dt.datetime(2020, 1, 1, 1)],
+        [
+            dt.datetime(2020, 1, 1, 1),
+            dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+        ],
+        [
+            dt.datetime(2020, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))),
+            dt.datetime(2020, 1, 1, 1),
+        ],
         [dt.time(1, 2, tzinfo=dt.timezone(dt.timedelta(hours=7))), dt.time(3, 4)],
     ],
 )

@@ -1,163 +1,181 @@
 # Formulas and links
 
-## Formulas
+```python
+from rustpy_xlsxwriter import FastExcel, Format
 
-Append computed columns. `{row}` becomes that row's sheet row, `{first}` the
-first data row:
+rows = [
+    {"item": "Laptop", "qty": 2, "price": 1200.0, "link": "https://example.com/laptop"},
+    {"item": "Mouse", "qty": 10, "price": 25.5, "link": "https://example.com/mouse"},
+    {"item": "Monitor", "qty": 3, "price": 310.0, "link": "https://example.com/monitor"},
+]
+
+(
+    FastExcel("orders.xlsx")
+    .sheet(
+        "Orders",
+        rows,
+        formula_columns={"total": "=B{row}*C{row}"},
+        totals_row={"qty": "sum", "total": "sum"},
+        totals_label="Total",
+        url_columns=["link"],
+    )
+    .save()
+)
+```
+
+A computed `total` column, a totals row under the data, and clickable links.
+None of it needs a cell range written by hand.
+
+## Formula columns
+
+`formula_columns` appends computed columns after the data. In the formula,
+`{row}` becomes that row's sheet row and `{first}` the first data row:
 
 ```python
 (
-    FastExcel("report.xlsx")
+    FastExcel("running.xlsx")
     .sheet(
-        "Sales",
+        "Orders",
         rows,
         formula_columns={
-            "total":   "=A{row}*B{row}",
-            "running": "=SUM(B${first}:B{row})",
+            "total": "=B{row}*C{row}",
+            "running": "=SUM(E${first}:E{row})",
         },
     )
     .save()
 )
 ```
 
-The text goes to Excel unchanged, so **anything Excel accepts works** — nested
+The text goes to Excel unchanged, so anything Excel accepts works: nested
 calls, `SUMIFS`, `INDEX`/`MATCH`, cross-sheet references. Modern functions are
-handled for you: the 131 "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
-`STDEV.P`, …) get their required `_xlfn.` prefix, and the 30 dynamic-array ones
-(`XLOOKUP`, `UNIQUE`, `SORT`, `FILTER`, …) additionally get array-formula markup
-and the `xl/metadata.xml` part. Writing those by hand is the usual way to end up
-with a file Excel refuses to open.
+handled for you: the "future" functions (`IFS`, `TEXTJOIN`, `MAXIFS`,
+`STDEV.P`, ...) get their required `_xlfn.` prefix, and the dynamic-array ones
+(`XLOOKUP`, `UNIQUE`, `SORT`, `FILTER`, ...) get array-formula markup too.
 
-`totals_row` values may also be raw formulas — a value starting with `=`, with
-`{col}` the column letter and `{first}`/`{last}` the data range:
+!!! warning "No `{last}` in formula columns"
 
-```python
-totals_row={"qty": "sum", "price": "=ROUND(AVERAGE({col}{first}:{col}{last}),2)"}
-```
+    Formula cells are written while rows are still streaming, so the final row
+    is unknown and `{last}` raises. Use [`totals_row`](#totals-row) for
+    whole-column formulas.
 
-Three things to know:
+!!! warning "A formula column needs its own header"
 
-**Structure is validated, names are not.** Unbalanced parentheses or quotes and
-an empty formula raise at write time, naming the column and echoing the
-formula. Function names are not checked: `LAMBDA` and `LET` bind their own,
-workbooks carry user-defined functions, and Excel keeps adding to the list, so a
-whitelist would reject valid formulas. `=NOTAFUNC(A1)` therefore reaches the
-file and shows `#NAME?` in that cell.
+    Naming it after a data column raises `ValueError`: with two columns under
+    one header, `column_formats`, `column_widths` and every other option keyed
+    by name would match both.
 
-For context, a malformed formula never corrupts the file — every case tested
-opens fine and shows an error value in the one cell. Validation just moves the
-discovery from "when someone opens the report" to "when the export runs", which
-is why it stops at the checks that cannot produce a false positive.
+??? note "What is validated"
 
-**There is no `{last}` in `formula_columns`.** Those cells are written while
-rows are still streaming, so the final row is unknown; the placeholder raises
-with that explanation. Use `totals_row` for whole-column formulas.
+    Unbalanced parentheses or quotes and an empty formula raise at write time,
+    naming the column and echoing the formula. Function names are not
+    checked: `LAMBDA` and `LET` bind their own, workbooks carry user-defined
+    functions, and Excel keeps adding to the list, so a whitelist would reject
+    valid formulas. `=NOTAFUNC(A1)` therefore reaches the file and shows
+    `#NAME?` in that cell.
 
-**A formula column needs a header of its own.** Naming it after a data column
-raises `ValueError`: with two columns under one header, `column_formats`,
-`column_widths` and every other option keyed by name would match both.
+    A malformed formula never corrupts the file: it opens and shows an error
+    value in the one cell. Validation moves the discovery from "when someone
+    opens the report" to "when the export runs".
 
-## Defined names
+## Totals row
 
-```python
-write_worksheet(
-    rows,
-    "out.xlsx",
-    sheet_name="Data",
-    defined_names={
-        "Rates": "=Data!$B$2:$B$101",
-        "Data!Cutoff": "=Data!$E$1",
-    },
-    formula_columns={"total": "=SUM(Rates)"},
-)
-```
-
-A name stands in for a range or a formula anywhere a formula can use one, so
-`=SUM(Rates)` reads as what it means. A plain key is visible from every sheet;
-`"Sheet!name"` scopes it to that sheet. A name Excel would refuse, such as one
-starting with a digit or holding a space, raises `ValueError` before the file
-is written.
-
-## Totals Row
-
-Aggregate formulas in a row below the data. The ranges are derived from the
-rows actually written:
+Aggregate formulas in a row below the data. The ranges come from the rows
+actually written:
 
 ```python
 (
-    FastExcel("report.xlsx")
+    FastExcel("totals.xlsx")
     .sheet(
-        "Sales",
+        "Orders",
         rows,
-        totals_row={"amount": "sum", "qty": "sum"},
+        totals_row={"qty": "sum", "price": "average"},
         totals_label="Total",
         totals_format=Format().set_bold().set_border_top("thin"),
     )
     .save()
 )
-# amount column gets  =SUM(C2:C101)
+# the qty column gets =SUM(B2:B4)
 ```
 
-Aggregates: `sum`, `average` (`avg`/`mean`), `count`, `min`, `max`, `product`,
-`stdev`. An unknown one raises rather than writing a broken formula. The row is
-skipped entirely when there are no data rows, since the range would be empty,
-and `autofilter` deliberately stops above it so sorting never drags the total
-into the data.
+- Aggregates: `sum`, `average` (`avg`/`mean`), `count`, `min`, `max`,
+  `product`, `stdev`. An unknown one raises rather than writing a broken
+  formula.
+- A value starting with `=` is a raw formula, with `{col}` the column letter
+  and `{first}`/`{last}` the data range:
+  `{"price": "=ROUND(AVERAGE({col}{first}:{col}{last}),2)"}`.
+- `totals_format` styles the row. `row_formats` cannot reach it, since its
+  index depends on how much data there was.
+- The row is skipped when there are no data rows, since the range would be
+  empty.
+- Inside an [Excel table](tables.md#totals-row) the row becomes the table's
+  own totals row, written as `SUBTOTAL`.
 
-`totals_format` exists because the totals row index depends on how much data
-there was, so `row_formats` cannot reach it.
+!!! warning "The formulas carry no computed result"
 
-> **The formulas carry no computed result.** This library does not evaluate
-> them; Excel and LibreOffice do, on open. Readers that trust the cached value —
-> `pandas.read_excel`, `openpyxl` with `data_only=True` — get `None`, not a
-> number. That is deliberate: the cached result is written empty rather than
-> left at the underlying crate's default of `0`, which would look like a real
-> total of zero. Use the totals row for files people will open, not for a
-> machine-readable handoff.
+    This library does not evaluate formulas; Excel and LibreOffice do, on
+    open. Readers that trust the cached value, such as `pandas.read_excel` or
+    `openpyxl` with `data_only=True`, get `None`, not a number. Use the totals
+    row for files people open, not for a machine-readable handoff.
+
+## Defined names
+
+```python
+from rustpy_xlsxwriter import write_worksheet
+
+write_worksheet(
+    rows,
+    "names.xlsx",
+    sheet_name="Data",
+    defined_names={
+        "Prices": "=Data!$C$2:$C$4",
+        "Data!Cutoff": "=Data!$F$1",
+    },
+    formula_columns={"share": "=C{row}/SUM(Prices)"},
+)
+```
+
+A name stands in for a range or a formula anywhere a formula can use one, so
+`=SUM(Prices)` reads as what it means. A plain key is visible from every
+sheet; `"Sheet!name"` scopes it to that sheet. A name Excel would refuse, such
+as one starting with a digit or holding a space, raises `ValueError` before
+the file is written. Defined names are workbook-wide, so with the builder they
+go to the `FastExcel(...)` constructor.
 
 ## Hyperlinks
 
 Name the columns that hold links; the cell text stays the URL:
 
 ```python
-FastExcel("report.xlsx").sheet("Docs", rows, url_columns=["homepage"]).save()
+FastExcel("links.xlsx").sheet("Docs", rows, url_columns=["link"]).save()
 ```
 
-Accepts what Excel accepts — `http(s)://`, `mailto:`, and `internal:Sheet2!A1`
-to jump to another sheet. Anything Excel would reject (ordinary text, a blank,
-or a URL past its 2083-character limit) is written as plain text instead, so one
-stray value in a column of thousands never aborts the export. Links keep their
-banding and column format.
-
-**Ordering is enforced, not assumed.** Sheets are written row by row and a row
-that has been flushed cannot be revisited — `rust_xlsxwriter` would drop a late
-`merge_range` with only a message on stderr. So a merge range that reaches
-`header_row` or below raises `ValueError` telling you what to raise
-`header_row` to, rather than silently losing the banner.
-
-**Banding is applied per cell, not per row.** A cell carrying its own format
-ignores the row's, so shading a row with `set_row_format` leaves holes in
-exactly the columns that have a number format. `banded_rows` instead shades
-each cell, so float, integer, boolean, datetime and explicitly-formatted
-columns all stay banded. That costs roughly 20% write time; leave it off when
-you don't need it.
-
-For `write_worksheets`, every one of these takes a dict keyed by sheet name
-(with a `"general"` fallback key).
-
-## Showing something other than the URL
-
-Pass a mapping instead of a list to link one column and display another:
+To show another column's text instead of the URL, pass a mapping from the
+link column to the display column:
 
 ```python
-write_worksheet(
-    rows,
-    "out.xlsx",
-    url_columns={"url": "product_name"},   # cell reads "Widget", links to the URL
-)
+write_worksheet(rows, "links.xlsx", url_columns={"link": "item"})  # shows "Laptop"
 ```
 
-An unknown display-text column warns and falls back to showing the URL, so a
-typo costs a label rather than the export. Only a text value is a label: a
-missing one (`None`, `NaN`, `pd.NA`) or a number shows the URL, the same for a
-list of dicts and a DataFrame.
+- Links accept what Excel accepts: `http(s)://`, `mailto:`, and
+  `internal:Sheet2!A1` to jump to another sheet.
+- Anything Excel would reject (ordinary text, a blank, or a URL past its
+  2083-character limit) is written as plain text, so one stray value never
+  aborts the export.
+- Links keep their banding and column format.
+
+??? note "Display text edge cases"
+
+    An unknown display column warns and falls back to showing the URL, so a
+    typo costs a label rather than the export. Only a text value is a label:
+    a missing one (`None`, `NaN`, `pd.NA`) or a number shows the URL, the same
+    for a list of dicts and a DataFrame.
+
+For `write_worksheets`, every option on this page except `defined_names` is
+keyed by sheet name; see
+[per-sheet options](../getting-started.md#per-sheet-options).
+
+??? example "Full example: `examples/21_formulas_and_links.py`"
+
+    ```python
+    --8<-- "examples/21_formulas_and_links.py"
+    ```

@@ -98,9 +98,7 @@ def test_multi_sheet_applies_to_every_sheet(tmp_path):
     from rustpy_xlsxwriter import write_worksheets
 
     path = tmp_path / "multi.xlsx"
-    write_worksheets(
-        [("A", ROWS), ("B", ROWS)], str(path), na_rep="NA", inf_value="INF"
-    )
+    write_worksheets([("A", ROWS), ("B", ROWS)], str(path), na_rep="NA", inf_value="INF")
     book = openpyxl.load_workbook(path)
     for name in ("A", "B"):
         assert book[name].cell(2, 1).value == "NA"
@@ -135,9 +133,7 @@ def test_csv_does_not_warn_about_them():
     buf = io.BytesIO()
     with warnings.catch_warnings(record=True) as log:
         warnings.simplefilter("always")
-        FastExcel(buf, output_format="csv").format(na_rep="NA").sheet(
-            "S", ROWS
-        ).save()
+        FastExcel(buf, output_format="csv").format(na_rep="NA").sheet("S", ROWS).save()
     assert not [w for w in log if "Excel-only" in str(w.message)]
 
 

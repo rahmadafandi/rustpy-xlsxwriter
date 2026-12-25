@@ -1,58 +1,23 @@
-"""
-RustPy-XlsxWriter
-==================
+"""Fast Excel and CSV files from Python, written in Rust.
 
-High-performance Excel file generation powered by Rust. ~9x faster than
-Python's xlsxwriter.
+```python
+from rustpy_xlsxwriter import FastExcel
 
-Quick start::
+rows = [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}]
+FastExcel("people.xlsx").sheet("People", rows).save()
+```
 
-    from rustpy_xlsxwriter import FastExcel
-
-    # One-liner
-    FastExcel("output.xlsx").sheet("Sheet1", records).save()
-
-    # Multiple sheets with options
-    (
-        FastExcel("report.xlsx", password="secret")
-        .format(float_format="0.00", index_columns=["Name"], bold_headers=True)
-        .freeze(row=1, col=1)
-        .sheet("Users", user_records)
-        .sheet("Orders", order_records)
-        .save()
-    )
-
-    # Context manager (auto-saves on exit)
-    with FastExcel("output.xlsx") as f:
-        f.sheet("Users", user_records)
-        f.sheet("Orders", order_records)
-
-    # Pandas DataFrame
-    FastExcel("df.xlsx").sheet("Sheet1", pandas_df).save()
-
-    # Polars DataFrame
-    FastExcel("df.xlsx").sheet("Sheet1", polars_df).save()
-
-    # In-memory buffer
-    import io
-    buf = io.BytesIO()
-    FastExcel(buf).sheet("Sheet1", records).save()
-
-    # Generator streaming (memory-efficient)
-    def rows():
-        for i in range(1_000_000):
-            yield {"id": i, "value": f"row_{i}"}
-
-    FastExcel("big.xlsx").sheet("Data", rows()).save()
-
-You can also use the lower-level functional API directly::
-
-    from rustpy_xlsxwriter import write_worksheet, write_worksheets
-    write_worksheet([{"Name": "Alice"}], "output.xlsx")
+Guides and the full API reference: https://rahmadafandi.github.io/rustpy-xlsxwriter/
 """
 
 from __future__ import annotations
 
+import os as _os
+import sys as _sys
+import warnings as _warnings
+from collections.abc import Iterator as _Iterator
+from importlib.metadata import metadata as _metadata
+from importlib.metadata import version as _version
 from typing import (
     Any,
     BinaryIO,
@@ -63,41 +28,34 @@ from typing import (
     Union,
 )
 
-import os as _os
-from collections.abc import Iterator as _Iterator
-import warnings as _warnings
-from importlib.metadata import metadata as _metadata
-from importlib.metadata import version as _version
-import sys as _sys
-
 from ._timezones import frame_kind as _frame_kind
 
 # Re-exported unchanged: the extension resolves str and os.PathLike targets
 # itself, so wrapping these in Python would only hide their signatures from
 # type checkers, which read them from ``rustpy_xlsxwriter.pyi``.
 from ._types import (
+    Button,
+    Buttons,
+    Cells,
+    CellSpec,
     Chart,
     ChartErrorBars,
-    ChartSeries,
-    ChartTrendline,
     Charts,
+    ChartSeries,
     Chartsheet,
+    ChartTrendline,
     ConditionalFormats,
     ConditionalRule,
     DataValidation,
     DataValidations,
     DocProperties,
+    FilterRule,
+    FilterSpec,
     Image,
     Images,
-    Textbox,
-    Textboxes,
-    Button,
-    Buttons,
     Margins,
     Note,
     Notes,
-    CellSpec,
-    Cells,
     Outline,
     OutlineColumnGroup,
     OutlineRowGroup,
@@ -106,9 +64,9 @@ from ._types import (
     SheetView,
     Sparkline,
     Sparklines,
-    FilterRule,
-    FilterSpec,
     TableOptions,
+    Textbox,
+    Textboxes,
 )
 from .rustpy_xlsxwriter import (
     Format,
@@ -120,53 +78,64 @@ from .rustpy_xlsxwriter import (
 )
 
 _PKG = "rustpy-xlsxwriter"
-_META = _metadata(_PKG)
 
-
-def _project_url(label: str) -> str:
-    prefix = f"{label}, "
-    for entry in _META.get_all("Project-URL") or ():
-        if entry.startswith(prefix):
-            return entry[len(prefix):]
-    return ""
+__version__ = _version(_PKG)
 
 
 def get_version() -> str:
-    """Return the package version string."""
-    return _version(_PKG)
+    """Return the installed version, the same string as ``__version__``."""
+    return __version__
+
+
+def _deprecated(name: str):
+    """The package metadata, after warning that ``name()`` is going away."""
+    _warnings.warn(
+        f"{name}() is deprecated and will be removed in 1.0; use "
+        f'importlib.metadata.metadata("{_PKG}") instead.',
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return _metadata(_PKG)
+
+
+def _project_url(meta, label: str) -> str:
+    prefix = f"{label}, "
+    for entry in meta.get_all("Project-URL") or ():
+        if entry.startswith(prefix):
+            return entry[len(prefix) :]
+    return ""
 
 
 def get_name() -> str:
-    """Return the package name."""
+    """Return the package name. Deprecated, removed in 1.0."""
+    _deprecated("get_name")
     return _PKG
 
 
 def get_authors() -> str:
-    """Return the package authors (``'Name <email>'`` form)."""
-    return _META.get("Author-email") or _META.get("Author") or ""
+    """Return the package authors. Deprecated, removed in 1.0."""
+    return _deprecated("get_authors").get("Author-email") or ""
 
 
 def get_description() -> str:
-    """Return the package description."""
-    return _META.get("Summary") or ""
+    """Return the package summary. Deprecated, removed in 1.0."""
+    return _deprecated("get_description").get("Summary") or ""
 
 
 def get_repository() -> str:
-    """Return the repository URL."""
-    return _project_url("Repository") or _META.get("Home-page") or ""
+    """Return the repository URL. Deprecated, removed in 1.0."""
+    return _project_url(_deprecated("get_repository"), "Repository")
 
 
 def get_homepage() -> str:
-    """Return the homepage URL."""
-    return _project_url("Homepage") or _META.get("Home-page") or ""
+    """Return the homepage URL. Deprecated, removed in 1.0."""
+    return _project_url(_deprecated("get_homepage"), "Homepage")
 
 
 def get_license() -> str:
-    """Return the license identifier."""
-    return _META.get("License") or ""
-
-
-__version__ = get_version()
+    """Return the license identifier. Deprecated, removed in 1.0."""
+    meta = _deprecated("get_license")
+    return meta.get("License-Expression") or meta.get("License") or ""
 
 
 # ---------------------------------------------------------------------------
@@ -213,8 +182,9 @@ def _consumable(data: Any) -> bool:
 class FastExcel:
     """Fluent builder for creating Excel files.
 
-    Examples::
+    Examples:
 
+        ```python
         # Minimal
         FastExcel("out.xlsx").sheet("Sheet1", records).save()
 
@@ -227,6 +197,7 @@ class FastExcel:
             .sheet("Orders", order_records)
             .save()
         )
+        ```
     """
 
     def __init__(
@@ -249,14 +220,14 @@ class FastExcel:
         """Create a new writer.
 
         Args:
-            target: File path (``str`` or :class:`os.PathLike`, e.g.
+            target: File path (``str`` or `os.PathLike`, e.g.
                 ``pathlib.Path``) or writable binary buffer
                 (e.g. ``io.BytesIO``).
             output_format: ``"xlsx"``, ``"csv"`` or ``"tsv"``. Defaults to the
                 target's file extension, and to ``"xlsx"`` for a buffer, which
                 has none — so this is what writes CSV into an
-                :class:`io.BytesIO`. For a delimiter other than ``,`` or tab,
-                call :func:`write_csv` directly.
+                `io.BytesIO`. For a delimiter other than ``,`` or tab,
+                call [`write_csv`][rustpy_xlsxwriter.write_csv] directly.
             password: Optional worksheet-protection password. NOTE: this sets
                 Excel's *sheet protection* flag only — it does **not** encrypt
                 the file. The cell data is stored in plaintext and the
@@ -485,7 +456,7 @@ class FastExcel:
 
         Args:
             name: Sheet name (≤ 31 chars, no ``[ ] : * ? / \\`` or NUL, no ``'`` at
-                either end); see :func:`validate_sheet_name`.
+                either end); see [`validate_sheet_name`][rustpy_xlsxwriter.validate_sheet_name].
             data: A list of dicts, a generator of dicts, a *pandas* or
                 *polars* ``DataFrame``, or an Arrow table or stream
                 (``pyarrow.Table``, ``RecordBatchReader``, or any object with
@@ -494,10 +465,10 @@ class FastExcel:
             column_widths: Per-column width — a dict keyed by header name
                 (``{"name": 22}``) or a positional list (``[7, 22, 40]``).
                 Overrides ``column_width`` for the columns it names.
-            column_formats: Per-column :class:`Format` — a dict keyed by header
+            column_formats: Per-column [`Format`][rustpy_xlsxwriter.Format] — a dict keyed by header
                 name (``{"name": Format().set_bold()}``) or a positional list
                 (``[Format().set_bold(), None]``).
-            header_format: :class:`Format` applied to every header cell of this
+            header_format: [`Format`][rustpy_xlsxwriter.Format] applied to every header cell of this
                 sheet.
             dedupe_strings: Store repeated strings once in the workbook's
                 shared-string table instead of inline, which can shrink the
@@ -551,9 +522,11 @@ class FastExcel:
                 ``=SUM(C2:C101)``. Valid aggregates: ``sum``, ``average``,
                 ``count``, ``min``, ``max``, ``product``, ``stdev``. A value
                 starting with ``=`` is used as a formula instead, with ``{col}``
-                the column letter and ``{first}``/``{last}`` the data range::
+                the column letter and ``{first}``/``{last}`` the data range:
 
+                    ```python
                     totals_row={"margin": "=SUM({col}{first}:{col}{last})/2"}
+                    ```
 
                 Skipped entirely when there are no data rows, since the range
                 would be empty. NOTE: the formulas carry no computed result, so
@@ -562,15 +535,17 @@ class FastExcel:
                 or LibreOffice opens the file and recalculates.
             totals_label: Text for the first column of the totals row, e.g.
                 ``"Total"``. Raises if the first column also has an aggregate.
-            totals_format: :class:`Format` for the whole totals row — the usual
+            totals_format: [`Format`][rustpy_xlsxwriter.Format] for the whole totals row — the usual
                 bold plus a top border. Needed because the row index is not
                 known ahead of time, so ``row_formats`` cannot reach it.
             formula_columns: ``{header: formula}`` — extra columns appended after
                 the data, one formula per data row. ``{row}`` is replaced with
                 that row's 1-based sheet row and ``{first}`` with the first data
-                row::
+                row:
 
+                    ```python
                     formula_columns={"total": "=B{row}*C{row}"}
+                    ```
 
                 The formula text is passed through to Excel unchanged, so
                 anything Excel accepts works: nested calls, ``SUMIFS``,
@@ -678,10 +653,12 @@ class FastExcel:
                 unknown target column warns and is skipped. A note column no
                 record and no DataFrame column holds raises ``ValueError``.
             cells: Single cells outside the data, keyed by A1 reference, for a
-                title above the header or a line below the data::
+                title above the header or a line below the data:
 
+                    ```python
                     cells={"A1": "Sales report", "A2": {"value": "Q3", "format": bold},
                            "E1": {"formula": "=SUM(B3:B100)", "note": "all regions"}}
+                    ```
 
                 A value is text, ``RichText``, a number, a bool, a date or ``None``; text is never
                 read as a formula, so a formula goes under ``formula``. The dict form
@@ -697,10 +674,12 @@ class FastExcel:
                 the grid instead of belonging to a column. Identical images are
                 stored once.
             textboxes: Textboxes floating above the grid, as a list of dicts,
-                placed by 0-based ``row`` and ``col`` like images::
+                placed by 0-based ``row`` and ``col`` like images:
 
+                    ```python
                     textboxes=[{"text": "Figures are provisional", "row": 1, "col": 6,
                                 "fill": "#FFF2CC", "border": "#BF9000", "bold": True}]
+                    ```
 
                 Also takes ``width`` and ``height`` in pixels, ``font_color``,
                 ``font_size``, ``italic``, ``align`` (``left``, ``center``,
@@ -713,10 +692,12 @@ class FastExcel:
                 ``vba_project`` they warn, having no macro to run.
             sparklines: A one-cell chart per data row, as ``{column: rule}``.
                 The column is one left empty in the records; ``from`` and
-                ``to`` name the span each row summarises::
+                ``to`` name the span each row summarises:
 
+                    ```python
                     rows = [{"q1": 1, "q2": 5, "q3": 3, "q4": 8, "trend": None}]
                     sparklines={"trend": {"from": "q1", "to": "q4"}}
+                    ```
 
                 Also takes ``type`` (``line``, ``column``, ``win_lose``),
                 ``color``, ``style`` and the toggles ``high_point``,
@@ -729,10 +710,12 @@ class FastExcel:
                 than the feature is worth. An unknown column warns and is
                 skipped.
             charts: Charts anchored to a cell, as a list of dicts. Each needs a
-                ``type`` and a ``series``::
+                ``type`` and a ``series``:
 
+                    ```python
                     charts=[{"type": "column", "series": ["q1", "q2"],
                              "categories": "region", "title": "Quarterly"}]
+                    ```
 
                 ``series`` is a list of column names, or of dicts with
                 ``values`` and an optional ``name`` — left out, the series name
@@ -741,11 +724,13 @@ class FastExcel:
 
                 A series dict also takes ``color``, ``point_colors`` (one colour per
                 point, for a pie or a highlighted bar), ``trendline``, ``error_bars``
-                and ``secondary_axis``::
+                and ``secondary_axis``:
 
+                    ```python
                     {"values": "sales", "color": "#1F4E78",
                      "trendline": {"type": "polynomial", "order": 2, "equation": True},
                      "error_bars": {"type": "percent", "value": 5}}
+                    ```
 
                 Trendlines: ``linear``, ``exponential``, ``logarithmic``, ``power``,
                 ``polynomial`` (``order``), ``moving_average`` (``period``), with
@@ -837,14 +822,16 @@ class FastExcel:
         """Add a sheet that is only a chart, drawn from the data sheet ``source``.
 
         The tab goes where this call is, among the ``sheet()`` calls, so a
-        chart can open the workbook ahead of its data::
+        chart can open the workbook ahead of its data:
 
+            ```python
             (FastExcel("report.xlsx")
                 .chartsheet("Overview", source="Sales",
                             chart={"type": "column", "series": ["q1", "q2"],
                                    "categories": "region"})
                 .sheet("Sales", rows)
                 .save())
+            ```
 
         ``chart`` takes every key of a ``charts`` entry except ``row``,
         ``col``, ``width`` and ``height``: it fills its tab. ``source`` may
@@ -865,7 +852,9 @@ class FastExcel:
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         if not isinstance(chart, dict):
-            raise ValueError(f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}")
+            raise ValueError(
+                f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}"
+            )
         position = len(self._sheets) + len(self._chartsheets)
         given = [key for key in ("source", "position") if key in chart]
         if given:
@@ -898,6 +887,7 @@ class FastExcel:
             "chartsheet": self._chartsheets,
             "vba_project": self._vba_project,
         }
+
         # An empty container does nothing in xlsx either. Not ``if value``: an
         # array-like such as ``df.columns`` has no truth value.
         def does_something(value: Any) -> bool:
@@ -961,8 +951,9 @@ class FastExcel:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
             raise RuntimeError(
-                "an earlier save() may have read a sheet's data from an iterator or Arrow stream, so "
-                "saving again could write that sheet empty; build a new FastExcel with fresh data."
+                "an earlier save() may have read a sheet's data from an iterator or Arrow "
+                "stream, so saving again could write that sheet empty; build a new FastExcel "
+                "with fresh data."
             )
         if self._wrote_buffer:
             raise RuntimeError(

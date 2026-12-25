@@ -29,9 +29,7 @@ def _validations(tmp_path, rules, rows=None, **kwargs):
 
 
 def test_list_becomes_a_dropdown(tmp_path):
-    (dv,) = _validations(
-        tmp_path, {"status": {"type": "list", "values": ["open", "closed"]}}
-    )
+    (dv,) = _validations(tmp_path, {"status": {"type": "list", "values": ["open", "closed"]}})
     assert dv.type == "list"
     assert dv.formula1 == '"open,closed"'
 
@@ -43,9 +41,7 @@ def test_range_covers_the_data_rows_only(tmp_path):
 
 
 def test_range_follows_header_row(tmp_path):
-    (dv,) = _validations(
-        tmp_path, {"status": {"type": "list", "values": ["a"]}}, header_row=2
-    )
+    (dv,) = _validations(tmp_path, {"status": {"type": "list", "values": ["a"]}}, header_row=2)
     assert str(dv.sqref) == "A4:A5"
 
 
@@ -63,9 +59,7 @@ def test_list_over_excels_limit_raises(tmp_path):
 
 
 def test_whole_number(tmp_path):
-    (dv,) = _validations(
-        tmp_path, {"qty": {"type": "whole_number", "criteria": ">=", "value": 0}}
-    )
+    (dv,) = _validations(tmp_path, {"qty": {"type": "whole_number", "criteria": ">=", "value": 0}})
     assert dv.type == "whole"
     assert dv.operator == "greaterThanOrEqual"
     assert dv.formula1 == "0"
@@ -83,9 +77,7 @@ def test_whole_number_between(tmp_path):
 
 
 def test_decimal_keeps_the_fraction(tmp_path):
-    (dv,) = _validations(
-        tmp_path, {"qty": {"type": "decimal", "criteria": "<", "value": 2.5}}
-    )
+    (dv,) = _validations(tmp_path, {"qty": {"type": "decimal", "criteria": "<", "value": 2.5}})
     assert dv.type == "decimal"
     assert dv.formula1 == "2.5"
 
@@ -109,9 +101,7 @@ def test_custom_formula(tmp_path):
 
 
 def test_any_accepts_everything(tmp_path):
-    (dv,) = _validations(
-        tmp_path, {"qty": {"type": "any", "input_message": "anything goes"}}
-    )
+    (dv,) = _validations(tmp_path, {"qty": {"type": "any", "input_message": "anything goes"}})
     assert dv.prompt == "anything goes"
 
 
@@ -121,11 +111,16 @@ def test_any_accepts_everything(tmp_path):
 def test_input_and_error_messages(tmp_path):
     (dv,) = _validations(
         tmp_path,
-        {"status": {
-            "type": "list", "values": ["open"],
-            "input_title": "Status", "input_message": "Pick one",
-            "error_title": "Nope", "error_message": "Not a status",
-        }},
+        {
+            "status": {
+                "type": "list",
+                "values": ["open"],
+                "input_title": "Status",
+                "input_message": "Pick one",
+                "error_title": "Nope",
+                "error_message": "Not a status",
+            }
+        },
     )
     assert (dv.promptTitle, dv.prompt) == ("Status", "Pick one")
     assert (dv.errorTitle, dv.error) == ("Nope", "Not a status")
@@ -172,14 +167,14 @@ def test_list_needs_values(tmp_path):
 
 def test_between_needs_max(tmp_path):
     with pytest.raises(ValueError, match="a 'decimal' rule needs 'max'"):
-        _validations(
-            tmp_path, {"qty": {"type": "decimal", "criteria": "between", "min": 1}}
-        )
+        _validations(tmp_path, {"qty": {"type": "decimal", "criteria": "between", "min": 1}})
 
 
 @pytest.mark.parametrize("criteria", ["between", "not_between"])
 def test_min_above_max_is_refused(tmp_path, criteria):
-    with pytest.raises(ValueError, match=r"'min' \(1\) of a 'whole_number' rule is above 'max' \(0\)"):
+    with pytest.raises(
+        ValueError, match=r"'min' \(1\) of a 'whole_number' rule is above 'max' \(0\)"
+    ):
         _validations(
             tmp_path,
             {"qty": {"type": "whole_number", "criteria": criteria, "min": 1, "max": 0}},
@@ -263,8 +258,14 @@ def test_ignore_blank_and_show_dropdown(tmp_path):
     """Both default on, so turning them off is what proves they are wired."""
     (dv,) = _validations(
         tmp_path,
-        {"status": {"type": "list", "values": ["open"],
-                    "ignore_blank": False, "show_dropdown": False}},
+        {
+            "status": {
+                "type": "list",
+                "values": ["open"],
+                "ignore_blank": False,
+                "show_dropdown": False,
+            }
+        },
     )
     assert dv.allowBlank is False
     # Excel stores the dropdown inverted: showDropDown="1" hides it.
@@ -301,24 +302,22 @@ def test_out_of_range_integer_raises_instead_of_wrapping(tmp_path, kind, value):
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
 def test_non_finite_value_raises(tmp_path, value):
     with pytest.raises(ValueError, match="finite"):
-        _validations(
-            tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": value}}
-        )
+        _validations(tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": value}})
 
 
 def test_wrong_value_type_names_the_key_and_column(tmp_path):
     with pytest.raises(ValueError, match=r"'value' has the wrong type.*column 'qty'"):
-        _validations(
-            tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": "ten"}}
-        )
+        _validations(tmp_path, {"qty": {"type": "decimal", "criteria": ">", "value": "ten"}})
 
 
 @pytest.mark.parametrize(
     "rule, match",
     [
         ({"type": "decimal", "criteria": ">", "value": 1, "max": 5}, "'max' is not used"),
-        ({"type": "whole_number", "criteria": "between", "min": 1, "max": 5, "value": 3},
-         "'value' is not used"),
+        (
+            {"type": "whole_number", "criteria": "between", "min": 1, "max": 5, "value": 3},
+            "'value' is not used",
+        ),
         ({"type": "whole_number", "criteria": ">", "value": True}, "must be a number"),
         ({"type": "list", "values": []}, "at least one value"),
     ],
@@ -331,6 +330,4 @@ def test_a_key_the_criteria_ignores_a_bool_number_or_no_values_raises(tmp_path, 
 def test_list_value_with_a_comma_raises(tmp_path):
     """The inline list has no escape for a comma, so it would split in two."""
     with pytest.raises(ValueError, match="comma"):
-        _validations(
-            tmp_path, {"status": {"type": "list", "values": ["open", "on hold, late"]}}
-        )
+        _validations(tmp_path, {"status": {"type": "list", "values": ["open", "on hold, late"]}})

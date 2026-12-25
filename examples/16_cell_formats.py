@@ -1,6 +1,11 @@
-"""Cell-level formatting via the Format class (issue #18)."""
+"""Cell-level formatting via the Format class."""
+
+from pathlib import Path
 
 from rustpy_xlsxwriter import FastExcel, Format
+
+OUT = Path(__file__).with_name("output")
+OUT.mkdir(exist_ok=True)
 
 records = [
     {"product": "Widget", "price": 19.99, "qty": 100},
@@ -12,7 +17,7 @@ header = Format().set_bold().set_background_color("#1F4E78").set_font_color("whi
 qty = Format().set_align("center").set_border("thin")
 
 (
-    FastExcel("output_16_cell_formats.xlsx", autofit=True)
+    FastExcel(OUT / "16_cell_formats.xlsx", autofit=True)
     .sheet(
         "Products",
         records,
@@ -22,4 +27,4 @@ qty = Format().set_align("center").set_border("thin")
     .save()
 )
 
-print("Wrote output_16_cell_formats.xlsx")
+print("Wrote output/16_cell_formats.xlsx")

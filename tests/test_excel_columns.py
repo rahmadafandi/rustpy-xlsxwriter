@@ -11,10 +11,9 @@ import io
 
 import openpyxl
 import pytest
+from conftest import Positional, StubSeries
 
 from rustpy_xlsxwriter import FastExcel, Format, write_csv, write_worksheet, write_worksheets
-
-from conftest import Positional, StubSeries
 
 RECORDS = [
     {"id": 1, "name": "a", "score": 1.5},
@@ -29,6 +28,7 @@ def _rows(path, sheet=None):
 
 
 _Series = StubSeries
+
 
 class _Dtype:
     def __init__(self, kind):

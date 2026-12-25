@@ -231,7 +231,9 @@ def _wall_clock(column: Any) -> Any:
         import pyarrow.compute as pc
 
         local = pc.local_timestamp(pa.array(column))
-        return pd.Series(local, dtype=pd.ArrowDtype(local.type), index=column.index, name=column.name)
+        return pd.Series(
+            local, dtype=pd.ArrowDtype(local.type), index=column.index, name=column.name
+        )
     return column.dt.tz_localize(None)
 
 
@@ -267,11 +269,10 @@ def misread_timestamp(frame: Any, fields: List[Tuple[int, str]]) -> Optional[Tup
     import datetime as dt
 
     import numpy as np
-
     import pandas as pd
 
     # Once for the frame: only object columns and categories are read.
-    readable = [d == object or isinstance(d, pd.CategoricalDtype) for d in frame.dtypes]
+    readable = [d == object or isinstance(d, pd.CategoricalDtype) for d in frame.dtypes]  # noqa: E721
     for i, kind in fields:
         if not readable[i]:
             continue

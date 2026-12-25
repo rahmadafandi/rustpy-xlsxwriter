@@ -1,0 +1,50 @@
+name: Bug report
+description: Something is written wrong, raises unexpectedly, or crashes.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what you got instead. Paste the full traceback if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest script that shows the problem, with a few rows of inline data.
+      render: python
+      placeholder: |
+        from rustpy_xlsxwriter import FastExcel
+
+        rows = [{"a": 1}]
+        FastExcel("out.xlsx").sheet("Sheet1", rows).save()
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Data source
+      multiple: true
+      options:
+        - Records (list of dicts or a generator)
+        - pandas DataFrame
+        - polars DataFrame
+        - pyarrow Table
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: rustpy-xlsxwriter version
+      description: python -c "import rustpy_xlsxwriter; print(rustpy_xlsxwriter.__version__)"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version and OS
+      placeholder: Python 3.13, Ubuntu 24.04
+    validations:
+      required: true

@@ -35,7 +35,9 @@ LOCAL = dt.datetime(2026, 1, 1, 19)
 def _values(tmp_path, data, **kwargs):
     path = tmp_path / "out.xlsx"
     write_worksheet(data, str(path), **kwargs)
-    return [[c.value for c in row] for row in openpyxl.load_workbook(path).active.iter_rows(min_row=2)]
+    return [
+        [c.value for c in row] for row in openpyxl.load_workbook(path).active.iter_rows(min_row=2)
+    ]
 
 
 def _frames():
@@ -79,7 +81,10 @@ def test_matches_the_libraries_own_zone_drop():
 def test_object_column_with_mixed_offsets_keeps_each_wall_clock(tmp_path):
     """pyarrow would coerce such a column to its first value's zone; each
     value keeps its own wall clock instead, as a list of dicts does."""
-    values = [dt.datetime(2026, 1, 1, 12, tzinfo=PLUS_7), dt.datetime(2026, 1, 1, 12, tzinfo=dt.timezone.utc)]
+    values = [
+        dt.datetime(2026, 1, 1, 12, tzinfo=PLUS_7),
+        dt.datetime(2026, 1, 1, 12, tzinfo=dt.timezone.utc),
+    ]
     df = pd.DataFrame({"t": pd.Series(values, dtype=object)})
     assert _values(tmp_path, df) == [[dt.datetime(2026, 1, 1, 12)]] * 2
 
@@ -117,7 +122,9 @@ def _category_frames():
         "object": pd.Categorical(pd.Series([UTC_NOON.astimezone(PLUS_7)], dtype=object)),
         # Two offsets: one wall clock each, which renaming would merge.
         "object-mixed": pd.Categorical(
-            pd.Series([UTC_NOON.astimezone(PLUS_7), LOCAL.replace(tzinfo=dt.timezone.utc)], dtype=object)
+            pd.Series(
+                [UTC_NOON.astimezone(PLUS_7), LOCAL.replace(tzinfo=dt.timezone.utc)], dtype=object
+            )
         ),
     }
 
@@ -137,7 +144,9 @@ def test_category_whose_categories_are_not_a_datetime_index(tmp_path, kind):
 
 def test_category_whose_wall_clocks_repeat_at_the_end_of_dst(tmp_path):
     """01:30 EDT and 01:30 EST are two categories with one wall clock."""
-    times = pd.DatetimeIndex(["2026-11-01 05:30", "2026-11-01 06:30"], tz="UTC").tz_convert("America/New_York")
+    times = pd.DatetimeIndex(["2026-11-01 05:30", "2026-11-01 06:30"], tz="UTC").tz_convert(
+        "America/New_York"
+    )
     df = pd.DataFrame({"t": pd.Series(times).astype("category")})
     assert _values(tmp_path, df) == [[dt.datetime(2026, 11, 1, 1, 30)]] * 2
 
@@ -178,8 +187,12 @@ def test_through_write_worksheets_and_fastexcel(tmp_path):
 
 
 def test_raw_arrow_stream_with_an_aware_column_raises(tmp_path):
-    table = pa.table({"id": [1], "t": pa.array([UTC_NOON], type=pa.timestamp("us", tz="Asia/Jakarta"))})
-    with pytest.raises(ValueError, match=r"column 't' is timezone-aware \(Asia/Jakarta\).*DataFrame"):
+    table = pa.table(
+        {"id": [1], "t": pa.array([UTC_NOON], type=pa.timestamp("us", tz="Asia/Jakarta"))}
+    )
+    with pytest.raises(
+        ValueError, match=r"column 't' is timezone-aware \(Asia/Jakarta\).*DataFrame"
+    ):
         write_worksheet(table, str(tmp_path / "out.xlsx"))
 
 
@@ -237,7 +250,10 @@ def test_naive_frame_comes_back_as_the_same_object(frame):
 
 def test_only_aware_columns_are_rewritten():
     df = pd.DataFrame(
-        {"keep": [dt.datetime(2026, 1, 1)], "t": pd.Series([UTC_NOON]).dt.tz_convert("Asia/Jakarta")}
+        {
+            "keep": [dt.datetime(2026, 1, 1)],
+            "t": pd.Series([UTC_NOON]).dt.tz_convert("Asia/Jakarta"),
+        }
     )
     out = local_wall_clock(df)
     assert out is not df

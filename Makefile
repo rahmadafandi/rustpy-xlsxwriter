@@ -1,37 +1,39 @@
-build-development:
+.PHONY: develop develop-release test lint format docs bench bench-save bench-compare bench-xlsxwriter clean
+
+develop:
 	maturin develop
 
-build-development-release:
+develop-release:
 	maturin develop --release
 
-build-production:
-	maturin build --release
-
-build-wheel:
-	maturin build --release --wheel
-
-publish:
-	maturin publish
-
-install-development:
-	pip install -e ".[dev]"
-
-install-production:
-	pip install dist/rustpy_xlsxwriter-*.whl
-
 test:
-	pytest tests/ -v -ra --durations=0 -m "not benchmark"
+	pytest tests/ -ra
 
-test-all:
-	pytest tests/ -v -ra --durations=0
+lint:
+	ruff check .
+	ruff format --check .
+	cargo fmt --check
+	cargo clippy --all-targets -- -D warnings
 
-test-benchmark:
-	pytest tests/test_benchmark.py -v -ra --durations=0 --codspeed
+format:
+	ruff check --fix .
+	ruff format .
+	cargo fmt
+
+docs:
+	mkdocs serve
+
+bench:
+	pytest benchmarks/
+
+bench-save:
+	pytest benchmarks/ --benchmark-autosave --benchmark-min-rounds=10
+
+bench-compare:
+	pytest benchmarks/ --benchmark-compare --benchmark-compare-fail=median:10% --benchmark-min-rounds=10
+
+bench-xlsxwriter:
+	python benchmarks/benchmark.py
 
 clean:
-	rm -rf target
-	rm -rf .pytest_cache
-
-cleanup:
-	autoflake --remove-unused-variables --remove-all-unused-imports -i --recursive . && black . && isort --profile black . && pyclean .
-
+	rm -rf target site examples/output .pytest_cache .ruff_cache

@@ -1,28 +1,31 @@
 [build-system]
-requires = ["maturin>=1.8,<2.0"]
+requires = ["maturin>=1.9,<2.0"]
 build-backend = "maturin"
 
 
 [project]
 name = "rustpy-xlsxwriter"
-description = "High-performance Excel and CSV file generation powered by Rust (~7-9x faster)"
+description = "Fast Excel and CSV files from Python, written in Rust (about 7-9x faster than XlsxWriter)"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["excel", "xlsx", "csv", "rust", "xlsxwriter", "performance", "polars", "pandas", "arrow"]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "License :: OSI Approved :: MIT License",
     "Topic :: Office/Business :: Financial :: Spreadsheet",
+    "Typing :: Typed",
 ]
 dynamic = ["version"]
 authors = [{ name = "Rahmad Afandi", email = "rahmadafandiii@gmail.com" }]
@@ -30,14 +33,17 @@ authors = [{ name = "Rahmad Afandi", email = "rahmadafandiii@gmail.com" }]
 [project.urls]
 Homepage = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
 Repository = "https://github.com/rahmadafandi/rustpy-xlsxwriter"
+Documentation = "https://rahmadafandi.github.io/rustpy-xlsxwriter/"
+Changelog = "https://github.com/rahmadafandi/rustpy-xlsxwriter/releases"
 Issues = "https://github.com/rahmadafandi/rustpy-xlsxwriter/issues"
+Funding = "https://saweria.co/rahmadafandi"
 
 [project.optional-dependencies]
 # Everything the test suite imports, including the optional DataFrame backends
 # the Arrow path is exercised against.
 tests = [
     "pytest",
-    "pytest-codspeed",
+    "pytest-benchmark",
     "XlsxWriter",
     "faker",
     "openpyxl",
@@ -46,23 +52,38 @@ tests = [
     "pyarrow",
     "numpy",
 ]
-# Tests plus the build and formatting tools the Makefile drives.
-dev = [
-    "rustpy-xlsxwriter[tests]",
-    "maturin>=1.8,<2.0",
-    "autoflake",
-    "black",
-    "isort",
-    "pyclean",
+# What the docs workflow installs to build the site.
+docs = [
+    "mkdocs>=1.6,<2",
     "mkdocs-material",
     "mkdocstrings[python]",
+    "ruff",
+]
+# Tests plus the build, lint and docs tools the Makefile drives.
+dev = [
+    "rustpy-xlsxwriter[tests,docs]",
+    "maturin>=1.9,<2.0",
 ]
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 markers = [
-    "benchmark: performance benchmarks, deselected by default in CI",
     "recalc: opens output in LibreOffice to verify computed formula results",
 ]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# The stub documents each alias next to its definition, imports included.
+"*.pyi" = ["E402", "E501"]
+# Each timed lambda runs inside the iteration that defines it.
+"benchmarks/*" = ["B023"]

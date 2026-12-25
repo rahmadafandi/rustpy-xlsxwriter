@@ -275,7 +275,7 @@ class Chart(TypedDict, total=False):
 
 
 class Chartsheet(TypedDict, total=False):
-    """A sheet that is only a chart: a :class:`Chart` without ``row``,
+    """A sheet that is only a chart: a [`Chart`][rustpy_xlsxwriter.Chart] without ``row``,
     ``col``, ``width`` and ``height`` (it fills its tab), plus the data sheet
     it reads and, optionally, its position among all the sheets (0-based;
     left out, it goes after them)."""

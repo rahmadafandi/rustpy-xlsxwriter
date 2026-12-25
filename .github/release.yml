@@ -1,0 +1,14 @@
+# Categories for the notes `gh release create --generate-notes` writes when a
+# tag is released (see the release job in workflows/CI.yml).
+changelog:
+  categories:
+    - title: Features
+      labels: [feature, enhancement]
+    - title: Fixes
+      labels: [fix, bug]
+    - title: Performance
+      labels: [performance]
+    - title: Docs
+      labels: [documentation]
+    - title: Maintenance
+      labels: ["*"]

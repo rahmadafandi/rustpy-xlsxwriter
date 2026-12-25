@@ -1,0 +1,22 @@
+name: Feature request
+description: An Excel or CSV capability you need that is missing.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What you are trying to produce, and why the current options do not get you there.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Proposed API
+      description: How you would like to call it. Optional.
+      render: python
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you tried, or how another library does it.

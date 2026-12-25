@@ -52,9 +52,7 @@ def test_autofit_left_alone_does_not_warn(tmp_path):
 def test_sanitize_formulas_does_not_warn(tmp_path):
     """It is a CSV-only option, not an ignored one."""
     with _no_warnings():
-        FastExcel(str(tmp_path / "s.csv"), sanitize_formulas=True).sheet(
-            "S", ROWS
-        ).save()
+        FastExcel(str(tmp_path / "s.csv"), sanitize_formulas=True).sheet("S", ROWS).save()
 
 
 def test_warns_and_names_the_ignored_options(tmp_path):
@@ -86,16 +84,12 @@ def test_warns_and_names_the_ignored_options(tmp_path):
     "configure",
     [
         pytest.param(lambda f, rows: f.sheet("S", rows, header_row=1), id="header_row"),
-        pytest.param(
-            lambda f, rows: f.sheet("S", rows, row_heights={0: 20}), id="row_heights"
-        ),
+        pytest.param(lambda f, rows: f.sheet("S", rows, row_heights={0: 20}), id="row_heights"),
         pytest.param(
             lambda f, rows: f.sheet("S", rows, row_formats={0: Format().set_bold()}),
             id="row_formats",
         ),
-        pytest.param(
-            lambda f, rows: f.sheet("S", rows, dedupe_strings=True), id="dedupe_strings"
-        ),
+        pytest.param(lambda f, rows: f.sheet("S", rows, dedupe_strings=True), id="dedupe_strings"),
         pytest.param(
             lambda f, rows: f.sheet("S", rows, header_format=Format().set_bold()),
             id="header_format",
@@ -104,9 +98,7 @@ def test_warns_and_names_the_ignored_options(tmp_path):
             lambda f, rows: f.sheet("S", rows, column_formats={"a": Format()}),
             id="column_formats",
         ),
-        pytest.param(
-            lambda f, rows: f.sheet("S", rows, column_width=15.0), id="column_width"
-        ),
+        pytest.param(lambda f, rows: f.sheet("S", rows, column_width=15.0), id="column_width"),
         pytest.param(
             lambda f, rows: f.format(datetime_format="yyyy").sheet("S", rows),
             id="datetime_format",
@@ -126,9 +118,7 @@ def test_each_excel_only_option_warns(tmp_path, configure):
 
 def test_tsv_warns_too(tmp_path):
     with pytest.warns(UserWarning, match="ignores Excel-only options"):
-        FastExcel(str(tmp_path / "o.tsv")).format(float_format="0.00").sheet(
-            "S", ROWS
-        ).save()
+        FastExcel(str(tmp_path / "o.tsv")).format(float_format="0.00").sheet("S", ROWS).save()
 
 
 def test_options_that_do_nothing_in_xlsx_either_do_not_warn(tmp_path):

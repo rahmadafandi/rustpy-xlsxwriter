@@ -44,9 +44,7 @@ def test_py_typed_marker_exists():
 
 def test_stub_covers_exactly_the_extension_exports():
     exported = {n for n in dir(ext) if not n.startswith("_")}
-    stubbed = set(_stub_functions()) | {
-        n.name for n in STUB.body if isinstance(n, ast.ClassDef)
-    }
+    stubbed = set(_stub_functions()) | {n.name for n in STUB.body if isinstance(n, ast.ClassDef)}
     assert stubbed == exported
 
 
@@ -68,9 +66,7 @@ def test_format_methods_match():
     assert stubbed == runtime
 
 
-@pytest.mark.parametrize(
-    "name", [n for n in dir(ext.Format) if not n.startswith("_")]
-)
+@pytest.mark.parametrize("name", [n for n in dir(ext.Format) if not n.startswith("_")])
 def test_format_setters_are_positional_only(name):
     """Arity and call style, not names.
 
@@ -86,9 +82,7 @@ def test_format_setters_are_positional_only(name):
     """
     runtime = inspect.signature(getattr(ext.Format, name)).parameters
     node = next(
-        n
-        for n in _stub_class("Format").body
-        if isinstance(n, ast.FunctionDef) and n.name == name
+        n for n in _stub_class("Format").body if isinstance(n, ast.FunctionDef) and n.name == name
     )
     assert len(node.args.posonlyargs) + len(node.args.args) == len(runtime)
     assert not node.args.args[1:], f"{name}: argument must be marked positional-only"
@@ -113,5 +107,6 @@ def test_column_formats_list_may_skip_a_column_with_none():
         if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "ColumnFormats"
     )
     assert "List[Optional['Format']]" in ast.unparse(alias.value)
-    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"])
-    assert "List[Optional[" in hint.replace("typing.", "")
+    hint = str(typing.get_type_hints(FastExcel.sheet)["column_formats"]).replace("typing.", "")
+    # Python 3.14 prints Optional[X] as X | None.
+    assert "List[Optional[" in hint or "List[Format | None]" in hint

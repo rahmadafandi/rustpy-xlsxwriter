@@ -1,7 +1,7 @@
 import openpyxl
 import pytest
 
-from rustpy_xlsxwriter import write_worksheet, write_worksheets, FastExcel
+from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
 RECORDS = [
     {"row": 1, "var": "age", "label": "Age in years"},
@@ -159,17 +159,13 @@ class TestWidthWarningsAndIndex:
     def test_list_too_long_warns(self, tmp_path):
         p = tmp_path / "toolong.xlsx"
         with pytest.warns(UserWarning, match=r"index 3 out of range"):
-            FastExcel(p, autofit=False).sheet(
-                "S", RECORDS, column_widths=[7, 22, 40, 99]
-            ).save()
+            FastExcel(p, autofit=False).sheet("S", RECORDS, column_widths=[7, 22, 40, 99]).save()
         assert widths(p)["C"] == approx_width(40)
 
     def test_invalid_width_warns(self, tmp_path):
         p = tmp_path / "invalid.xlsx"
         with pytest.warns(UserWarning, match=r"invalid width -5"):
-            FastExcel(p, autofit=False).sheet(
-                "S", RECORDS, column_widths={"row": -5}
-            ).save()
+            FastExcel(p, autofit=False).sheet("S", RECORDS, column_widths={"row": -5}).save()
         # Negative width skipped → column "A" has no explicit width applied.
         assert "A" not in widths(p)
 
@@ -178,7 +174,10 @@ class TestWidthWarningsAndIndex:
         so width indices still map to data column order."""
         p = tmp_path / "indexed.xlsx"
         write_worksheet(
-            RECORDS, p, index_columns=["row"], column_widths={"label": 40},
+            RECORDS,
+            p,
+            index_columns=["row"],
+            column_widths={"label": 40},
             autofit=False,
         )
         assert widths(p)["C"] == approx_width(40)

@@ -26,8 +26,19 @@ def test_text_and_anchor(dedupe):
 
 def test_styling():
     xml = _drawing(
-        [{"text": "Note", "fill": "#FFF2CC", "border": "#BF9000", "font_color": "red",
-          "font_size": 14, "bold": True, "italic": True, "align": "center", "valign": "middle"}]
+        [
+            {
+                "text": "Note",
+                "fill": "#FFF2CC",
+                "border": "#BF9000",
+                "font_color": "red",
+                "font_size": 14,
+                "bold": True,
+                "italic": True,
+                "align": "center",
+                "valign": "middle",
+            }
+        ]
     )
     assert 'val="FFF2CC"' in xml and 'val="BF9000"' in xml and 'val="FF0000"' in xml
     assert 'sz="1400"' in xml and 'b="1"' in xml and 'i="1"' in xml
@@ -69,8 +80,14 @@ def test_a_font_size_outside_excels_range_is_refused(size):
 @pytest.mark.parametrize(
     "box, match",
     [
-        ({"height": 4_000_000_000}, "'height' makes it 4000000000 px, which reaches past Excel's last row"),
-        ({"width": 2_000_000}, "'width' makes it 2000000 px, which reaches past Excel's last column"),
+        (
+            {"height": 4_000_000_000},
+            "'height' makes it 4000000000 px, which reaches past Excel's last row",
+        ),
+        (
+            {"width": 2_000_000},
+            "'width' makes it 2000000 px, which reaches past Excel's last column",
+        ),
         ({"row": 1_048_576}, "'row' must be 0 to 1048575"),
         ({"row": 1_048_575}, "its default height makes it 120 px"),
         ({"col": 16_383}, "its default width makes it 192 px"),
@@ -86,7 +103,9 @@ def test_a_textbox_past_excels_limits_is_refused(box, match):
 def test_a_size_the_crate_would_ignore_is_refused(key, size):
     """Below 5 px the crate keeps its 192 x 120 default, which also slipped
     past the edge check at the last column or row."""
-    with pytest.raises(ValueError, match=rf"textboxes\[0\]: '{key}' must be at least 5, not {size}"):
+    with pytest.raises(
+        ValueError, match=rf"textboxes\[0\]: '{key}' must be at least 5, not {size}"
+    ):
         _drawing([{"text": "x", key: size, "row": 1_048_574, "col": 16_381}])
 
 
@@ -95,5 +114,7 @@ def test_the_smallest_size_is_kept():
 
 
 def test_two_at_one_cell_are_refused():
-    with pytest.raises(ValueError, match=r"textboxes\[0\] and textboxes\[1\] are both at row 0, col 0"):
+    with pytest.raises(
+        ValueError, match=r"textboxes\[0\] and textboxes\[1\] are both at row 0, col 0"
+    ):
         write_worksheet(ROWS, io.BytesIO(), textboxes=[{"text": "one"}, {"text": "two"}])
