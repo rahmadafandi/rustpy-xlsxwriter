@@ -84,3 +84,8 @@ def test_a_warning_turned_into_an_error_still_aborts_the_write():
         with pytest.raises(UserWarning, match="index_columns"):
             FastExcel(buf).format(index_columns=["zz"]).sheet("S", ROWS).save()
     assert buf.getvalue() == b""
+
+
+def test_a_chartsheet_chart_that_is_not_a_dict_is_a_type_error():
+    with pytest.raises(TypeError, match="chartsheet 'C': chart must be a dict, not list"):
+        FastExcel(io.BytesIO()).chartsheet("C", "S", [])

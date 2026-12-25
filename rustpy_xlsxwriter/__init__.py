@@ -893,7 +893,7 @@ class FastExcel:
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         if not isinstance(chart, dict):
-            raise ValueError(
+            raise TypeError(
                 f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}"
             )
         position = len(self._sheets) + len(self._chartsheets)
