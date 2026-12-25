@@ -10,8 +10,24 @@ use pyo3::Py;
 
 /// Error for a failed Arrow `RecordBatch` read, shared by the Excel and CSV
 /// Arrow paths.
+///
+/// A Python producer's exception reaches here as text only. Ctrl-C and
+/// running out of memory are raised as themselves, so they stop the write as
+/// they would anywhere else instead of reading as a quirk of the stream.
 pub fn batch_read_err(e: impl std::fmt::Display) -> PyErr {
-    PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!("Failed to read Arrow batch: {}", e))
+    use pyo3::exceptions::{PyKeyboardInterrupt, PyMemoryError, PyRuntimeError};
+    let text = format!("Failed to read Arrow batch: {e}");
+    // The C stream's error code is an errno, and pyarrow gives ENOMEM for
+    // MemoryError; Ctrl-C only shows as the traceback's last line.
+    if text.contains("Error code: 12.") {
+        PyErr::new::<PyMemoryError, _>(text)
+    } else if text.contains("Python exception: Traceback")
+        && text.trim_end().ends_with("\nKeyboardInterrupt")
+    {
+        PyErr::new::<PyKeyboardInterrupt, _>(text)
+    } else {
+        PyErr::new::<PyRuntimeError, _>(text)
+    }
 }
 
 /// Call `obj.__arrow_c_stream__()` and consume the returned PyCapsule

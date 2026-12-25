@@ -123,14 +123,45 @@ pub fn write_iso_offset(output: &mut Vec<u8>, offset_secs: i64) {
     }
 }
 
-/// Append a float as its shortest round-trip text. `single` formats it as an
-/// `f32`, for a value that came from a 32- or 16-bit column: widened to `f64`,
-/// `0.1f32` would print as `0.10000000149011612`. NaN and the infinities take
-/// `reps`, or leave the field empty.
+/// The width a float was stored at before it was widened to `f64`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FloatWidth {
+    Double,
+    Single,
+    Half,
+}
+
+/// The value with the fewest decimal digits that is still `val` at `width`.
+///
+/// Widened to `f64`, `0.1f32` is `0.10000000149011612`: Excel would show
+/// those digits, and CSV would print them. NaN and the infinities come back
+/// as they are.
+pub fn shortest(val: f64, width: FloatWidth) -> f64 {
+    if !val.is_finite() {
+        return val;
+    }
+    match width {
+        FloatWidth::Double => val,
+        FloatWidth::Single => ryu::Buffer::new().format(val as f32).parse().unwrap_or(val),
+        FloatWidth::Half => {
+            type F16 = <arrow_array::types::Float16Type as arrow_array::ArrowPrimitiveType>::Native;
+            let target = F16::from_f64(val);
+            // A half float needs at most five significant digits.
+            (0..5)
+                .filter_map(|digits| format!("{val:.digits$e}").parse::<f64>().ok())
+                .find(|&short| F16::from_f64(short) == target)
+                .unwrap_or(val)
+        }
+    }
+}
+
+/// Append a float as its shortest round-trip text at `width`; see
+/// [`shortest`]. NaN and the infinities take `reps`, or leave the field
+/// empty.
 pub fn write_csv_float(
     output: &mut Vec<u8>,
     val: f64,
-    single: bool,
+    width: FloatWidth,
     delim: u8,
     reps: crate::excel_write::NumReps<'_>,
 ) {
@@ -143,10 +174,11 @@ pub fn write_csv_float(
         return;
     }
     let mut buf = ryu::Buffer::new();
-    let text = if single {
-        buf.format(val as f32)
-    } else {
-        buf.format(val)
+    let text = match width {
+        FloatWidth::Double => buf.format(val),
+        FloatWidth::Single => buf.format(val as f32),
+        // Within the digits an `f32` prints, so its text is the short one.
+        FloatWidth::Half => buf.format(shortest(val, width) as f32),
     };
     output.extend_from_slice(text.as_bytes());
 }

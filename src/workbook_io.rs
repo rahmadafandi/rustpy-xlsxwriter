@@ -44,6 +44,11 @@ pub fn apply_compression_level(
     let Some(given) = level.filter(|v| !v.is_none()) else {
         return Ok(());
     };
+    if given.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(crate::options::value_err(format!(
+            "compression_level must be an int from 1 to 9, not the bool {given}"
+        )));
+    }
     // Wider than i64 is out of range too, not an OverflowError.
     let level = match given.extract::<i64>() {
         Ok(l) => Some(l),
@@ -103,13 +108,74 @@ pub fn save_workbook(
 /// Write raw bytes to a writable buffer. A path never gets here:
 /// [`save_workbook`] writes those itself.
 pub fn write_bytes_to_target(py: Python, bytes: &[u8], file_or_buffer: Py<PyAny>) -> PyResult<()> {
-    if let Ok(write_method) = file_or_buffer.getattr(py, "write") {
-        let py_bytes = pyo3::types::PyBytes::new(py, bytes);
-        write_method.call1(py, (py_bytes,))?;
-        return Ok(());
-    }
+    let target = file_or_buffer.bind(py);
+    let Ok(write) = target.getattr("write") else {
+        return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+            "Argument must be a path (str or os.PathLike) or a file-like object with a 'write' method",
+        ));
+    };
+    write_all(&write, is_raw(target)?, bytes)
+}
 
-    Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-        "Argument must be a path (str or os.PathLike) or a file-like object with a 'write' method",
-    ))
+/// Whether `target` is a raw file object, whose `write` may take part of what
+/// it is given and returns None when it would block.
+pub fn is_raw(target: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let raw_io = target.py().import("io")?.getattr("RawIOBase")?;
+    target.is_instance(&raw_io)
+}
+
+/// Hand all of `bytes` to a file object's `write`.
+///
+/// A count smaller than what was given is taken at its word, from any writer:
+/// ignoring it truncates the output silently. None, or anything that is not
+/// an int, means everything was taken, except from a raw file object
+/// (`raw`), where None means the write would block.
+pub fn write_all(write: &Bound<'_, PyAny>, raw: bool, bytes: &[u8]) -> PyResult<()> {
+    // A writer that keeps taking nothing would loop forever.
+    const ZERO_LIMIT: u32 = 3;
+    let py = write.py();
+    let mut rest = bytes;
+    let mut zeros = 0;
+    while !rest.is_empty() {
+        let n = write
+            .call1((pyo3::types::PyBytes::new(py, rest),))
+            .map_err(|e| {
+                if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
+                    return e;
+                }
+                let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                    "file_name: the target's write() does not take bytes. Open the file in \
+                     binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
+                );
+                err.set_cause(py, Some(e));
+                err
+            })?;
+        if raw && n.is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
+                "file_name: the target's write() could not take the bytes without blocking",
+            ));
+        }
+        // A bool is an int to Python, but not a count.
+        if !n.is_instance_of::<pyo3::types::PyInt>() || n.is_instance_of::<pyo3::types::PyBool>() {
+            return Ok(());
+        }
+        let n: usize = n.extract().map_err(|_| {
+            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!(
+                "file_name: the target's write() returned {n}, which is not a byte count"
+            ))
+        })?;
+        if n == 0 {
+            zeros += 1;
+            if zeros == ZERO_LIMIT {
+                return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(format!(
+                    "file_name: the target's write() took none of the bytes {ZERO_LIMIT} times \
+                     in a row"
+                )));
+            }
+            continue;
+        }
+        zeros = 0;
+        rest = &rest[n.min(rest.len())..];
+    }
+    Ok(())
 }
