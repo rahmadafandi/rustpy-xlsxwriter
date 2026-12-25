@@ -25,12 +25,10 @@ const CHUNK: usize = 64 * 1024;
 
 /// Where `write_csv` sends its bytes.
 ///
-/// The rows are encoded into one `Vec<u8>`. For a path, that buffer is
-/// emptied into the file whenever it passes [`CHUNK`], so memory stays at
-/// about one chunk however large the file gets. The buffer already batches
-/// the writes, so a `BufWriter` around the file would only copy them twice.
-/// A file-like object still receives the whole file as one `bytes`, which
-/// its `.write()` needs.
+/// The rows are encoded into one `Vec<u8>`, which is emptied into the target
+/// whenever it passes [`CHUNK`], so memory stays at about one chunk however
+/// large the file gets. The buffer already batches the writes, so a
+/// `BufWriter` around the file would only copy them twice.
 enum CsvSink {
     Path {
         path: std::path::PathBuf,
@@ -38,7 +36,15 @@ enum CsvSink {
         /// then leaves a file already at the path untouched.
         open: Option<OpenFile>,
     },
-    Writer(Py<PyAny>),
+    Writer {
+        write: Py<PyAny>,
+        /// A raw file object (unbuffered, a non-blocking pipe) may take fewer
+        /// bytes than given; it returns the count, or None when it would
+        /// block. Any other writer takes everything or raises.
+        raw: bool,
+        /// Bytes have been handed to `write`, which cannot take them back.
+        flushed: bool,
+    },
 }
 
 /// The file bytes are going into, and where it has to end up.
@@ -58,7 +64,13 @@ impl CsvSink {
             return Ok(CsvSink::Path { path, open: None });
         }
         if let Ok(write) = target.getattr(py, "write") {
-            return Ok(CsvSink::Writer(write));
+            let raw_io = py.import("io")?.getattr("RawIOBase")?;
+            let raw = target.bind(py).is_instance(&raw_io)?;
+            return Ok(CsvSink::Writer {
+                write,
+                raw,
+                flushed: false,
+            });
         }
         Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
             "Argument must be a path (str or os.PathLike) or a file-like object with a 'write' method",
@@ -90,20 +102,33 @@ impl CsvSink {
     }
 
     fn write_out(&mut self, output: &[u8]) -> PyResult<()> {
-        if let CsvSink::Path { path, open } = self {
-            // Without the GIL: a FIFO blocks until it is read, and its reader
-            // may be a thread of this process.
-            Python::attach(|py| {
-                py.detach(|| {
-                    let f = match open {
-                        Some(f) => f,
-                        None => open.insert(Self::open_target(path)?),
-                    };
-                    f.file.write_all(output).map_err(io_err)
+        match self {
+            CsvSink::Path { path, open } => {
+                // Without the GIL: a FIFO blocks until it is read, and its
+                // reader may be a thread of this process.
+                Python::attach(|py| {
+                    py.detach(|| {
+                        let f = match open {
+                            Some(f) => f,
+                            None => open.insert(Self::open_target(path)?),
+                        };
+                        f.file.write_all(output).map_err(io_err)
+                    })
                 })
-            })?;
+            }
+            CsvSink::Writer {
+                write,
+                raw,
+                flushed,
+            } => {
+                if output.is_empty() {
+                    return Ok(());
+                }
+                Python::attach(|py| write_to_python(py, write, *raw, output))?;
+                *flushed = true;
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     /// Write `output` out once it passes a chunk. Callers call this only
@@ -111,7 +136,7 @@ impl CsvSink {
     /// the whole row to rewind.
     #[inline]
     fn row_done(&mut self, output: &mut Vec<u8>) -> PyResult<()> {
-        if output.len() >= CHUNK && matches!(self, CsvSink::Path { .. }) {
+        if output.len() >= CHUNK {
             self.write_out(output)?;
             output.clear();
         }
@@ -120,13 +145,14 @@ impl CsvSink {
 
     /// Whether [`Self::restart`] can take back what was written. Bytes
     /// already sent in place to a FIFO or a device have been read by the
-    /// other end and cannot be.
+    /// other end and cannot be, nor can bytes handed to a file object.
     fn can_restart(&self) -> bool {
         match self {
             CsvSink::Path {
                 open: Some(open), ..
             } => open.temp.is_some() || open.file.metadata().is_ok_and(|m| m.is_file()),
-            _ => true,
+            CsvSink::Path { open: None, .. } => true,
+            CsvSink::Writer { flushed, .. } => !flushed,
         }
     }
 
@@ -147,59 +173,22 @@ impl CsvSink {
     ///
     /// The rename is the moment the new file becomes visible, so a reader
     /// sees either the old file or the whole new one.
-    fn finish(&mut self, py: Python, output: &[u8]) -> PyResult<()> {
-        match self {
-            CsvSink::Path { .. } => {
-                self.write_out(output)?;
-                if let CsvSink::Path {
-                    path,
-                    open: Some(open),
-                } = self
-                {
-                    if let Some(temp) = open.temp.take() {
-                        open.file.flush().map_err(io_err)?;
-                        std::fs::rename(&temp, &*path).map_err(|e| {
-                            let _ = std::fs::remove_file(&temp);
-                            io_err(e)
-                        })?;
-                    }
-                }
-                Ok(())
-            }
-            CsvSink::Writer(write) => {
-                // Only a raw file object (unbuffered, a non-blocking pipe) may
-                // take fewer bytes than given; it returns the count, or None
-                // when it would block. Any other writer takes everything or
-                // raises, whatever it returns.
-                let raw = py.import("io")?.getattr("RawIOBase")?;
-                let is_raw = write
-                    .bind(py)
-                    .getattr("__self__")
-                    .is_ok_and(|o| o.is_instance(&raw).unwrap_or(false));
-                let mut rest = output;
-                loop {
-                    let n = write.call1(py, (pyo3::types::PyBytes::new(py, rest),))?;
-                    if !is_raw {
-                        break;
-                    }
-                    let Ok(n) = n.extract::<usize>(py) else {
-                        return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
-                            "the target's write() could not take the CSV without blocking",
-                        ));
-                    };
-                    if n == 0 {
-                        return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
-                            "the target's write() took none of the CSV",
-                        ));
-                    }
-                    rest = &rest[n.min(rest.len())..];
-                    if rest.is_empty() {
-                        break;
-                    }
-                }
-                Ok(())
+    fn finish(&mut self, output: &[u8]) -> PyResult<()> {
+        self.write_out(output)?;
+        if let CsvSink::Path {
+            path,
+            open: Some(open),
+        } = self
+        {
+            if let Some(temp) = open.temp.take() {
+                open.file.flush().map_err(io_err)?;
+                std::fs::rename(&temp, &*path).map_err(|e| {
+                    let _ = std::fs::remove_file(&temp);
+                    io_err(e)
+                })?;
             }
         }
+        Ok(())
     }
 
     /// After an error, leave nothing half-written behind.
@@ -238,6 +227,43 @@ impl CsvSink {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Hand `bytes` to a file object's `write`, all of them.
+fn write_to_python(py: Python, write: &Py<PyAny>, raw: bool, bytes: &[u8]) -> PyResult<()> {
+    let mut rest = bytes;
+    loop {
+        let n = write
+            .call1(py, (pyo3::types::PyBytes::new(py, rest),))
+            .map_err(|e| {
+                if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(py) {
+                    return e;
+                }
+                let err = PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+                    "file_name: the target's write() does not take bytes. Open the file in \
+                     binary mode ('wb'), or pass an io.BytesIO instead of an io.StringIO.",
+                );
+                err.set_cause(py, Some(e));
+                err
+            })?;
+        if !raw {
+            return Ok(());
+        }
+        let Ok(n) = n.extract::<usize>(py) else {
+            return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
+                "the target's write() could not take the CSV without blocking",
+            ));
+        };
+        if n == 0 {
+            return Err(PyErr::new::<pyo3::exceptions::PyOSError, _>(
+                "the target's write() took none of the CSV",
+            ));
+        }
+        rest = &rest[n.min(rest.len())..];
+        if rest.is_empty() {
+            return Ok(());
         }
     }
 }
@@ -377,7 +403,7 @@ pub fn write_csv(
         header,
         reps,
     )
-    .and_then(|()| target.finish(py, &output));
+    .and_then(|()| target.finish(&output));
     if written.is_err() {
         target.abandon();
     }
