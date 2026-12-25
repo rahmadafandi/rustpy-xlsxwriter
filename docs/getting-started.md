@@ -6,23 +6,9 @@
 pip install rustpy-xlsxwriter
 ```
 
-Prebuilt wheels cover CPython 3.9+ on Linux (glibc and musl), macOS and
-Windows, and PyPy on Linux, so no Rust toolchain is needed. pandas and polars
-are optional: install them only if you write DataFrames.
-
-### Free-threaded Python
-
-Python 3.14 ships an officially supported free-threaded build. It is a separate
-interpreter, `python3.14t`, so you install it on purpose:
-
-```bash
-uv python install 3.14t
-uv venv --python 3.14t
-uv pip install rustpy-xlsxwriter   # picks the cp314t wheel
-```
-
-`sys._is_gil_enabled()` returns `False` on it. The API is the same; what it
-buys is in [Performance](performance.md#concurrency).
+Prebuilt wheels cover CPython 3.10+ on Linux (glibc and musl), macOS and
+Windows, and PyPy on Linux, so no Rust toolchain is needed. pandas, polars and
+pyarrow are optional: install them only if you write DataFrames.
 
 ## Your first file
 
@@ -32,6 +18,7 @@ from rustpy_xlsxwriter import FastExcel
 rows = [
     {"name": "Alice", "age": 30, "city": "Jakarta"},
     {"name": "Bob", "age": 25, "city": "Bandung"},
+    {"name": "Cici", "age": 41, "city": "Surabaya"},
 ]
 
 FastExcel("people.xlsx").sheet("People", rows).save()
@@ -60,11 +47,19 @@ More in [Data sources](guide/dataframes.md).
 
 ## Builder options
 
-Workbook-wide settings go to the constructor, defaults for every sheet go to
-`.format()` and `.freeze()`, and anything for one sheet goes to `.sheet()`:
+Options live at three levels:
+
+| Where | Applies to | Examples |
+|---|---|---|
+| `FastExcel(...)` | the whole workbook | `autofit`, `password`, `properties`, `compression_level` |
+| `.format()` and `.freeze()` | every sheet, as a default | `float_format`, `bold_headers`, `freeze(row=1)` |
+| `.sheet(...)` | that sheet only | `column_formats`, `table`, `charts` |
 
 ```python
 from rustpy_xlsxwriter import FastExcel, Format
+
+users = [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}]
+orders = [{"id": 1, "total": 120.5}, {"id": 2, "total": 75.0}]
 
 (
     FastExcel("report.xlsx", autofit=True)
@@ -84,7 +79,7 @@ with FastExcel("report.xlsx") as f:
     f.sheet("Users", users)
 ```
 
-Every `.sheet()` option is listed in the [API reference](api/index.md).
+Every option is listed in the [option cheat sheet](cheat-sheet.md).
 
 ## CSV, TSV and buffers
 
@@ -102,6 +97,7 @@ import io
 
 buf = io.BytesIO()
 FastExcel(buf, output_format="csv").sheet("Users", users).save()
+data = buf.getvalue()   # bytes, ready for an HTTP response
 ```
 
 That is how a web handler returns a file without touching the disk. See
@@ -119,16 +115,63 @@ write_worksheets([("Users", users), ("Orders", orders)], "report.xlsx")
 write_csv(users, "users.csv", delimiter=";")
 ```
 
-For `write_worksheets`, a per-sheet option is a dict keyed by sheet name, with
-`"general"` as the fallback for every sheet.
+### Per-sheet options in `write_worksheets` {#per-sheet-options}
+
+`write_worksheets` writes several sheets in one call, so a per-sheet option
+such as `column_formats`, `column_widths` or `dedupe_strings` takes a dict
+keyed by sheet name. The key `"general"` is the fallback for every sheet not
+named:
+
+```python
+write_worksheets(
+    [("Users", users), ("Orders", orders)],
+    "report.xlsx",
+    column_width={"general": 12, "Orders": 20},
+)
+```
+
+A key that names no sheet warns and is ignored. Keys match the sheet name
+exactly, case included. The guide pages link here instead of repeating this.
 
 ## Type checking
 
 The package ships `py.typed` and full stubs, so mypy and Pyright check every
-call, including the keys of dict-valued options such as `page_setup`.
+call, including the keys of dict-valued options such as `page_setup`:
+
+```python
+from rustpy_xlsxwriter import write_worksheet
+
+write_worksheet(users, "out.xlsx", page_setup={"landscape": True})
+```
+
+A typo is caught before the code runs:
+
+```text
+write_worksheet(users, "out.xlsx", page_setup={"landscap": True})
+# mypy: error: Extra key "landscap" for TypedDict "PageSetup"  [typeddict-unknown-key]
+```
+
+At run time the same typo raises `ValueError`, since an unknown key is never
+silently ignored.
 
 ## Next steps
 
-- The [guide](guide/formatting.md) covers each feature in depth.
+- [Data sources](guide/dataframes.md) is the first guide page: DataFrames,
+  generators and column selection.
 - The [examples](https://github.com/rahmadafandi/rustpy-xlsxwriter/tree/master/examples)
   are runnable scripts, one topic each.
+
+!!! info "Free-threaded Python"
+
+    Python 3.14 ships an officially supported free-threaded build. It is a
+    separate interpreter, `python3.14t`, so you install it on purpose:
+
+    ```bash
+    uv python install 3.14t
+    uv venv --python 3.14t
+    uv pip install rustpy-xlsxwriter   # picks the cp314t wheel
+    ```
+
+    `sys._is_gil_enabled()` returns `False` on it. The API is the same; what it
+    buys is in [Performance](performance.md#concurrency). Polars has no
+    free-threaded wheel yet; pandas, pyarrow and records all work.
