@@ -110,8 +110,12 @@ where
     T: for<'a> FromPyObject<'a, 'py>,
     for<'a> <T as FromPyObject<'a, 'py>>::Error: Into<PyErr>,
 {
-    get(map, key)?
-        .ok_or_else(|| value_err(format!("data_validations: a '{kind}' rule needs '{key}'")))
+    get(map, key)?.ok_or_else(|| {
+        value_err(format!(
+            "data_validations: {an} '{kind}' rule needs '{key}'",
+            an = crate::options::article(kind)
+        ))
+    })
 }
 
 /// Criteria and values, read once as `f64`.
@@ -124,19 +128,26 @@ fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64
     let criteria: String = need(map, "criteria", kind)?;
     let cmp = comparison(&criteria).ok_or_else(|| {
         value_err(format!(
-            "data_validations: unknown criteria '{criteria}' for a '{kind}' rule \
-             (expected {COMPARISONS})"
+            "data_validations: unknown criteria '{criteria}' for {an} '{kind}' rule \
+             (expected {COMPARISONS})",
+            an = crate::options::article(kind)
         ))
     })?;
     crate::options::unused(map, cmp, &criteria, "data_validations")?;
     let num = |key: &str| -> PyResult<f64> {
-        let v: f64 = crate::options::opt_num_at(map, key, "data_validations")?
-            .ok_or_else(|| value_err(format!("data_validations: a '{kind}' rule needs '{key}'")))?;
+        let v: f64 =
+            crate::options::opt_num_at(map, key, "data_validations")?.ok_or_else(|| {
+                value_err(format!(
+                    "data_validations: {an} '{kind}' rule needs '{key}'",
+                    an = crate::options::article(kind)
+                ))
+            })?;
         // Written as text into the rule's formula, where NaN or inf is not a
         // number Excel can read.
         if !v.is_finite() {
             return Err(value_err(format!(
-                "data_validations: '{key}' of a '{kind}' rule must be a finite number, not {v}"
+                "data_validations: '{key}' of {an} '{kind}' rule must be a finite number, not {v}",
+                an = crate::options::article(kind)
             )));
         }
         Ok(v)
@@ -148,7 +159,8 @@ fn numeric_parts(map: &Bound<'_, PyDict>, kind: &str) -> PyResult<(Cmp, f64, f64
             // between, so it would reject or accept every entry.
             if min > max {
                 return Err(value_err(format!(
-                    "data_validations: 'min' ({min}) of a '{kind}' rule is above 'max' ({max})"
+                    "data_validations: 'min' ({min}) of {an} '{kind}' rule is above 'max' ({max})",
+                    an = crate::options::article(kind)
                 )));
             }
             Ok((cmp, min, max))
@@ -185,13 +197,15 @@ where
 {
     if v.fract() != 0.0 {
         return Err(value_err(format!(
-            "data_validations: a '{kind}' rule needs whole numbers; got {v}"
+            "data_validations: {an} '{kind}' rule needs whole numbers; got {v}",
+            an = crate::options::article(kind)
         )));
     }
     // `as` saturates, so a value past i64 still fails the conversion.
     T::try_from(v as i64).map_err(|_| {
         value_err(format!(
-            "data_validations: a '{kind}' rule takes {min} to {max}; got {v}"
+            "data_validations: {an} '{kind}' rule takes {min} to {max}; got {v}",
+            an = crate::options::article(kind)
         ))
     })
 }
@@ -246,15 +260,17 @@ fn decorate(mut dv: DataValidation, map: &Bound<'_, PyDict>) -> PyResult<DataVal
 
 fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<(DataValidation, Option<String>)> {
     reject_unknown_keys(map, "data_validations", &KEYS)?;
-    let kind: String = need(map, "type", "data validation")?;
+    let kind: String = get(map, "type")?
+        .ok_or_else(|| value_err("data_validations: every rule needs 'type'".to_string()))?;
     if TYPES.contains(&kind.as_str()) {
         let used = type_keys(&kind);
         for key in map.keys().iter() {
             let name = crate::options::key_str(&key, "data_validations")?;
             if name != "type" && !used.contains(&name.as_str()) {
                 return Err(value_err(format!(
-                    "data_validations: a '{kind}' rule does not use '{name}' (it takes {})",
-                    used.join(", ")
+                    "data_validations: {an} '{kind}' rule does not use '{name}' (it takes {})",
+                    used.join(", "),
+                    an = crate::options::article(&kind)
                 )));
             }
         }
@@ -388,8 +404,9 @@ impl DataValidations {
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("data_validations on sheet '{}'", worksheet.name());
         for rule in &self.0 {
-            let Some(idx) = column_index(headers, &rule.column, "data_validations", py)? else {
+            let Some(idx) = column_index(headers, &rule.column, &what, py)? else {
                 continue;
             };
             // Checked above for an unknown column, but there is no range.

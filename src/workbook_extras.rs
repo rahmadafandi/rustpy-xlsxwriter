@@ -230,9 +230,24 @@ pub fn apply_defined_names(
     map: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
     let Some(map) = map else { return Ok(()) };
+    let sheets: Vec<String> = workbook.worksheets().iter().map(|w| w.name()).collect();
     for (name, formula) in map.iter() {
         let name = crate::options::key_str(&name, "defined_names")?;
         let formula: String = crate::options::extract_as(&formula, &name, "defined_names")?;
+        let what = format!("defined_names['{name}']");
+        crate::formula::check_formula(&formula, &what)?;
+        // A defined name cannot hold '!', so the last one ends the scope.
+        if let Some((scope, _)) = name.rsplit_once('!') {
+            let sheet = match scope.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                Some(quoted) => quoted.replace("''", "'"),
+                None => scope.to_string(),
+            };
+            if !sheets.contains(&sheet) {
+                return Err(value_err(format!(
+                    "{what}: the scope names sheet '{sheet}', which the workbook does not have"
+                )));
+            }
+        }
         workbook
             .define_name(name, &formula)
             .map_err(|e| value_err(format!("defined_names: {e}")))?;

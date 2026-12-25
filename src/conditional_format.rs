@@ -126,7 +126,9 @@ pub enum Rule {
     Top(ConditionalFormatTop),
     Average(ConditionalFormatAverage),
     Duplicate(ConditionalFormatDuplicate),
-    IconSet(ConditionalFormatIconSet),
+    /// The rule, and its formula thresholds, whose `{row}` is only known
+    /// once the header row is.
+    IconSet(ConditionalFormatIconSet, Vec<String>),
     Blank(ConditionalFormatBlank),
     Error(ConditionalFormatError),
     /// The formula's text and format: its `{row}` is only known once the
@@ -142,7 +144,7 @@ pub const ROW_PLACEHOLDERS: &[&str] = &["row", "first"];
 /// Fill [`ROW_PLACEHOLDERS`] with `first`, the 0-based first data row.
 pub fn fill_rows(formula: &str, first: u32) -> String {
     let row = (first + 1).to_string();
-    formula.replace("{row}", &row).replace("{first}", &row)
+    crate::formula::fill_placeholders(formula, &[("row", &row), ("first", &row)])
 }
 
 /// Rules for one column, by header name.
@@ -174,7 +176,8 @@ where
 {
     get(map, key)?.ok_or_else(|| {
         value_err(format!(
-            "conditional_formats: a '{kind}' rule needs '{key}'"
+            "conditional_formats: {an} '{kind}' rule needs '{key}'",
+            an = crate::options::article(kind)
         ))
     })
 }
@@ -360,7 +363,9 @@ fn icon_key(name: &str) -> String {
     squashed
 }
 
-fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
+/// The icon set rule, and its formula thresholds still holding their row
+/// placeholders (empty unless `threshold_type` is `formula`).
+fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<(ConditionalFormatIconSet, Vec<String>)> {
     let name: String = need(map, "icons", "icon_set")?;
     let key = icon_key(&name);
     let (_, kind, count) = ICON_SETS
@@ -374,6 +379,7 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
             ))
         })?;
     let mut rule = ConditionalFormatIconSet::new().set_icon_type(*kind);
+    let mut formulas = Vec::new();
 
     let threshold_type: Option<String> = get(map, "threshold_type")?;
     let thresholds: Option<Bound<'_, PyAny>> = get(map, "thresholds")?;
@@ -423,6 +429,8 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
             let icon = if value_type == ConditionalFormatType::Formula {
                 let text: String = value.extract().map_err(wrong_type)?;
                 crate::formula::check_formula(&text, "conditional_formats")?;
+                crate::formula::check_placeholders(&text, ROW_PLACEHOLDERS, "conditional_formats")?;
+                formulas.push(text.clone());
                 ConditionalFormatCustomIcon::new().set_rule(value_type, Formula::new(text))
             } else {
                 let n = finite(
@@ -450,7 +458,7 @@ fn icon_set(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatIconSet> {
     if let Some(v) = get::<bool>(map, "icons_only")? {
         rule = rule.show_icons_only(v);
     }
-    Ok(rule)
+    Ok((rule, formulas))
 }
 
 fn data_bar(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatDataBar> {
@@ -538,15 +546,17 @@ fn date_rule(map: &Bound<'_, PyDict>) -> PyResult<ConditionalFormatDateRule> {
 
 fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
     reject_unknown_keys(map, "conditional_formats", &KEYS)?;
-    let kind: String = need(map, "type", "conditional format")?;
+    let kind: String = get(map, "type")?
+        .ok_or_else(|| value_err("conditional_formats: every rule needs 'type'".to_string()))?;
     if TYPES.contains(&kind.as_str()) {
         let used = type_keys(&kind);
         for key in map.keys().iter() {
             let name = crate::options::key_str(&key, "conditional_formats")?;
             if name != "type" && !used.contains(&name.as_str()) {
                 return Err(value_err(format!(
-                    "conditional_formats: a '{kind}' rule does not use '{name}' (it takes {})",
-                    used.join(", ")
+                    "conditional_formats: {an} '{kind}' rule does not use '{name}' (it takes {})",
+                    used.join(", "),
+                    an = crate::options::article(&kind)
                 )));
             }
         }
@@ -562,7 +572,10 @@ fn parse_rule(map: &Bound<'_, PyDict>) -> PyResult<Rule> {
             Rule::Cell(r)
         }
         "data_bar" => Rule::DataBar(data_bar(map)?),
-        "icon_set" => Rule::IconSet(icon_set(map)?),
+        "icon_set" => {
+            let (r, formulas) = icon_set(map)?;
+            Rule::IconSet(r, formulas)
+        }
         "blank" | "no_blanks" => {
             let mut r = ConditionalFormatBlank::new();
             if kind == "no_blanks" {
@@ -721,8 +734,9 @@ impl ConditionalFormats {
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("conditional_formats on sheet '{}'", worksheet.name());
         for (column, rule) in &self.0 {
-            let Some(idx) = column_index(headers, column, "conditional_formats", py)? else {
+            let Some(idx) = column_index(headers, column, &what, py)? else {
                 continue;
             };
             // Checked above for an unknown column, but there is no range.
@@ -739,7 +753,19 @@ impl ConditionalFormats {
                 Rule::Top(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Average(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Duplicate(r) => worksheet.add_conditional_format(first, col, last, col, r),
-                Rule::IconSet(r) => worksheet.add_conditional_format(first, col, last, col, r),
+                Rule::IconSet(r, formulas) if !formulas.is_empty() => {
+                    let mut icons = vec![ConditionalFormatCustomIcon::new()
+                        .set_rule(ConditionalFormatType::Formula, 0)];
+                    for f in formulas {
+                        icons.push(ConditionalFormatCustomIcon::new().set_rule(
+                            ConditionalFormatType::Formula,
+                            Formula::new(fill_rows(f, first)),
+                        ));
+                    }
+                    let r = r.clone().set_icons(&icons);
+                    worksheet.add_conditional_format(first, col, last, col, &r)
+                }
+                Rule::IconSet(r, _) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Blank(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Error(r) => worksheet.add_conditional_format(first, col, last, col, r),
                 Rule::Formula(formula, fmt) => {
