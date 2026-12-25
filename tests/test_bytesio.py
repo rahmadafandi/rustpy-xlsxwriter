@@ -48,11 +48,14 @@ class TestBytesIOErrors:
             FastExcel(12345).sheet("Sheet1", [{"a": 1}]).save()
 
 
-class _Short:
-    """Takes at most `limit` bytes a call and says so, like a raw file."""
+class _Short(io.RawIOBase):
+    """A raw file that takes at most `limit` bytes a call and says so."""
 
     def __init__(self, limit=1000):
         self.buf, self.limit = bytearray(), limit
+
+    def writable(self):
+        return True
 
     def write(self, data):
         taken = bytes(data[: self.limit])

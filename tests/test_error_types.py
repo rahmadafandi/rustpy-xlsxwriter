@@ -250,7 +250,7 @@ def test_round8_sheet_keyed_options_raise_value_error():
         write_worksheets([("S", [{"a": 1}])], io.BytesIO(), header_row={"S": -1})
     with pytest.raises(ValueError, match="chartsheets"):
         write_worksheets([("S", [{"a": 1}])], io.BytesIO(), chartsheets={1: {}})
-    with pytest.raises(ValueError, match="must be a dict"):
+    with pytest.raises(TypeError, match="must be a dict"):
         FastExcel(io.BytesIO()).chartsheet("C", "S", None)
 
 

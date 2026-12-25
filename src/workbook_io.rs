@@ -126,12 +126,13 @@ pub fn is_raw(target: &Bound<'_, PyAny>) -> PyResult<bool> {
 
 /// Hand all of `bytes` to a file object's `write`.
 ///
-/// A count smaller than what was given is taken at its word, from any writer:
-/// ignoring it truncates the output silently. None, or anything that is not
-/// an int, means everything was taken, except from a raw file object
-/// (`raw`), where None means the write would block.
+/// Only a raw file object (`raw`, an `io.RawIOBase`) may take fewer bytes
+/// than it is given; its count is followed up, and None means the write
+/// would block. Any other writer is held to `BufferedIOBase`'s contract and
+/// called once: custom writers return all sorts of values (0, None, a char
+/// count), and writing the bytes again on such a value would duplicate them.
 pub fn write_all(write: &Bound<'_, PyAny>, raw: bool, bytes: &[u8]) -> PyResult<()> {
-    // A writer that keeps taking nothing would loop forever.
+    // A raw writer that keeps taking nothing would loop forever.
     const ZERO_LIMIT: u32 = 3;
     let py = write.py();
     let mut rest = bytes;
@@ -150,14 +151,13 @@ pub fn write_all(write: &Bound<'_, PyAny>, raw: bool, bytes: &[u8]) -> PyResult<
                 err.set_cause(py, Some(e));
                 err
             })?;
-        if raw && n.is_none() {
+        if !raw {
+            return Ok(());
+        }
+        if n.is_none() {
             return Err(PyErr::new::<pyo3::exceptions::PyBlockingIOError, _>(
                 "file_name: the target's write() could not take the bytes without blocking",
             ));
-        }
-        // A bool is an int to Python, but not a count.
-        if !n.is_instance_of::<pyo3::types::PyInt>() || n.is_instance_of::<pyo3::types::PyBool>() {
-            return Ok(());
         }
         let n: usize = n.extract().map_err(|_| {
             PyErr::new::<pyo3::exceptions::PyOSError, _>(format!(

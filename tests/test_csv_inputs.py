@@ -127,11 +127,14 @@ def test_numpy_float32_and_float16_scalars_keep_their_short_text():
     assert _csv(mixed) == ["o", "0.1", "0.2", "x"]
 
 
-class _Short:
-    """Takes half of each write and says so, without being a raw file."""
+class _Short(io.RawIOBase):
+    """A raw file that takes half of each write and says so."""
 
     def __init__(self):
         self.buf = bytearray()
+
+    def writable(self):
+        return True
 
     def write(self, data):
         taken = bytes(data[: max(1, len(data) // 2)])
