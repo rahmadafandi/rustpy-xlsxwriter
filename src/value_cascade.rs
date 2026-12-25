@@ -93,7 +93,11 @@ fn write_leftover<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) -> PyResul
                 w.loc()
             ))),
         },
-        _ => Ok(None),
+        // Before the `str()` fallback, which would write its repr.
+        _ => {
+            refuse_nested(value, w.loc())?;
+            Ok(None)
+        }
     }
 }
 
@@ -272,6 +276,8 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         .hasattr(pyo3::intern!(value.py(), "__complex__"))
         .unwrap_or(false)
     {
+        // An array of one value would pass the f64 fallback below.
+        refuse_nested(value, w.loc())?;
         numpy_kind(value)
     } else {
         None
@@ -294,6 +300,9 @@ pub fn classify_and_write<W: CellWriter>(value: &Bound<'_, PyAny>, w: &mut W) ->
         _ => {}
     }
     if let Ok(val) = value.extract::<f64>() {
+        // A numpy float32/float16 keeps its short decimal, as a DataFrame
+        // column of that type does.
+        let val = crate::csv_text::shortest(val, crate::csv_text::numpy_float_width(value));
         w.write_float(val)?;
         return Ok(ColType::Float);
     }

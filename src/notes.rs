@@ -39,7 +39,24 @@ struct HeaderNote {
 #[derive(Default)]
 pub struct Notes(Vec<HeaderNote>);
 
-fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
+/// Excel's cell text limit, less the room the crate keeps for an author
+/// prefix, in UTF-16 units as the crate counts.
+pub(crate) const MAX_NOTE_LEN: usize = 32_767 - 54;
+
+/// Refuse a note the crate would reject without saying which one, and tell
+/// whether there is any text at all: an empty note is skipped, as an empty
+/// note column cell is.
+pub(crate) fn has_text(text: &str, at: &str) -> PyResult<bool> {
+    let len = text.encode_utf16().count();
+    if len > MAX_NOTE_LEN {
+        return Err(value_err(format!(
+            "{at}: the note is {len} characters; Excel allows {MAX_NOTE_LEN}"
+        )));
+    }
+    Ok(len > 0)
+}
+
+fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<Option<HeaderNote>> {
     let header_note = |note, width, height| HeaderNote {
         column: column.to_string(),
         note,
@@ -48,24 +65,30 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
     };
     // The short form is just the text, which is what almost every caller
     // wants; the dict form is there for the rest.
+    let at = format!("notes['{column}']");
     if let Ok(text) = value.extract::<String>() {
-        return Ok(header_note(
+        if !has_text(&text, &at)? {
+            return Ok(None);
+        }
+        return Ok(Some(header_note(
             Note::new(text).add_author_prefix(false),
             None,
             None,
-        ));
+        )));
     }
     let map = value.cast::<PyDict>().map_err(|_| {
         value_err(format!(
             "notes: '{column}' must be a string or a dict with 'text'"
         ))
     })?;
-    let at = format!("notes['{column}']");
     crate::options::reject_unknown_keys(map, &at, &KEYS)?;
     let text: String = map
         .get_item("text")?
         .ok_or_else(|| value_err(format!("notes: '{column}' needs 'text'")))
         .and_then(|v| extract_as(&v, "text", &at))?;
+    if !has_text(&text, &at)? {
+        return Ok(None);
+    }
 
     // The author stays in the note's metadata, not as a first line of text.
     let mut note = Note::new(text).add_author_prefix(false);
@@ -86,7 +109,7 @@ fn build(value: &Bound<'_, PyAny>, column: &str) -> PyResult<HeaderNote> {
     if let Some(v) = opt_at::<String>(map, "background_color", &at)? {
         note = note.set_background_color(color_at(&v, &at)?);
     }
-    Ok(header_note(note, width, height))
+    Ok(Some(header_note(note, width, height)))
 }
 
 /// Where the crate draws the note of cell `(row, col)`: the top-left cell of
@@ -122,7 +145,7 @@ impl Notes {
 
         for (key, value) in map.iter() {
             let column = key_str(&key, "notes")?;
-            out.push(build(&value, &column)?);
+            out.extend(build(&value, &column)?);
         }
         Ok(Notes(out))
     }

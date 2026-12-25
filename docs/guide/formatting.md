@@ -88,8 +88,9 @@ units:
 
 - `column_widths` overrides `column_width` for the columns it names, and
   explicit widths win over `autofit=True`.
-- In the positional list, `None` skips a column: `[22, None, 7]` leaves the
-  second at its default.
+- In the positional list (or tuple), `None` skips a column: `[22, None, 7]`
+  leaves the second at its default. Positional `column_formats` works the
+  same way.
 - An unknown name or an out-of-range index warns and is skipped.
 - A width above 255, Excel's maximum, is written as 255.
 
@@ -138,7 +139,8 @@ under_header = Format().set_border_bottom("thin")
 1.  The header goes on row 1 (0-based), leaving row 0 free for banners. Data
     starts on the row after the header. A `header_row` past Excel's last
     row raises `ValueError`.
-2.  `(first_row, first_col, last_row, last_col, value[, format])`. Here
+2.  `(first_row, first_col, last_row, last_col, value[, format])`, as a
+    tuple or a list. Here
     "Numbers" spans B1:C1, above the `price` and `qty` headers. `value` takes
     anything a [`cells`](#single-cells) value does, or `None` for a blank.
 3.  `{row_index: height}` in points, 0 to 409.
@@ -194,7 +196,9 @@ import datetime
 A value is text, `RichText`, a number, a bool, a date, a `datetime.time`
 (a real time cell, shown `hh:mm:ss`) or `None`. Text is never
 read as a formula, so a formula goes under `formula`. The dict form also takes
-`format` and `note`.
+`format` and `note`. A cell, a merge value or a header that sits in a date
+column keeps the General format, so a number there is not shown as a date;
+only data cells take `datetime_format`.
 
 ??? note "Where a cell may go"
 

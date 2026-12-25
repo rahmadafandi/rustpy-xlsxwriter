@@ -18,10 +18,10 @@ import io
 import numpy as np
 import openpyxl
 import pytest
+from conftest import csv_lines, pl
 
 from rustpy_xlsxwriter import write_csv, write_worksheet
 
-pl = pytest.importorskip("polars")
 pd = pytest.importorskip("pandas")
 pytest.importorskip("pyarrow")
 
@@ -29,12 +29,6 @@ T1 = dt.time(13, 30)
 T2 = dt.time(1, 2, 3, 500000)
 D1 = decimal.Decimal("1.10")
 D2 = decimal.Decimal("-2.25")
-
-
-def _csv(df, **kwargs):
-    buf = io.BytesIO()
-    write_csv(df, buf, **kwargs)
-    return buf.getvalue().decode().splitlines()
 
 
 def _cells(tmp_path, df, **kwargs):
@@ -102,7 +96,7 @@ def test_excel_writes_the_value(tmp_path, label):
 @pytest.mark.parametrize("label", sorted(SUPPORTED))
 def test_csv_writes_the_value(label):
     make, _, expected = SUPPORTED[label]
-    assert _csv(make()) == ["v", *expected]
+    assert csv_lines(make()) == ["v", *expected]
 
 
 def _pa_frame(arrow_type, values):
@@ -128,14 +122,14 @@ def test_every_time_unit(tmp_path, unit, values, csv):
     arrow_type = pa.time32(unit) if unit in ("s", "ms") else pa.time64(unit)
     df = _pa_frame(arrow_type, values)
     assert _values(tmp_path, df) == [values]
-    assert _csv(df) == ["v", csv]
+    assert csv_lines(df) == ["v", csv]
 
 
 def test_sub_microsecond_time_keeps_its_digits_in_csv():
     import pyarrow as pa
 
     table = pa.table({"v": pa.array([3_723_000_000_001], type=pa.time64("ns"))})
-    assert _csv(table.to_pandas(types_mapper=pd.ArrowDtype)) == ["v", "01:02:03.000000001"]
+    assert csv_lines(table.to_pandas(types_mapper=pd.ArrowDtype)) == ["v", "01:02:03.000000001"]
 
 
 @pytest.mark.parametrize("width", [32, 64, 128, 256])
@@ -145,7 +139,7 @@ def test_every_decimal_width(tmp_path, width):
     make = getattr(pa, f"decimal{width}")
     df = _pa_frame(make(9, 2), [D1, D2])
     assert _values(tmp_path, df) == [[1.1], [-2.25]]
-    assert _csv(df) == ["v", "1.10", "-2.25"]
+    assert csv_lines(df) == ["v", "1.10", "-2.25"]
 
 
 def test_decimal_is_correctly_rounded_past_two_to_the_53(tmp_path):
@@ -155,7 +149,7 @@ def test_decimal_is_correctly_rounded_past_two_to_the_53(tmp_path):
     df = pl.DataFrame({"v": [value]})
     assert _values(tmp_path, df) == [[float(value)]]
     # CSV carries the exact digits, with no float in between.
-    assert _csv(df) == ["v", "14495820535222.7900"]
+    assert csv_lines(df) == ["v", "14495820535222.7900"]
 
 
 def test_time_cells_carry_a_time_format(tmp_path):
@@ -187,7 +181,7 @@ def test_records_write_an_ns_datetime64_as_a_datetime(tmp_path, zero_d):
         value = np.array(value)
     rows = [{"a": value}]
     assert _values(tmp_path, rows) == [[dt.datetime(2024, 1, 2, 3, 4, 5)]]
-    assert _csv(rows) == ["a", "2024-01-02T03:04:05"]
+    assert csv_lines(rows) == ["a", "2024-01-02T03:04:05"]
 
 
 @pytest.mark.parametrize(
@@ -200,13 +194,13 @@ def test_records_write_an_ns_datetime64_as_a_datetime(tmp_path, zero_d):
 )
 def test_null_in_a_categorical_takes_na_rep(tmp_path, make):
     assert _values(tmp_path, make(), na_rep="-") == [["a"], ["-"]]
-    assert _csv(make(), na_rep="-") == ["v", "a", "-"]
+    assert csv_lines(make(), na_rep="-") == ["v", "a", "-"]
 
 
 def test_all_null_categorical_with_an_empty_dictionary(tmp_path):
     df = pl.DataFrame({"v": pl.Series([None, None], dtype=pl.Categorical)})
     assert _values(tmp_path, df, na_rep="-") == [["-"], ["-"]]
-    assert _csv(df, na_rep="-") == ["v", "-", "-"]
+    assert csv_lines(df, na_rep="-") == ["v", "-", "-"]
 
 
 def test_categorical_supplies_url_display_text(tmp_path):
@@ -288,21 +282,23 @@ def test_empty_frame_with_an_unsupported_column_still_raises(tmp_path):
 
 def test_csv_columns_can_leave_an_unsupported_column_out():
     df = pl.DataFrame({"id": [1], "tags": [[1, 2]]})
-    assert _csv(df, columns=["id"]) == ["id", "1"]
+    assert csv_lines(df, columns=["id"]) == ["id", "1"]
 
 
 def test_null_column_is_still_blank(tmp_path):
     df = pl.DataFrame({"id": [1, 2], "nothing": [None, None]})
     assert _values(tmp_path, df) == [[1, None], [2, None]]
-    assert _csv(df) == ["id,nothing", "1,", "2,"]
+    assert csv_lines(df) == ["id,nothing", "1,", "2,"]
 
 
-@pytest.mark.parametrize("make", [pl.DataFrame, pd.DataFrame], ids=["polars", "pandas"])
+@pytest.mark.parametrize(
+    "make", [lambda d: pl.DataFrame(d), pd.DataFrame], ids=["polars", "pandas"]
+)
 def test_null_column_takes_na_rep(tmp_path, make):
     """An all-null column used to be written as "" whatever na_rep said."""
     df = make({"id": [1, 2], "nothing": [None, None]})
     assert _values(tmp_path, df, na_rep="NA") == [[1, "NA"], [2, "NA"]]
-    assert _csv(df, na_rep="NA") == ["id,nothing", "1,NA", "2,NA"]
+    assert csv_lines(df, na_rep="NA") == ["id,nothing", "1,NA", "2,NA"]
 
 
 def test_float16_follows_the_float_options(tmp_path):
@@ -347,7 +343,7 @@ def test_records_write_a_numpy_datetime64_as_a_datetime(tmp_path):
     np = pytest.importorskip("numpy")
     rows = [{"a": np.datetime64("2020-01-02T03:04:05")}, {"a": np.datetime64("NaT", "s")}]
     assert _values(tmp_path, rows, na_rep="NA") == [[dt.datetime(2020, 1, 2, 3, 4, 5)], ["NA"]]
-    assert _csv(rows) == ["a", "2020-01-02T03:04:05", '""']
+    assert csv_lines(rows) == ["a", "2020-01-02T03:04:05", '""']
 
 
 @pytest.mark.parametrize(
@@ -409,7 +405,7 @@ def test_fallback_refuses_what_arrow_refuses(column, wording, write):
 def test_fallback_writes_a_numpy_scalar_in_an_object_column():
     """A 0-d value is a scalar, not an array to refuse."""
     df = pd.DataFrame({"a": pd.Series([np.int64(1), np.float64(2.5)], dtype=object), "m": MIXED})
-    assert _csv(df) == ["a,m", "1,x", "2.5,1"]
+    assert csv_lines(df) == ["a,m", "1,x", "2.5,1"]
 
 
 @pytest.mark.parametrize("unit", ["Y", "D", "s"])
@@ -473,10 +469,10 @@ def test_a_datetime64_in_sub_nanosecond_units_is_written(unit):
     value = np.datetime64(123456789 * 1000 ** ["ps", "fs", "as"].index(unit), unit)
     nat = np.datetime64("NaT", unit)
     want = ["a,b", "1970-01-01T00:00:00.000123,"]
-    assert _csv([{"a": value, "b": nat}]) == want
-    assert _csv([{"a": np.array(value), "b": np.array(nat)}]) == want
+    assert csv_lines([{"a": value, "b": nat}]) == want
+    assert csv_lines([{"a": np.array(value), "b": np.array(nat)}]) == want
     df = pd.DataFrame({"a": pd.Series([value], dtype=object), "b": [nat], "m": ["x"]})
-    assert _csv(df) == ["a,b,m", "1970-01-01T00:00:00.000123,,x"]
+    assert csv_lines(df) == ["a,b,m", "1970-01-01T00:00:00.000123,,x"]
     write_worksheet([{"a": value, "b": nat}], io.BytesIO())
     write_worksheet(df, io.BytesIO())
 
@@ -485,7 +481,7 @@ def test_a_pandas_column_named_get_column_is_not_taken_for_polars(tmp_path):
     """Polars was detected by a `get_column` attribute, which such a pandas
     frame has: the fallback then called polars methods on it."""
     df = pd.DataFrame({"get_column": [1, 2], "m": MIXED})
-    assert _csv(df) == ["get_column,m", "1,x", "2,1"]
+    assert csv_lines(df) == ["get_column,m", "1,x", "2,1"]
     write_worksheet(df, str(tmp_path / "out.xlsx"))
     sheet = openpyxl.load_workbook(tmp_path / "out.xlsx").active
     assert [c.value for c in sheet["A"]] == ["get_column", 1, 2]

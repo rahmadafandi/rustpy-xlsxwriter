@@ -26,12 +26,14 @@ ROWS = [{"a": 1, "b": 2}]
 # Enough rows to pass the 64 KiB chunk, so the file is really open when the
 # last record fails.
 BIG = [{"a": "x" * 40} for _ in range(20_000)]
+# The record appended to BIG that fails.
+LATE = r"^record 20000: no column 'UNKNOWN'"
 
 
 def test_the_old_file_survives_a_late_failure(tmp_path):
     path = tmp_path / "out.csv"
     path.write_text("IMPORTANT,DATA\n1,2\n")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(path))
     assert path.read_text() == "IMPORTANT,DATA\n1,2\n"
 
@@ -39,7 +41,7 @@ def test_the_old_file_survives_a_late_failure(tmp_path):
 def test_nothing_extra_is_left_in_the_directory(tmp_path):
     path = tmp_path / "out.csv"
     path.write_text("old\n")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(path))
     assert [p.name for p in tmp_path.iterdir()] == ["out.csv"]
 
@@ -87,6 +89,7 @@ def test_a_large_write_still_streams(tmp_path):
 # --- targets that cannot be renamed into place -----------------------------
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlinks need POSIX")
 def test_a_symlink_is_followed_not_replaced(tmp_path):
     real, link = tmp_path / "real.csv", tmp_path / "link.csv"
     real.write_text("old\n")
@@ -119,12 +122,13 @@ def test_dev_stdout_is_written_through(capfd):
     assert capfd.readouterr().out.endswith("a\n1\n2\n")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlinks need POSIX")
 def test_a_failed_write_through_a_symlink_keeps_the_link(tmp_path):
     real, link = tmp_path / "real.csv", tmp_path / "link.csv"
     real.write_text("old\n")
     link.symlink_to(real)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
 
     assert link.is_symlink()
@@ -138,7 +142,7 @@ def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
     first.write_text("old\n")
     os.link(first, second)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(first))
 
     assert first.exists() and second.exists()
@@ -158,7 +162,7 @@ def test_a_failed_write_to_a_hard_link_keeps_both_names(tmp_path):
 def test_the_old_file_survives_whatever_its_name(tmp_path, name):
     path = tmp_path / os.fsdecode(name)
     path.write_text("OLD CONTENT")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(path))
     assert path.read_text() == "OLD CONTENT"
     assert [p.name for p in tmp_path.iterdir()] == [path.name]
@@ -167,6 +171,7 @@ def test_the_old_file_survives_whatever_its_name(tmp_path, name):
     assert [p.name for p in tmp_path.iterdir()] == [path.name]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlinks need POSIX")
 def test_a_failed_write_whose_destination_vanished_keeps_the_link(tmp_path):
     """The destination a dangling symlink got is removed through the link's
     target. Once that cannot be resolved, the link itself must stay."""
@@ -178,16 +183,17 @@ def test_a_failed_write_whose_destination_vanished_keeps_the_link(tmp_path):
         real.unlink()
         yield {"a": 1, "UNKNOWN": 2}
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(rows(), str(link))
     assert link.is_symlink()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlinks need POSIX")
 def test_a_failed_write_through_a_dangling_symlink_removes_what_it_made(tmp_path):
     real, link = tmp_path / "real.csv", tmp_path / "link.csv"
     link.symlink_to(real)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=LATE):
         write_csv(BIG + [{"a": 1, "UNKNOWN": 2}], str(link))
 
     assert link.is_symlink()
@@ -206,6 +212,7 @@ def test_a_full_device_raises_enospc_on_the_arrow_path(lib):
     assert info.value.errno == errno.ENOSPC
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlinks need POSIX")
 def test_a_symlink_at_the_temporary_name_is_not_followed(tmp_path):
     """The temporary name is predictable, and a symlink planted there used to
     redirect the write to its destination. The xlsx save shares the code."""

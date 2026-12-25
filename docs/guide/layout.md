@@ -48,9 +48,9 @@ write_worksheet(
 ```
 
 1.  `(wide, tall)`: one page wide, as many tall as needed. Cannot be combined
-    with `scale`.
+    with `scale`. A list works too, here and in `print_area`.
 2.  The header row on every printed page. Takes a row index or a
-    `(first, last)` pair; `repeat_columns` works the same way.
+    `(first, last)` pair (tuple or list); `repeat_columns` works the same way.
 3.  In inches. Sides left out keep Excel's defaults.
 4.  Excel's header and footer codes: `&R` right section, `&P` page number,
     `&N` page count.
@@ -65,7 +65,10 @@ All keys: `landscape`, `paper_size`, `margins`, `print_area`, `repeat_rows`,
     An unknown key raises, and so does `scale` together with `fit_to_pages`.
     Values Excel would refuse raise `ValueError` rather than being dropped:
     `scale` outside 10 to 400, a `header` or `footer` over 255 characters, a
-    negative margin, an inverted `print_area` or repeat range.
+    negative margin, an inverted `print_area` or repeat range, and a
+    `first_page_number` of 0. A picture code (`&G` or `&[Picture]`) in
+    `header` or `footer` raises too, since there is no option to supply the
+    image.
 
 ### A complete report
 
@@ -205,7 +208,9 @@ this) and pass the path. A button runs one of its macros:
 ```
 
 - The file must be named `.xlsm`, since Excel refuses macros in any other; a
-  path that is not is refused before anything is written.
+  path that is not is refused before anything is written. The reverse holds
+  too: an `.xlsm` path without `vba_project` raises, so pass one or save as
+  `.xlsx`.
 - A button takes `macro`, `caption`, `row`, `col`, `width`, `height` (pixels,
   above 0) and `alt_text`. Two at one cell, or an empty `macro`, raise
   `ValueError`.

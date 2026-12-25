@@ -1,6 +1,7 @@
 //! Choosing the data columns to write, from a `columns` list.
 
 use pyo3::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 /// Refuse data whose columns repeat a name.
 ///
@@ -11,13 +12,27 @@ use pyo3::prelude::*;
 /// so the Excel writer used to fail with `AttributeError: 'DataFrame' object
 /// has no attribute 'tolist'` from inside the column loop.
 pub fn reject_duplicate_headers(headers: &[String]) -> PyResult<()> {
-    let mut seen: std::collections::HashSet<&str> =
-        std::collections::HashSet::with_capacity(headers.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(headers.len());
     for header in headers {
         if !seen.insert(header.as_str()) {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
                 "the data has two columns named '{header}'. Two columns with one header make \
                  every option keyed by column name ambiguous; rename one before writing."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a `columns` list that names a column twice: it would write the
+/// column twice under one header, which makes every option keyed by column
+/// name ambiguous.
+pub fn refuse_repeats(names: &[String]) -> PyResult<()> {
+    let mut seen = HashSet::with_capacity(names.len());
+    for name in names {
+        if !seen.insert(name.as_str()) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "columns: '{name}' is listed more than once"
             )));
         }
     }
@@ -37,12 +52,20 @@ pub fn select_indices(
     read_only: &[&str],
 ) -> PyResult<Option<Vec<usize>>> {
     reject_duplicate_headers(headers)?;
+    let missing = |what: &str, name: &str| {
+        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+            "{what}: '{name}' is not in the data (available: {})",
+            headers.join(", ")
+        ))
+    };
+    let position: HashMap<&str, usize> = headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.as_str(), i))
+        .collect();
     for name in read_only {
-        if !headers.iter().any(|h| h == name) {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "note_columns: '{name}' is not in the data (available: {})",
-                headers.join(", ")
-            )));
+        if !position.contains_key(name) {
+            return Err(missing("note_columns", name));
         }
     }
     let Some(names) = columns else {
@@ -55,27 +78,17 @@ pub fn select_indices(
                 .collect(),
         ));
     };
-    let mut indices: Vec<usize> = Vec::with_capacity(names.len());
-    for name in names {
-        // A repeat would write the column twice under one header, which makes
-        // every option keyed by column name ambiguous.
-        if names.iter().filter(|n| *n == name).count() > 1 {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "columns: '{name}' is listed more than once"
-            )));
-        }
-        match headers.iter().position(|h| h == name) {
-            Some(idx) => indices.push(idx),
-            None => {
-                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                    "columns: '{}' is not in the data (available: {})",
-                    name,
-                    headers.join(", ")
-                )))
-            }
-        }
-    }
-    Ok(Some(indices))
+    refuse_repeats(names)?;
+    names
+        .iter()
+        .map(|name| {
+            position
+                .get(name.as_str())
+                .copied()
+                .ok_or_else(|| missing("columns", name))
+        })
+        .collect::<PyResult<_>>()
+        .map(Some)
 }
 
 /// Apply a selection to a header list, or hand it back untouched.

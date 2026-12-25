@@ -431,3 +431,9 @@ def test_the_appended_part_carries_no_header(tmp_path):
     with open(path, "ab") as handle:
         write_csv(SECOND, handle)
     assert path.read_text() == "a,b\n1,2\na,b\n3,4\n"
+
+
+@pytest.mark.parametrize("delimiter", [",,", "", "é"])
+def test_the_delimiter_must_be_one_ascii_byte(delimiter):
+    with pytest.raises(ValueError, match="CSV delimiter must be a single ASCII byte"):
+        write_csv([{"a": 1}], io.BytesIO(), delimiter=delimiter)

@@ -1,7 +1,7 @@
 //! Explicit column widths, from `column_width` and `column_widths`.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use rust_xlsxwriter::Worksheet;
 
 use crate::errors::{warn_py, xlsx_err};
@@ -17,7 +17,10 @@ fn is_valid_width(w: f64) -> bool {
 
 /// A width, or a `TypeError` naming where it was given.
 fn width_of(val: &Bound<'_, PyAny>, at: &str) -> PyResult<f64> {
-    val.extract().map_err(|_| {
+    let number = (!val.is_instance_of::<pyo3::types::PyBool>())
+        .then(|| val.extract().ok())
+        .flatten();
+    number.ok_or_else(|| {
         let name = val
             .get_type()
             .name()
@@ -45,6 +48,7 @@ pub fn apply_column_widths(
     py: Python,
 ) -> PyResult<()> {
     let ncols = headers.len() as u16;
+    let sheet = worksheet.name().to_string();
 
     if let Some(w) = uniform {
         if is_valid_width(w) {
@@ -64,7 +68,7 @@ pub fn apply_column_widths(
 
     if let Ok(dict) = spec.cast::<PyDict>() {
         for (key, val) in dict.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "column_widths")?;
             let width = width_of(&val, &format!("column_widths['{name}']"))?;
             match headers.iter().position(|h| h == &name) {
                 Some(idx) if is_valid_width(width) => {
@@ -74,20 +78,21 @@ pub fn apply_column_widths(
                 }
                 Some(_) => warn_py(
                     py,
-                    &format!("column_widths: invalid width {width} for '{name}', skipped"),
+                    &format!("column_widths on sheet '{sheet}': invalid width {width} for '{name}', skipped"),
                 )?,
                 None => warn_py(
                     py,
-                    &format!("column_widths: unknown column '{name}', skipped"),
+                    &format!("column_widths on sheet '{sheet}': unknown column '{name}', skipped"),
                 )?,
             }
         }
-    } else if let Ok(list) = spec.cast::<PyList>() {
-        for (idx, item) in list.iter().enumerate() {
-            if idx as u16 >= ncols {
+    } else if spec.cast::<PyList>().is_ok() || spec.cast::<PyTuple>().is_ok() {
+        for (idx, item) in spec.try_iter()?.enumerate() {
+            let item = item?;
+            if idx >= headers.len() {
                 warn_py(
                     py,
-                    &format!("column_widths: index {idx} out of range ({ncols} columns), skipped"),
+                    &format!("column_widths on sheet '{sheet}': index {idx} out of range ({ncols} columns), skipped"),
                 )?;
                 continue;
             }
@@ -103,13 +108,13 @@ pub fn apply_column_widths(
             } else {
                 warn_py(
                     py,
-                    &format!("column_widths: invalid width {width} at index {idx}, skipped"),
+                    &format!("column_widths on sheet '{sheet}': invalid width {width} at index {idx}, skipped"),
                 )?;
             }
         }
     } else {
         return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "column_widths must be a dict (by column name) or a list (positional)",
+            "column_widths must be a dict (by column name) or a list or tuple (positional)",
         ));
     }
 

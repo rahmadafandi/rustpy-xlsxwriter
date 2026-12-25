@@ -7,10 +7,10 @@ tests pin the computed range for every data path and every row offset.
 
 import io
 import warnings
-import zipfile
 
 import openpyxl
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -184,14 +184,9 @@ def _hidden(buf, sheet="Data"):
     return [r for r in range(2, ws.max_row + 1) if ws.row_dimensions[r].hidden]
 
 
-def _xml(buf, part="xl/worksheets/sheet1.xml"):
-    buf.seek(0)
-    return zipfile.ZipFile(buf).read(part).decode()
-
-
 def test_a_list_keeps_the_rows_holding_one_of_its_values():
     buf = _write({"region": ["North", "South"]})
-    xml = _xml(buf)
+    xml = sheet_xml(buf)
     assert '<autoFilter ref="A1:C5">' in xml
     assert '<filter val="North"/>' in xml and '<filter val="South"/>' in xml
     # Excel trims and ignores case, so "north " matches "North" and stays.
@@ -200,7 +195,7 @@ def test_a_list_keeps_the_rows_holding_one_of_its_values():
 
 def test_none_in_a_list_keeps_blanks():
     buf = _write({"note": [None, "order"]})
-    assert 'blank="1"' in _xml(buf)
+    assert 'blank="1"' in sheet_xml(buf)
     assert _hidden(buf) == [4, 5]
 
 
@@ -217,25 +212,25 @@ def test_numbers_in_a_list():
 
 def test_a_custom_condition():
     buf = _write({"amount": {"criteria": ">", "value": 15}})
-    assert '<customFilter operator="greaterThan" val="15"/>' in _xml(buf)
+    assert '<customFilter operator="greaterThan" val="15"/>' in sheet_xml(buf)
     assert _hidden(buf) == [2]
 
 
 def test_two_conditions_joined_by_and():
     buf = _write({"amount": {"criteria": ">=", "value": 20, "and": {"criteria": "<", "value": 40}}})
-    assert '<customFilters and="1">' in _xml(buf)
+    assert '<customFilters and="1">' in sheet_xml(buf)
     assert _hidden(buf) == [2, 5]
 
 
 def test_two_conditions_joined_by_or():
     buf = _write({"amount": {"criteria": "<", "value": 15, "or": {"criteria": ">", "value": 35}}})
-    assert "<customFilters>" in _xml(buf)
+    assert "<customFilters>" in sheet_xml(buf)
     assert _hidden(buf) == [3, 4]
 
 
 def test_text_criteria():
     buf = _write({"note": {"criteria": "contains", "value": "order"}})
-    assert 'val="*order*"' in _xml(buf)
+    assert 'val="*order*"' in sheet_xml(buf)
     assert _hidden(buf) == [3]
     assert _hidden(_write({"note": {"criteria": "begins_with", "value": "re"}})) == [2, 3, 5]
 
@@ -247,14 +242,14 @@ def test_filters_on_two_columns_both_apply():
 
 def test_true_still_means_buttons_only():
     buf = _write(True)
-    assert "<autoFilter" in _xml(buf)
+    assert "<autoFilter" in sheet_xml(buf)
     assert _hidden(buf) == []
 
 
 def test_an_unknown_column_warns_and_keeps_the_buttons():
     with pytest.warns(UserWarning, match="ghost"):
         buf = _write({"ghost": ["x"]})
-    assert "<autoFilter" in _xml(buf)
+    assert "<autoFilter" in sheet_xml(buf)
     assert _hidden(buf) == []
 
 
@@ -351,8 +346,8 @@ def test_numpy_numbers_filter_like_python_ones():
 def test_an_empty_dict_turns_the_filter_on_in_both_apis():
     buf = io.BytesIO()
     FastExcel(buf).sheet("Data", ROWS, autofilter={}).save()
-    assert "<autoFilter" in _xml(buf)
-    assert "<autoFilter" in _xml(_write({}))
+    assert "<autoFilter" in sheet_xml(buf)
+    assert "<autoFilter" in sheet_xml(_write({}))
 
 
 def _dated(kind):
@@ -711,6 +706,6 @@ def test_a_wildcard_or_padded_condition_value_is_refused(value):
 
 
 def test_a_wildcard_under_greater_than_is_kept():
-    write_worksheet(
-        [{"a": "abc"}], io.BytesIO(), autofilter={"a": {"criteria": ">", "value": "a*"}}
-    )
+    buf = io.BytesIO()
+    write_worksheet([{"a": "abc"}], buf, autofilter={"a": {"criteria": ">", "value": "a*"}})
+    assert '<customFilter operator="greaterThan" val="a*"/>' in sheet_xml(buf)

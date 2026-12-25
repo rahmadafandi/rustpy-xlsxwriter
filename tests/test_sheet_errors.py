@@ -89,7 +89,7 @@ def test_distinct_formula_header_still_works(tmp_path):
 @pytest.mark.parametrize("source", SOURCES)
 def test_row_limit_names_the_sheet_and_the_record(tmp_path, source):
     data = _frames({"a": [1, 2, 3]})[source]
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(ValueError) as exc:
         write_worksheet(data, str(tmp_path / "out.xlsx"), sheet_name="Data", header_row=NEAR_END)
     message = str(exc.value)
     assert "sheet 'Data'" in message
@@ -112,21 +112,21 @@ def test_row_limit_names_the_failing_sheet_of_several(tmp_path):
         ("Fine", [{"a": 1}, {"a": 2}, {"a": 3}]),
         ("Overflow", [{"a": 1}, {"a": 2}, {"a": 3}]),
     ]
-    with pytest.raises(RuntimeError, match="sheet 'Overflow': record 2"):
+    with pytest.raises(ValueError, match="^sheet 'Overflow': record 2"):
         write_worksheets(sheets, str(tmp_path / "out.xlsx"), header_row={"Overflow": NEAR_END})
 
 
 def test_column_limit_names_the_sheet(tmp_path):
     record = {f"c{i}": i for i in range(16_385)}
     with pytest.raises(
-        RuntimeError, match="sheet 'Wide' has 16385 columns, past Excel's limit of 16384"
+        ValueError, match="^sheet 'Wide' has 16385 columns, past Excel's limit of 16384"
     ):
         write_worksheet([record], str(tmp_path / "out.xlsx"), sheet_name="Wide")
 
 
 def test_formula_columns_count_towards_the_column_limit(tmp_path):
     record = {f"c{i}": i for i in range(16_384)}
-    with pytest.raises(RuntimeError, match="16385 columns"):
+    with pytest.raises(ValueError, match="16385 columns"):
         write_worksheet([record], str(tmp_path / "out.xlsx"), formula_columns={"f": "=1"})
 
 

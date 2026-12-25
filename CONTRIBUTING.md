@@ -32,10 +32,12 @@ anything).
 | `make bench-save` / `make bench-compare` | save a baseline, then compare against it; fails on a 10% slower median |
 | `make bench-xlsxwriter` | `benchmarks/benchmark.py`, the rustpy vs xlsxwriter numbers in the README |
 
-CI runs `make test`, the linters and every script in `examples/` on each pull
-request, and builds the docs with `mkdocs build --strict`, so run them before
-you push. The tests in `test_formula_recalc.py` need LibreOffice (`soffice`) and
-are skipped without it.
+CI runs `make test` (on Linux, Windows and free-threaded 3.14t), the linters,
+`mypy --strict` on the package and `tests/typecheck/usage.py`, and every script
+in `examples/` on each pull request, and builds the docs with
+`mkdocs build --strict`, so run them before you push. The tests in
+`test_formula_recalc.py` need LibreOffice (`soffice`); CI installs it, locally
+they are skipped without it.
 
 ## Layout
 
@@ -79,9 +81,9 @@ docs/                   mkdocs site
 
 ## Issues and pull requests
 
-- Open a [bug report](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.md)
+- Open a [bug report](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=bug_report.yml)
   with your Python version, OS and a minimal reproduction, or a
-  [feature request](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.md)
+  [feature request](https://github.com/rahmadafandi/rustpy-xlsxwriter/issues/new?template=feature_request.yml)
   describing the use case.
 - For a pull request, branch from `master`, add tests for the change, and
   describe what it does and why in the PR body.

@@ -196,7 +196,10 @@ impl Outline {
             return Ok(());
         }
         for (from, to, collapsed) in &self.columns {
-            let what = format!("outline: group '{from}'..'{to}'");
+            let what = format!(
+                "outline on sheet '{}': group '{from}'..'{to}'",
+                worksheet.name()
+            );
             let (Some(first), Some(last)) = (
                 column_index(headers, from, &what, py)?,
                 column_index(headers, to, &what, py)?,

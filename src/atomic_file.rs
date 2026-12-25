@@ -172,9 +172,14 @@ impl TempFile {
             .expect("the file is only closed when placed or dropped")
     }
 
-    /// Close the finished file and rename it onto `target`.
+    /// Flush the finished file to disk, close it and rename it onto
+    /// `target`. Without the sync a write error the OS reports late, or a
+    /// crash soon after, could leave an empty or partial file renamed over
+    /// the old one; on an error the temporary is removed instead.
     pub fn place(mut self, target: &Path) -> std::io::Result<()> {
-        drop(self.file.take());
+        if let Some(file) = self.file.take() {
+            file.sync_all()?;
+        }
         std::fs::rename(&self.path, target)?;
         self.placed = true;
         Ok(())

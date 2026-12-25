@@ -374,6 +374,15 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
     reject_unknown_keys(map, chart, &KEYS)?;
     let get = |key: &str| map.get_item(key);
     let text = |key: &str| -> PyResult<Option<String>> { opt_at(map, key, chart) };
+    let title = |key: &str| -> PyResult<Option<String>> {
+        let t = text(key)?;
+        if t.as_deref() == Some("") {
+            return Err(value_err(format!(
+                "{chart}: '{key}' is empty; leave it out for no title"
+            )));
+        }
+        Ok(t)
+    };
 
     let kind = chart_type(
         &get("type")?
@@ -433,6 +442,16 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         }
     }
 
+    if matches!(kind, ChartType::Pie | ChartType::Doughnut) {
+        for key in ["x_axis", "y_axis", "y2_axis"] {
+            if map.contains(key)? {
+                return Err(value_err(format!(
+                    "{chart}: a pie or doughnut chart has no axes, so '{key}' has nothing to name"
+                )));
+            }
+        }
+    }
+
     if map.contains("y2_axis")? && !series.iter().any(|s| s.secondary_axis) {
         return Err(value_err(format!(
             "{chart}: 'y2_axis' names the secondary axis, but no series has \
@@ -459,10 +478,10 @@ fn parse(map: &Bound<'_, PyDict>, chart: &str) -> PyResult<Spec> {
         categories,
         row: opt_num_at(map, "row", chart)?,
         col: opt_num_at(map, "col", chart)?,
-        title: text("title")?,
-        x_axis: text("x_axis")?,
-        y_axis: text("y_axis")?,
-        y2_axis: text("y2_axis")?,
+        title: title("title")?,
+        x_axis: title("x_axis")?,
+        y_axis: title("y_axis")?,
+        y2_axis: title("y2_axis")?,
         width: size("width")?,
         height: size("height")?,
         style: style.map(|s| s as u8),
@@ -898,9 +917,6 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
             .ok_or_else(|| value_err(format!("{at}: needs 'source', the data sheet it reads")))
             .and_then(|v| extract_as(&v, "source", &at))?;
         let position: Option<usize> = opt_num_at(&chart, "position", &at)?;
-        for key in CHARTSHEET_KEYS {
-            chart.del_item(key).ok();
-        }
         for (key, does) in [
             ("row", "places"),
             ("col", "places"),
@@ -913,6 +929,16 @@ pub fn parse_chartsheets(spec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<Charts
                      filling its tab"
                 )));
             }
+        }
+        let known: Vec<&str> = KEYS
+            .iter()
+            .filter(|k| !matches!(**k, "row" | "col" | "width" | "height"))
+            .chain(&CHARTSHEET_KEYS)
+            .copied()
+            .collect();
+        reject_unknown_keys(&chart, &at, &known)?;
+        for key in CHARTSHEET_KEYS {
+            chart.del_item(key).ok();
         }
         let spec = parse(&chart, &at)?;
         out.push(Chartsheet {

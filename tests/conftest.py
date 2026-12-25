@@ -1,4 +1,6 @@
+import io
 import random
+import zipfile
 from typing import Any, Dict, List
 
 import openpyxl
@@ -19,6 +21,22 @@ def load_sheet(target, sheet=None):
 def sheet_values(target, sheet=None):
     """Every row of a written sheet, as tuples of cell values."""
     return list(load_sheet(target, sheet).values)
+
+
+def csv_lines(data, **kwargs):
+    """`data` written by write_csv, as decoded lines."""
+    from rustpy_xlsxwriter import write_csv
+
+    buf = io.BytesIO()
+    write_csv(data, buf, **kwargs)
+    return buf.getvalue().decode().splitlines()
+
+
+def sheet_xml(target, part="xl/worksheets/sheet1.xml"):
+    """One part of a written workbook, from a path or buffer, as text."""
+    if hasattr(target, "seek"):
+        target.seek(0)
+    return zipfile.ZipFile(target).read(part).decode()
 
 
 class Positional:
@@ -80,7 +98,8 @@ def _make_record(fake: Faker) -> Dict[str, Any]:
         "datetime": fake.date_time() if random.random() > 0.2 else None,
         "timestamp": fake.date_time() if random.random() > 0.2 else None,
         "time": fake.time() if random.random() > 0.2 else None,
-        "dict": {"name": fake.name(), "email": fake.email()},
+        # Records refuse nested values; this is the text they used to become.
+        "dict": str({"name": fake.name(), "email": fake.email()}),
     }
 
 
@@ -102,3 +121,17 @@ def small_records():
 def medium_records():
     """1000 records for moderate tests."""
     return generate_records(1000)
+
+
+class _Polars:
+    """polars, imported on first use: a test that touches it is skipped where
+    polars has no wheel (free-threaded builds) instead of its whole module.
+    Use it only inside a test or a lambda, never at import time."""
+
+    def __getattr__(self, name):
+        if name.startswith("_"):  # pytest probes collected names for markers
+            raise AttributeError(name)
+        return getattr(pytest.importorskip("polars"), name)
+
+
+pl = _Polars()

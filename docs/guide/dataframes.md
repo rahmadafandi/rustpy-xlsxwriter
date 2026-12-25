@@ -48,8 +48,10 @@
 The examples below reuse `rows`, `df` and the imports above.
 
 Records take their header from the first record. DataFrames and Arrow tables
-are read through the Arrow C Data Interface without copying, and no
-`.to_pandas()` is needed for polars. Anything that exposes
+are read through the Arrow C Data Interface, and no `.to_pandas()` is needed
+for polars. polars frames, Arrow tables and pandas numeric or Arrow-backed
+columns are read in place. A pandas `object` column (Python strings, for
+instance) is converted by pyarrow first, which copies it. Anything that exposes
 `__arrow_c_stream__`, such as a `RecordBatchReader`, works too.
 
 ## The pandas index
@@ -72,8 +74,8 @@ FastExcel("totals.xlsx").sheet("Data", sales.groupby("region").sum().reset_index
 ## Selecting columns
 
 `columns` picks and orders the columns to write, without slicing the data in
-Python first. It works for xlsx and CSV alike, on every input type, and stays
-zero-copy on the Arrow path:
+Python first. It works for xlsx and CSV alike, on every input type, and on
+the Arrow path the writer skips the columns left out:
 
 ```python
 from rustpy_xlsxwriter import FastExcel, write_worksheet
@@ -87,6 +89,8 @@ For `write_worksheets`, `columns` is keyed by sheet name; see
 
 ??? note "Rules"
 
+    - `columns=[]` raises `ValueError`, since there would be nothing to
+      write.
     - A name that is not in the data, or one listed twice, raises
       `ValueError`. Unlike the styling options, this one decides the shape of
       the file, so a silent drop would hand back something that looks

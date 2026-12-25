@@ -9,6 +9,7 @@ import re
 import zipfile
 
 import pytest
+from conftest import sheet_xml
 
 from rustpy_xlsxwriter import FastExcel, write_worksheet, write_worksheets
 
@@ -24,19 +25,15 @@ def _write(tmp_path, spec, rows=None, **kwargs):
     return path
 
 
-def _xml(path):
-    return zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
-
-
 def _lines(path):
     """``(source range, target cell)`` for each sparkline."""
-    return re.findall(r"<xm:f>(.*?)</xm:f><xm:sqref>(.*?)</xm:sqref>", _xml(path))
+    return re.findall(r"<xm:f>(.*?)</xm:f><xm:sqref>(.*?)</xm:sqref>", sheet_xml(path))
 
 
 def _group(path):
     # The plural <sparklineGroups> container wraps it, so anchor on the
     # attribute boundary rather than the tag prefix.
-    m = re.search(r"<x14:sparklineGroup[ >][^>]*>", _xml(path))
+    m = re.search(r"<x14:sparklineGroup[ >][^>]*>", sheet_xml(path))
     return m.group(0) if m else ""
 
 
@@ -131,12 +128,12 @@ def test_point_toggles(tmp_path):
 
 def test_color(tmp_path):
     path = _write(tmp_path, {"trend": {"from": "q1", "to": "q4", "color": "#FF0000"}})
-    assert 'colorSeries rgb="FFFF0000"' in _xml(path)
+    assert 'colorSeries rgb="FFFF0000"' in sheet_xml(path)
 
 
 def test_color_survives_a_style(tmp_path):
     spec = {"trend": {"from": "q1", "to": "q4", "color": "#FF0000", "style": 5}}
-    assert 'colorSeries rgb="FFFF0000"' in _xml(_write(tmp_path, spec))
+    assert 'colorSeries rgb="FFFF0000"' in sheet_xml(_write(tmp_path, spec))
 
 
 # --- validation -------------------------------------------------------------

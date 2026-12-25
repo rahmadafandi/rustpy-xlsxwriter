@@ -96,9 +96,91 @@ def test_float32_fallback_matches_the_arrow_path():
     assert _csv(frame) == ["f", "0.1"]
 
 
-def test_xlsx_still_holds_the_widened_float32(tmp_path):
+def test_xlsx_holds_the_short_float32_and_float16(tmp_path):
     pa = pytest.importorskip("pyarrow")
+    np = pytest.importorskip("numpy")
     openpyxl = pytest.importorskip("openpyxl")
     path = tmp_path / "out.xlsx"
-    write_worksheet(pa.table({"f": pa.array([0.1], pa.float32())}), str(path))
-    assert openpyxl.load_workbook(path).active.cell(2, 1).value == 0.10000000149011612
+    table = pa.table(
+        {
+            "f": pa.array([0.1], pa.float32()),
+            "h": pa.array(np.array([0.1], np.float16)),
+        }
+    )
+    write_worksheet(table, str(path))
+    assert [c.value for c in openpyxl.load_workbook(path).active[2]] == [0.1, 0.1]
+
+
+def test_float16_keeps_its_own_short_text():
+    pa = pytest.importorskip("pyarrow")
+    np = pytest.importorskip("numpy")
+    values = np.array([0.1, 0.2, 65504, 6e-8], np.float16)
+    assert _csv(pa.table({"h": pa.array(values)})) == ["h", "0.1", "0.2", "65500.0", "6e-8"]
+
+
+def test_numpy_float32_and_float16_scalars_keep_their_short_text():
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    row = {"f": np.float32(0.1), "h": np.float16(0.1), "d": np.float64(0.1)}
+    assert _csv([row, row]) == ["f,h,d", "0.1,0.1,0.1", "0.1,0.1,0.1"]
+    mixed = pd.DataFrame({"o": pd.Series([np.float32(0.1), np.float16(0.2), "x"], dtype=object)})
+    assert _csv(mixed) == ["o", "0.1", "0.2", "x"]
+
+
+class _Short(io.RawIOBase):
+    """A raw file that takes half of each write and says so."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        taken = bytes(data[: max(1, len(data) // 2)])
+        self.buf += taken
+        return len(taken)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda rows: rows,
+        lambda rows: pytest.importorskip("pandas").DataFrame(rows),
+        lambda rows: pytest.importorskip("polars").DataFrame(rows),
+    ],
+    ids=["records", "pandas", "polars"],
+)
+def test_a_writer_that_takes_part_of_each_write_gets_all_of_it(make):
+    rows = [{"a": i, "s": "x" * 10} for i in range(20000)]
+    target = _Short()
+    write_csv(make(rows), target)
+    expected = _csv(rows)
+    assert bytes(target.buf).decode().splitlines() == expected
+
+
+def test_empty_records_with_columns_write_the_header():
+    assert _csv([], columns=["a", "b"]) == ["a,b"]
+    assert _csv(iter([]), columns=["a"]) == ["a"]
+    assert _csv([], columns=["a"], header=False) == []
+    with pytest.raises(ValueError, match=r"^columns: the list is empty"):
+        _csv([], columns=[])
+    with pytest.raises(ValueError, match=r"^columns: 'a' is listed more than once"):
+        _csv([], columns=["a", "a"])
+
+
+@pytest.mark.parametrize(
+    "value, what",
+    [([1], "a list"), ((1,), "a tuple"), ({"x": 1}, "a dict"), ({1}, "a set")],
+)
+def test_a_container_in_a_record_is_refused(value, what):
+    with pytest.raises(ValueError, match=rf"^record 1, key 'v': .*{what}"):
+        _csv([{"v": 1}, {"v": value}])
+    with pytest.raises(ValueError, match=rf"^record 0, key 'v': .*{what}"):
+        _csv([{"v": value}])
+
+
+def test_an_array_in_a_record_is_refused():
+    np = pytest.importorskip("numpy")
+    with pytest.raises(ValueError, match=r"^record 0, key 'v': .*an array"):
+        _csv([{"v": np.array([1, 2])}])

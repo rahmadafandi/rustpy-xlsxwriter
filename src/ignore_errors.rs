@@ -112,8 +112,9 @@ impl IgnoreErrors {
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("ignore_errors on sheet '{}'", worksheet.name());
         for (column, error) in &self.0 {
-            let Some(idx) = column_index(headers, column, "ignore_errors", py)? else {
+            let Some(idx) = column_index(headers, column, &what, py)? else {
                 continue;
             };
             // Checked above for an unknown column, but there is no range.

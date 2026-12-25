@@ -8,8 +8,8 @@ import warnings
 import numpy as np
 import openpyxl
 import pandas as pd
-import polars as pl
 import pytest
+from conftest import pl
 
 from rustpy_xlsxwriter import write_csv, write_worksheet, write_worksheets
 
@@ -31,16 +31,16 @@ def _read(data, **kwargs):
 @pytest.mark.parametrize(
     "data",
     [
-        [{"n": v} for v in VALUES],
-        [{"n": np.int64(v)} for v in VALUES],
-        pd.DataFrame({"n": np.array(VALUES, dtype="int64")}),
-        pd.DataFrame({"n": pd.Series(VALUES, dtype=object)}),
-        pl.DataFrame({"n": VALUES}),
+        lambda: [{"n": v} for v in VALUES],
+        lambda: [{"n": np.int64(v)} for v in VALUES],
+        lambda: pd.DataFrame({"n": np.array(VALUES, dtype="int64")}),
+        lambda: pd.DataFrame({"n": pd.Series(VALUES, dtype=object)}),
+        lambda: pl.DataFrame({"n": VALUES}),
     ],
     ids=["records", "numpy", "pandas", "pandas-object", "polars"],
 )
 def test_past_two_to_the_53_is_text_with_one_warning(data):
-    got, warned = _read(data)
+    got, warned = _read(data())
     assert got == EXPECTED
     assert warned == [
         "sheet 'Sheet1', column 'n': 3 integers beyond 2^53 written as text, since "

@@ -22,7 +22,7 @@ sheet, so a second `.sheet()` call raises `ValueError`.
 
 ## Choosing the format
 
-`output_format` accepts `"xlsx"`, `"csv"` or `"tsv"` and overrides the
+`output_format` accepts `"xlsx"`, `"csv"` or `"tsv"`, in any case, and overrides the
 extension, so a `.txt` target can hold CSV. A buffer has no extension, so
 name the format there; this is how a web handler returns CSV without touching
 the disk:
@@ -37,7 +37,8 @@ csv_bytes = buf.getvalue()
 
 A file object with a `.name`, such as one from `open("out.csv", "wb")`,
 takes its format from that name. A file opened in text mode (`"w"`) raises
-`TypeError`: open it with `"wb"`.
+`TypeError`, for xlsx too: open it with `"wb"`. More on file objects under
+[CSV, TSV and buffers](../getting-started.md#csv-tsv-and-buffers).
 
 For a delimiter other than `,` or tab, call `write_csv` directly.
 
@@ -113,12 +114,13 @@ target is ignored, and the builder says so.
 
 ??? note "Numbers, dates and empty column lists"
 
-    - A float32 column is written with its short text, `0.1` rather than
-      `0.10000000149011612`.
+    - A float32 or float16 value is written with its short text, `0.1`
+      rather than `0.10000000149011612`. In xlsx it is stored as that short
+      decimal too, from a DataFrame column or a numpy scalar in a record.
     - An Arrow `date64` value that falls on a whole day is written as a date.
     - `columns=[]`, or data that has no columns, raises `ValueError`, since
-      there would be nothing to write. An empty list of records still writes
-      an empty file.
+      there would be nothing to write, for xlsx as well. An empty list of
+      records writes an empty file, or just the header with `columns=[...]`.
 
 ## Large files
 
@@ -139,10 +141,15 @@ stays flat too. A file object (a buffer such as `io.BytesIO`, or a file opened
 with `"wb"`) gets the output in chunks as well; bytes it has taken cannot be
 taken back, so a failed write may leave some rows in it.
 
-The rows go to a temporary file beside the target, renamed onto it when the
-write finishes. If the write fails part-way, whatever was at the path before
-is still there, and a reader never sees half a file. The target keeps its
-permissions.
+An Arrow stream that fails part-way raises its error rather than being read
+again, and a `KeyboardInterrupt` or `MemoryError` from it keeps its type. CSV
+through Arrow runs with the GIL released, so several exports in threads run
+in parallel.
+
+The rows go to a temporary file beside the target, flushed to disk and renamed
+onto it when the write finishes. If the write fails part-way, whatever was at
+the path before is still there, and a reader never sees half a file. The
+target keeps its permissions.
 
 ??? note "Targets written in place"
 

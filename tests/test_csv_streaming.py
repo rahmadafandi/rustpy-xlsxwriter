@@ -19,7 +19,7 @@ import textwrap
 
 import pytest
 
-from rustpy_xlsxwriter import write_csv
+from rustpy_xlsxwriter import write_csv, write_worksheet
 
 ROWS = 20_000  # about 600 KB of CSV: several chunks
 
@@ -94,17 +94,46 @@ class _FailingArrowFrame:
 
 
 @pytest.mark.parametrize("bom", [False, True])
-def test_arrow_retry_clears_what_already_reached_the_file(tmp_path, bom):
+def test_arrow_failure_before_the_first_batch_is_retried(tmp_path, bom):
     pd = pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
-    df = pd.DataFrame(_records())
     path = tmp_path / "out.csv"
-    write_csv(_FailingArrowFrame(df, good_batches=10), path, bom=bom)
-    data = path.read_bytes()
-    assert data.count(b"\xef\xbb\xbf") == (1 if bom else 0)
-    assert data == _to_bytes(_records(), bom=bom)
-    assert data.decode("utf-8-sig").splitlines()[:2] == ["id,name,score", "0,customer 0,0.0"]
-    assert len(data.splitlines()) == ROWS + 1
+    write_csv(_FailingArrowFrame(pd.DataFrame(_records()), good_batches=0), path, bom=bom)
+    assert path.read_bytes() == _to_bytes(_records(), bom=bom)
+
+
+def test_arrow_failure_after_the_first_batch_is_not_retried(tmp_path):
+    """The native exports fail, if at all, before the first batch, so a later
+    failure is the producer's own, and a retry would rewrite the file."""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    path = tmp_path / "out.csv"
+    path.write_bytes(b"old")
+    with pytest.raises(RuntimeError, match="stream broke"):
+        write_csv(_FailingArrowFrame(pd.DataFrame(_records()), good_batches=10), path)
+    assert path.read_bytes() == b"old"
+    assert os.listdir(tmp_path) == ["out.csv"]
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, MemoryError])
+@pytest.mark.parametrize("good", [0, 1])
+def test_an_arrow_producer_interrupt_keeps_its_type(exc, good):
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"a": list(range(10))})
+
+    class Stream:
+        def __arrow_c_stream__(self, requested_schema=None):
+            def gen():
+                yield from table.to_batches(max_chunksize=2)[:good]
+                raise exc
+
+            reader = pa.RecordBatchReader.from_batches(table.schema, gen())
+            return reader.__arrow_c_stream__(requested_schema)
+
+    with pytest.raises(exc, match="Failed to read Arrow batch"):
+        write_csv(Stream(), io.BytesIO())
+    with pytest.raises(exc, match="Failed to read Arrow batch"):
+        write_worksheet(Stream(), io.BytesIO())
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")

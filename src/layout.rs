@@ -8,7 +8,7 @@
 //! because their ranges depend on how many rows there turned out to be.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDict, PyList};
+use pyo3::types::{PyAnyMethods, PyDict};
 use rust_xlsxwriter::{Format, Worksheet};
 
 use crate::errors::{xlsx_err, LAST_COL, LAST_ROW};
@@ -227,7 +227,8 @@ impl SheetLayout {
             shows_blanks,
         } in &self.filters
         {
-            let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
+            let what = format!("autofilter on sheet '{}'", worksheet.name());
+            let Some(col) = crate::options::column_index(headers, column, &what, py)? else {
                 continue;
             };
             let numbers = self.unfilterable.has_numbers(col);
@@ -327,10 +328,14 @@ impl SheetLayout {
                 crate::table::subtotal_code(f)
             ),
             TotalsCell::Aggregate(f) => format!("={f}({letter}{first}:{letter}{last})"),
-            TotalsCell::Formula(t) => t
-                .replace("{col}", &letter)
-                .replace("{first}", &first.to_string())
-                .replace("{last}", &last.to_string()),
+            TotalsCell::Formula(t) => crate::formula::fill_placeholders(
+                t,
+                &[
+                    ("col", &letter),
+                    ("first", &first.to_string()),
+                    ("last", &last.to_string()),
+                ],
+            ),
         }
     }
 
@@ -395,6 +400,15 @@ name it Column1 and the header cell would no longer match"
     /// would overwrite, once the headers are known and before any row is
     /// written.
     pub fn check_totals_label(&self, headers: &[String]) -> PyResult<()> {
+        if let Some(label) = &self.totals_label {
+            let len = label.chars().count();
+            if len > 32_767 {
+                return Err(value_err(format!(
+                    "totals_label: the label is {len} characters, past the 32,767 Excel allows \
+                     in a cell"
+                )));
+            }
+        }
         let first = headers.first();
         if self.totals_label.is_some() && self.totals.iter().any(|(name, _)| Some(name) == first) {
             return Err(value_err(
@@ -432,8 +446,9 @@ drop one of them or move the aggregate to another column"
             .as_ref()
             .map(|f| crate::excel_write::with_row_format(f, self.row_format(row)));
 
+        let what = format!("totals_row on sheet '{}'", worksheet.name());
         for (name, function) in &self.totals {
-            let Some(col) = crate::options::column_index(headers, name, "totals_row", py)? else {
+            let Some(col) = crate::options::column_index(headers, name, &what, py)? else {
                 continue;
             };
             let formula = self.total_formula(function, col as u16, name, data_rows);
@@ -476,7 +491,13 @@ fn row_keyed<T>(
     for (key, val) in dict.iter() {
         let row: u32 = key
             .extract()
-            .map_err(|_| value_err(format!("{what}: row index must be a non-negative int")))?;
+            .ok()
+            .filter(|_| !crate::options::is_bool(&key))
+            .ok_or_else(|| {
+                value_err(format!(
+                    "{what}: row index must be a non-negative int, not {key}"
+                ))
+            })?;
         if row > LAST_ROW {
             return Err(value_err(format!(
                 "{what}: row {row} is past Excel's last row (1048575, counted from 0)"
@@ -548,9 +569,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
             value_err("totals_row must be a dict of {column name: aggregate}".into())
         })?;
         for (key, val) in dict.iter() {
-            let column: String = key
-                .extract()
-                .map_err(|_| value_err("totals_row keys must be column names".into()))?;
+            let column = crate::options::key_str(&key, "totals_row")?;
             let name: String = val.extract().map_err(|_| {
                 value_err("totals_row values must be aggregate names or formulas".into())
             })?;
@@ -583,10 +602,10 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
 
     let mut merges: Vec<(u32, u16, u32, u16, crate::cells::Value, Option<Format>)> = Vec::new();
     if let Some(spec) = merge_ranges {
-        let list = spec.cast::<PyList>().map_err(|_| {
+        let list: Vec<Bound<'_, PyAny>> = spec.extract().map_err(|_| {
             value_err("merge_ranges must be a list of (first_row, first_col, last_row, last_col, value[, format]) tuples".into())
         })?;
-        for item in list.iter() {
+        for item in list {
             let parts: Vec<Bound<'_, PyAny>> = item.extract().map_err(|_| {
                 value_err("each merge range must be a tuple/list of 5 or 6 items".into())
             })?;
@@ -597,7 +616,7 @@ overlap it; drop autofilter, or pass table={\"autofilter\": False} for a table w
                 )));
             }
             let at = |i: usize, key: &str| -> PyResult<u32> {
-                crate::options::extract_as(&parts[i], key, "merge_ranges")
+                crate::options::num_as(&parts[i], key, "merge_ranges")
             };
             let (r1, c1, r2, c2) = (
                 at(0, "first_row")?,
@@ -671,7 +690,9 @@ Merged ranges must sit strictly above the header row — raise header_row to at 
     let heights = row_keyed(row_heights, "row_heights", |row, v| {
         let h: f64 = v
             .extract()
-            .map_err(|_| value_err("row_heights values must be numbers".into()))?;
+            .ok()
+            .filter(|_| !crate::options::is_bool(v))
+            .ok_or_else(|| value_err(format!("row_heights[{row}] must be a number, not {v}")))?;
         // NaN rounds to a 0-pixel row, which the crate hides; Excel's
         // tallest row is 409 points.
         if !(0.0..=409.0).contains(&h) {

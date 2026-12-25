@@ -5,8 +5,9 @@
 #
 # Every job except linux, musllinux, windows, macos and sdist is hand-added
 # (version, test, msrv, coverage, the release steps after the PyPI upload),
-# and so are the explicit interpreter lists and the wheel smoke tests, so
-# regenerating this file discards them.
+# and so are the explicit interpreter lists, their resolution to tool-cache
+# paths, the wheel-count check and the smoke tests, so regenerating this file
+# discards them.
 #
 name: CI
 
@@ -22,6 +23,12 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request supersedes its running checks; pushes to
+# master and tags always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   version:
@@ -50,6 +57,7 @@ jobs:
     runs-on: ${{ matrix.platform.runner }}
     env:
       CROSS: ${{ matrix.platform.cross }}
+      PYTHON_ARCH: x64
       # Named, not discovered: --find-interpreter also picks up whatever
       # pre-release the image ships.
       INTERPRETERS: >-
@@ -84,7 +92,7 @@ jobs:
           python-version: 3.x
       - uses: actions/setup-python@v7
         if: ${{ !matrix.platform.cross }}
-        # Every CPython the smoke test imports the wheels with.
+        # Every interpreter the smoke test imports the wheels with.
         with:
           python-version: |
             3.10
@@ -95,13 +103,81 @@ jobs:
             3.15
             3.14t
             3.15t
+      - &resolve
+        name: Resolve the interpreters
+        if: env.CROSS != 'true'
+        shell: bash
+        # A free-threaded install also ships python3.X, and whichever
+        # setup-python adds last wins on PATH (and in the py launcher), so a
+        # bare name can pick the wrong flavour. Take each one from its own
+        # tool-cache directory instead: <ver>/<arch> or <ver>/<arch>-freethreaded.
+        run: |
+          root=$RUNNER_TOOL_CACHE
+          [[ $RUNNER_OS == Windows ]] && root=$(cygpath -u "$root")
+          paths=()
+          for i in $INTERPRETERS; do
+            case $i in
+              # Not smoke-tested (see below), so nothing to resolve.
+              pypy*) p=$i ;;
+              *)
+                v=${i#python}
+                dir=$PYTHON_ARCH
+                [[ $v == *t ]] && dir+=-freethreaded
+                exe=bin/python$v
+                [[ $RUNNER_OS == Windows ]] && exe=python.exe
+                p=$(ls -d "$root/Python/${v%t}".*/"$dir/$exe" 2>/dev/null | sort -V | tail -1) || true
+                ;;
+            esac
+            if [[ -z $p ]]; then
+              echo "::error::$i is not installed"
+              exit 1
+            fi
+            [[ $RUNNER_OS == Windows ]] && p=$(cygpath -m "$p")
+            echo "$i -> $p"
+            paths+=("$p")
+          done
+          echo "PYTHONS=${paths[*]}" >> "$GITHUB_ENV"
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
+          # Names, not the resolved paths: the build runs in a manylinux
+          # container, whose /opt/python has one binary per flavour.
           args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
+      - &check-wheels
+        name: Check there is one wheel per interpreter
+        shell: bash
+        # maturin builds a wheel per interpreter it resolves, even when two
+        # names resolve to the same one; the overwritten file then hides the
+        # tag that is missing.
+        run: |
+          # No `case` inside $(...): macOS's bash 3.2 cannot parse its `;;` there.
+          tags=()
+          for i in $INTERPRETERS; do
+            v=${i#python}
+            v=${v#pypy}
+            n=${v/./}
+            if [[ $i == pypy* ]]; then
+              tags+=("pp$n-pypy$n")
+            elif [[ $i == *t ]]; then
+              tags+=("cp${n%t}-cp$n")
+            else
+              tags+=("cp$n-cp$n")
+            fi
+          done
+          expected=$(printf '%s\n' "${tags[@]}" | sort)
+          built=$(for w in dist/*.whl; do
+            IFS=- read -r _ _ py abi _ <<<"$(basename "$w")"
+            echo "$py-${abi%%_*}"
+          done | sort)
+          if [[ $expected != "$built" ]]; then
+            echo "::error::the wheels in dist/ do not match INTERPRETERS (< expected, > built)"
+            diff <(echo "$expected") <(echo "$built")
+            exit 1
+          fi
+          echo "$built"
       - &smoke
         name: Smoke-test the wheels
         if: env.CROSS != 'true'
@@ -109,20 +185,23 @@ jobs:
         # Outside the checkout, so the source package cannot shadow the wheel.
         working-directory: ${{ runner.temp }}
         run: |
-          for i in $INTERPRETERS; do
-            # PyPy is not installed on the runners.
-            case $i in pypy*) continue ;; esac
-            v=${i#python}
-            # Windows has no python3.X.exe; only the free-threaded builds
-            # ship a versioned name, the rest go through the py launcher.
-            if [[ $RUNNER_OS == Windows && $v != *t ]]; then
-              py=(py "-$v$PY_SUFFIX")
-            else
-              py=("$i")
-            fi
-            "${py[@]}" -m venv "smoke-$v"
+          read -ra names <<<"$INTERPRETERS"
+          read -ra paths <<<"$PYTHONS"
+          for k in "${!names[@]}"; do
+            v=${names[k]}
+            # A PyPy wheel carries the ABI of the PyPy release in the manylinux
+            # image (pp73, pp80); every PyPy release has its own, and the
+            # runner's newer PyPy cannot install it.
+            [[ $v == pypy* ]] && continue
+            "${paths[k]}" -m venv "smoke-$v"
             bin="smoke-$v/bin"
             [[ -d $bin ]] || bin="smoke-$v/Scripts"
+            want=0
+            [[ $v == *t ]] && want=1
+            if ! "$bin/python" -c "import sys, sysconfig; sys.exit(bool(sysconfig.get_config_var('Py_GIL_DISABLED')) != $want)"; then
+              echo "::error::$v: ${paths[k]} is not the requested flavour (want Py_GIL_DISABLED=$want)"
+              exit 1
+            fi
             "$bin/python" -m pip install -q --no-index --find-links "$GITHUB_WORKSPACE/dist" rustpy-xlsxwriter
             "$bin/python" -c "import rustpy_xlsxwriter, sys; print(sys.version, rustpy_xlsxwriter.__file__)"
           done
@@ -164,6 +243,7 @@ jobs:
           args: --release --out dist -i ${{ env.INTERPRETERS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
+      - *check-wheels
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -173,10 +253,11 @@ jobs:
   windows:
     needs: [version]
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    name: windows (${{ matrix.platform.target }})
     runs-on: ${{ matrix.platform.runner }}
     env:
       INTERPRETERS: ${{ matrix.platform.interpreters }}
-      PY_SUFFIX: ${{ matrix.platform.py_suffix }}
+      PYTHON_ARCH: ${{ matrix.platform.python_arch }}
     strategy:
       matrix:
         platform:
@@ -185,7 +266,6 @@ jobs:
           - runner: windows-latest
             target: x64
             python_arch: x64
-            py_suffix: -64
             pythons: "3.10\n3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
             interpreters: >-
               python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
@@ -193,7 +273,6 @@ jobs:
           - runner: windows-latest
             target: x86
             python_arch: x86
-            py_suffix: -32
             pythons: "3.10\n3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
             interpreters: >-
               python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
@@ -202,7 +281,6 @@ jobs:
           - runner: windows-11-arm
             target: aarch64
             python_arch: arm64
-            py_suffix: -arm64
             pythons: "3.11\n3.12\n3.13\n3.14\n3.15\n3.14t\n3.15t"
             interpreters: >-
               python3.11 python3.12 python3.13 python3.14 python3.15
@@ -213,12 +291,14 @@ jobs:
         with:
           python-version: ${{ matrix.platform.pythons }}
           architecture: ${{ matrix.platform.python_arch }}
+      - *resolve
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i ${{ env.INTERPRETERS }}
+          args: --release --out dist -i ${{ env.PYTHONS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - *check-wheels
       - *smoke
       - name: Upload wheels
         uses: actions/upload-artifact@v7
@@ -229,18 +309,22 @@ jobs:
   macos:
     needs: [version]
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    name: macos (${{ matrix.platform.target }})
     runs-on: ${{ matrix.platform.runner }}
     env:
       INTERPRETERS: >-
         python3.10 python3.11 python3.12 python3.13 python3.14 python3.15
         python3.14t python3.15t
+      PYTHON_ARCH: ${{ matrix.platform.python_arch }}
     strategy:
       matrix:
         platform:
           - runner: macos-15-intel
             target: x86_64
+            python_arch: x64
           - runner: macos-latest
             target: aarch64
+            python_arch: arm64
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -254,12 +338,14 @@ jobs:
             3.15
             3.14t
             3.15t
+      - *resolve
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i ${{ env.INTERPRETERS }}
+          args: --release --out dist -i ${{ env.PYTHONS }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - *check-wheels
       - *smoke
       - name: Upload wheels
         uses: actions/upload-artifact@v7
@@ -306,21 +392,26 @@ jobs:
         run: pip install -e ".[tests]"
       - name: Install (free-threaded)
         if: matrix.freethreaded
-        # Not every backend ships a free-threaded wheel (polars does not yet).
-        # Install what has one; a stub then skips the tests that need the rest.
+        # Polars has no free-threaded wheel yet; if it still fails to install,
+        # a stub skips the tests that need it. The other backends must install.
         run: |
           pip install -e . pytest faker openpyxl
-          stubs="$RUNNER_TEMP/stubs"
-          mkdir -p "$stubs"
-          for p in numpy pandas pyarrow polars; do
-            if ! pip install --only-binary :all: "$p"; then
-              echo "::warning::$p has no free-threaded wheel; its tests are skipped"
-              printf 'import pytest\n\npytest.skip("no free-threaded wheel", allow_module_level=True)\n' \
-                > "$stubs/$p.py"
-            fi
-          done
-          echo "PYTHONPATH=$stubs" >> "$GITHUB_ENV"
+          pip install --only-binary :all: numpy pandas pyarrow
+          if ! pip install --only-binary :all: polars; then
+            echo "::warning::polars has no free-threaded wheel; its tests are skipped"
+            stubs="$RUNNER_TEMP/stubs"
+            mkdir -p "$stubs"
+            printf 'import pytest\n\npytest.skip("no free-threaded wheel", allow_module_level=True)\n' \
+              > "$stubs/polars.py"
+            echo "PYTHONPATH=$stubs" >> "$GITHUB_ENV"
+          fi
           python -c "import sys, rustpy_xlsxwriter; assert not sys._is_gil_enabled(), 'the extension re-enabled the GIL'"
+      - name: Install LibreOffice
+        if: matrix.lint
+        # So test_formula_recalc.py runs instead of skipping.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libreoffice-calc-nogui
       - name: Test
         run: pytest tests/ -ra
       - name: Benchmarks
@@ -341,6 +432,12 @@ jobs:
           pip install ruff==0.17.8
           ruff check .
           ruff format --check .
+      - name: Mypy
+        if: matrix.lint
+        # Type-checks a usage sample against the shipped stubs.
+        run: |
+          pip install mypy==2.5.0
+          mypy --strict rustpy_xlsxwriter tests/typecheck/usage.py
       - name: Examples
         if: matrix.lint
         # Run every example so one cannot rot against an API change.
@@ -378,10 +475,11 @@ jobs:
         with:
           components: llvm-tools-preview
       - name: Install
+        # No LLVM_PROFILE_FILE here: the instrumented build scripts and
+        # proc-macros would write their own profiles into prof/.
         run: pip install -e ".[tests]"
         env:
           RUSTFLAGS: "-Cinstrument-coverage"
-          LLVM_PROFILE_FILE: "${{ github.workspace }}/prof/%p-%m.profraw"
       - name: Run the suite under instrumentation
         run: pytest tests/ -q
         env:
@@ -420,6 +518,12 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build a wheel from the sdist
+        # Proves the sdist excludes leave everything the build needs.
+        run: pip wheel --no-deps dist/*.tar.gz -w "$RUNNER_TEMP/sdist-wheel"
       - name: Upload sdist
         uses: actions/upload-artifact@v7
         with:

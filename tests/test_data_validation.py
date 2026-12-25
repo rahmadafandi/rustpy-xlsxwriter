@@ -51,7 +51,7 @@ def test_no_data_rows_writes_nothing(tmp_path):
 
 def test_list_over_excels_limit_raises(tmp_path):
     """255 characters including separators; a longer one Excel will not open."""
-    with pytest.raises(Exception, match="(?i)length|255|exceed"):
+    with pytest.raises(ValueError, match=r"^data_validations\b.*409 characters.*past the 255"):
         _validations(tmp_path, {"status": {"type": "list", "values": ["x" * 40] * 10}})
 
 
@@ -146,7 +146,9 @@ def test_unknown_error_style_raises(tmp_path):
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
-    with pytest.warns(UserWarning, match="data_validations: unknown column 'nope'"):
+    with pytest.warns(
+        UserWarning, match="data_validations on sheet 'Sheet1': unknown column 'nope'"
+    ):
         assert _validations(tmp_path, {"nope": {"type": "list", "values": ["a"]}}) == []
 
 

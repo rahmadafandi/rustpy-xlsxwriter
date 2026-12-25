@@ -56,7 +56,7 @@ docs = [
     "mkdocs>=1.6,<2",
     "mkdocs-material",
     "mkdocstrings[python]",
-    "ruff",
+    "ruff==0.17.8",
 ]
 # Tests plus the build, lint, docs and benchmark tools the Makefile drives.
 dev = [

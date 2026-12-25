@@ -24,6 +24,8 @@ once the workers multiply. RustPy writes in constant-memory mode and does
 not.
 """
 
+from __future__ import annotations
+
 import os
 import random
 import tempfile

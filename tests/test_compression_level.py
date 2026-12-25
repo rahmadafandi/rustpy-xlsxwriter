@@ -51,7 +51,16 @@ def test_the_default_is_unchanged(tmp_path):
     without, explicit = tmp_path / "default.xlsx", tmp_path / "six.xlsx"
     write_worksheet(ROWS, str(without))
     write_worksheet(ROWS, str(explicit), compression_level=6)
-    assert without.stat().st_size == explicit.stat().st_size
+
+    # docProps/core.xml holds the creation time, whose digits compress
+    # differently from one second to the next; every other part must match.
+    def sizes(path):
+        with zipfile.ZipFile(path) as z:
+            return {
+                i.filename: i.compress_size for i in z.infolist() if "core.xml" not in i.filename
+            }
+
+    assert sizes(without) == sizes(explicit)
 
 
 @pytest.mark.parametrize("level", [0, -1, 10, 255, 1000])
@@ -93,3 +102,9 @@ def test_csv_output_warns_that_it_is_ignored(tmp_path):
     what the warning for every other Excel-only option exists to prevent."""
     with pytest.warns(UserWarning, match=r"compression_level"):
         FastExcel(str(tmp_path / "out.csv"), compression_level=1).sheet("S", ROWS).save()
+
+
+@pytest.mark.parametrize("level", [True, False])
+def test_a_bool_is_not_a_level(tmp_path, level):
+    with pytest.raises(ValueError, match=r"^compression_level must be an int from 1 to 9, not the"):
+        write_worksheet(ROWS, str(tmp_path / "bad.xlsx"), compression_level=level)

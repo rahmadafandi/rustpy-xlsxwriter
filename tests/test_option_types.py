@@ -87,3 +87,19 @@ def test_chartsheet_is_a_chart_without_placement_or_size_plus_its_own_keys():
     chart = _rust_keys("charts.rs", "KEYS") - {"row", "col", "width", "height"}
     own = _rust_keys("charts.rs", "CHARTSHEET_KEYS")
     assert set(_types.Chartsheet.__annotations__) == chart | own
+
+
+def test_chart_and_chartsheet_share_the_chart_keys():
+    placement = {"row", "col", "width", "height"}
+    base = set(_types.ChartBase.__annotations__)
+    assert base == _rust_keys("charts.rs", "KEYS") - placement
+    assert set(_types.Chart.__annotations__) == base | placement
+    assert not _types.ChartBase.__required_keys__
+
+
+def test_fastexcel_chartsheet_takes_the_chart_without_placement():
+    import typing
+
+    from rustpy_xlsxwriter import FastExcel
+
+    assert typing.get_type_hints(FastExcel.chartsheet)["chart"] is _types.ChartBase

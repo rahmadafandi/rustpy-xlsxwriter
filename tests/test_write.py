@@ -413,3 +413,19 @@ class TestWriteWorksheets:
         assert wb["Sheet1"].cell(2, 1).value == 1
         assert wb["Sheet2"].cell(2, 1).value == 2
         wb.close()
+
+
+@pytest.mark.parametrize(
+    "option, value",
+    [
+        ("password", "x"),
+        ("protection", {}),
+        ("properties", {"title": "t"}),
+        ("defined_names", {"Total": "=Sheet1!$A$1"}),
+        ("vba_project", "vbaProject.bin"),
+    ],
+)
+def test_sheet_refuses_a_workbook_wide_option(option, value):
+    """These belong to FastExcel(...), not to one sheet."""
+    with pytest.raises(TypeError, match=rf"unexpected keyword argument '{option}'"):
+        FastExcel(io.BytesIO()).sheet("S", [{"a": 1}], **{option: value})

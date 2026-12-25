@@ -236,7 +236,10 @@ pub fn resolve_url_columns(
 
     let pairs: Vec<(String, Option<String>)> = if let Ok(map) = spec.cast::<PyDict>() {
         map.iter()
-            .map(|(k, v)| Ok((k.extract::<String>()?, Some(v.extract::<String>()?))))
+            .map(|(k, v)| {
+                let name = crate::options::key_str(&k, "url_columns")?;
+                Ok((name, Some(v.extract::<String>()?)))
+            })
             .collect::<PyResult<_>>()?
     } else {
         spec.extract::<Vec<String>>()?
@@ -296,7 +299,13 @@ pub fn write_header(
     let fmt = header_fmt
         .or(bold_headers.then_some(bold_fmt))
         .map(with_row);
-    write_opt(worksheet, row, col, header, fmt.as_deref())
+    write_opt(worksheet, row, col, header, fmt.as_deref()).map_err(|e| {
+        let at = format!(
+            "the header of column {}",
+            rust_xlsxwriter::utility::column_number_to_name(col)
+        );
+        crate::errors::check_text(header, at).err().unwrap_or(e)
+    })
 }
 
 /// `fmt` with `row_fmt` merged in, the cell's own properties winning.
