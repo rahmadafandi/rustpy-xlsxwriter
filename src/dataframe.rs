@@ -435,8 +435,12 @@ pub(crate) fn write_dataframe(
 
     *data_rows = nrows as u32;
 
-    let col_formats: Vec<Option<crate::format::Format>> =
-        crate::format::resolve_column_formats(column_formats, final_headers, py)?;
+    let col_formats: Vec<Option<crate::format::Format>> = crate::format::resolve_column_formats(
+        column_formats,
+        final_headers,
+        &worksheet.name(),
+        py,
+    )?;
     let (plain, banded) = crate::format::build_palettes(
         &col_formats,
         float_fmt,
@@ -478,7 +482,8 @@ pub(crate) fn write_dataframe(
         header_format,
     )?;
 
-    let url_cols = crate::excel_write::resolve_url_columns(url_columns, final_headers, py)?;
+    let url_cols =
+        crate::excel_write::resolve_url_columns(url_columns, final_headers, &worksheet.name(), py)?;
 
     // A temporal column has its datetime column format already.
     let mut date_cols: Vec<DateCol> = col_kinds

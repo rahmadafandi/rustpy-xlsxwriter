@@ -639,7 +639,12 @@ fn write_worksheet_content(
                     // Apply set_column_format BEFORE the first batch — constant memory mode requires
                     // column formats to be set before their data rows.
                     let col_formats: Vec<Option<crate::format::Format>> =
-                        crate::format::resolve_column_formats(column_formats, &final_headers, py)?;
+                        crate::format::resolve_column_formats(
+                            column_formats,
+                            &final_headers,
+                            &worksheet.name(),
+                            py,
+                        )?;
                     let (plain, banded) = crate::format::build_palettes(
                         &col_formats,
                         float_fmt.as_ref(),
@@ -647,8 +652,12 @@ fn write_worksheet_content(
                         layout.band_color.as_deref(),
                         index_mask(index_columns, &final_headers, &bold_fmt),
                     )?;
-                    let url_cols =
-                        crate::excel_write::resolve_url_columns(url_columns, &final_headers, py)?;
+                    let url_cols = crate::excel_write::resolve_url_columns(
+                        url_columns,
+                        &final_headers,
+                        &worksheet.name(),
+                        py,
+                    )?;
                     // Note text comes from columns the projection drops, so
                     // it is read from the batch as it arrives.
                     let notes: Vec<(u16, usize)> = layout
@@ -884,8 +893,12 @@ fn write_worksheet_content(
                         .collect();
                     // Resolve per-column formats ONCE and keep them for the whole loop.
                     // Apply set_column_format BEFORE writing data rows (constant memory mode).
-                    let col_formats =
-                        crate::format::resolve_column_formats(column_formats, &final_headers, py)?;
+                    let col_formats = crate::format::resolve_column_formats(
+                        column_formats,
+                        &final_headers,
+                        &worksheet.name(),
+                        py,
+                    )?;
                     let built = crate::format::build_palettes(
                         &col_formats,
                         float_fmt.as_ref(),
@@ -895,8 +908,12 @@ fn write_worksheet_content(
                     )?;
                     crate::format::apply_column_formats(worksheet, &built.0)?;
                     palettes = Some(built);
-                    url_cols =
-                        crate::excel_write::resolve_url_columns(url_columns, &final_headers, py)?;
+                    url_cols = crate::excel_write::resolve_url_columns(
+                        url_columns,
+                        &final_headers,
+                        &worksheet.name(),
+                        py,
+                    )?;
                     note_targets =
                         layout
                             .note_columns

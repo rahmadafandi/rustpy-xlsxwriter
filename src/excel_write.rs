@@ -226,6 +226,7 @@ pub struct UrlCol {
 pub fn resolve_url_columns(
     url_columns: Option<&Bound<'_, PyAny>>,
     headers: &[String],
+    sheet: &str,
     py: Python,
 ) -> PyResult<Vec<UrlCol>> {
     let mut cols = vec![UrlCol::default(); headers.len()];
@@ -250,7 +251,9 @@ pub fn resolve_url_columns(
 
     for (name, text_name) in pairs {
         let Some(idx) = headers.iter().position(|h| h == &name) else {
-            warn(format!("url_columns: unknown column '{name}', skipped"))?;
+            warn(format!(
+                "url_columns on sheet '{sheet}': unknown column '{name}', skipped"
+            ))?;
             continue;
         };
         let text_col = match text_name {
@@ -258,7 +261,8 @@ pub fn resolve_url_columns(
                 Some(ti) => Some(ti),
                 None => {
                     warn(format!(
-                        "url_columns: unknown display-text column '{t}' for '{name}', \
+                        "url_columns on sheet '{sheet}': unknown display-text column '{t}' \
+                         for '{name}', \
                          showing the URL instead"
                     ))?;
                     None
