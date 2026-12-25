@@ -16,14 +16,15 @@ import os as _os
 import sys as _sys
 import warnings as _warnings
 from collections.abc import Iterator as _Iterator
-from contextlib import nullcontext as _nullcontext
+from importlib.metadata import PackageMetadata as _PackageMetadata
 from importlib.metadata import metadata as _metadata
 from importlib.metadata import version as _version
 from typing import (
     Any,
-    BinaryIO,
+    Callable,
     Dict,
     List,
+    Mapping,
     Optional,
     Sequence,
     Tuple,
@@ -36,11 +37,13 @@ from ._timezones import frame_kind as _frame_kind
 # itself, so wrapping these in Python would only hide their signatures from
 # type checkers, which read them from ``rustpy_xlsxwriter.pyi``.
 from ._types import (
+    BinaryWriter,
     Button,
     Buttons,
     Cells,
     CellSpec,
     Chart,
+    ChartBase,
     ChartErrorBars,
     Charts,
     ChartSeries,
@@ -89,7 +92,7 @@ def get_version() -> str:
     return __version__
 
 
-def _deprecated(name: str):
+def _deprecated(name: str) -> _PackageMetadata:
     """The package metadata, after warning that ``name()`` is going away."""
     _warnings.warn(
         f"{name}() is deprecated and will be removed in 1.0; use "
@@ -100,11 +103,11 @@ def _deprecated(name: str):
     return _metadata(_PKG)
 
 
-def _project_url(meta, label: str) -> str:
+def _project_url(meta: _PackageMetadata, label: str) -> str:
     prefix = f"{label}, "
     for entry in meta.get_all("Project-URL") or ():
         if entry.startswith(prefix):
-            return entry[len(prefix) :]
+            return str(entry[len(prefix) :])
     return ""
 
 
@@ -209,7 +212,7 @@ class FastExcel:
 
     def __init__(
         self,
-        target: Union[str, _os.PathLike, BinaryIO],
+        target: Union[str, _os.PathLike[str], BinaryWriter],
         *,
         output_format: Optional[str] = None,
         password: Optional[str] = None,
@@ -221,8 +224,8 @@ class FastExcel:
         compression_level: Optional[int] = None,
         properties: Optional[DocProperties] = None,
         protection: Optional[Protection] = None,
-        defined_names: Optional[Dict[str, str]] = None,
-        vba_project: Optional[Union[str, _os.PathLike]] = None,
+        defined_names: Optional[Mapping[str, str]] = None,
+        vba_project: Optional[Union[str, _os.PathLike[str]]] = None,
     ) -> None:
         """Create a new writer.
 
@@ -290,6 +293,8 @@ class FastExcel:
                 A path target must end in ``.xlsm``, since Excel refuses macros in
                 any other file; a missing file raises ``OSError``.
         """
+        if isinstance(output_format, str):
+            output_format = output_format.lower()
         if output_format is not None and output_format not in _FORMATS:
             raise ValueError(
                 f"output_format must be one of {sorted(_FORMATS)}; got {output_format!r}"
@@ -340,7 +345,7 @@ class FastExcel:
         if exc_type is not None or not self._sheets:
             return
         if not self._save_called:
-            self.save()
+            self._save()
         elif not self._saved:
             # Saving again would append a second workbook to a buffer, and a
             # consumed iterator would come out empty.
@@ -431,29 +436,29 @@ class FastExcel:
         data: Any,
         *,
         column_width: Optional[float] = None,
-        column_widths: Optional[Union[Dict[str, float], List[Optional[float]]]] = None,
-        column_formats: Optional[Union[Dict[str, "Format"], List[Optional["Format"]]]] = None,
+        column_widths: Optional[Union[Mapping[str, float], Sequence[Optional[float]]]] = None,
+        column_formats: Optional[Union[Mapping[str, Format], Sequence[Optional[Format]]]] = None,
         header_format: Optional["Format"] = None,
         dedupe_strings: bool = False,
         header_row: int = 0,
-        merge_ranges: Optional[List[Tuple]] = None,
-        row_heights: Optional[Dict[int, float]] = None,
-        row_formats: Optional[Dict[int, "Format"]] = None,
+        merge_ranges: Optional[Sequence[Tuple[Any, ...]]] = None,
+        row_heights: Optional[Mapping[int, float]] = None,
+        row_formats: Optional[Mapping[int, Format]] = None,
         banded_rows: Optional[str] = None,
-        autofilter: Union[bool, Dict[str, FilterSpec]] = False,
-        url_columns: Optional[Union[List[str], Dict[str, str]]] = None,
-        totals_row: Optional[Dict[str, str]] = None,
+        autofilter: Union[bool, Mapping[str, FilterSpec]] = False,
+        url_columns: Optional[Union[List[str], Mapping[str, str]]] = None,
+        totals_row: Optional[Mapping[str, str]] = None,
         totals_label: Optional[str] = None,
         totals_format: Optional["Format"] = None,
-        formula_columns: Optional[Dict[str, str]] = None,
+        formula_columns: Optional[Mapping[str, str]] = None,
         page_setup: Optional[PageSetup] = None,
         conditional_formats: Optional[ConditionalFormats] = None,
         sheet_view: Optional[SheetView] = None,
-        ignore_errors: Optional[Union[List[str], Dict[str, str]]] = None,
+        ignore_errors: Optional[Union[List[str], Mapping[str, str]]] = None,
         data_validations: Optional[DataValidations] = None,
         outline: Optional[Outline] = None,
         notes: Optional[Notes] = None,
-        note_columns: Optional[Dict[str, str]] = None,
+        note_columns: Optional[Mapping[str, str]] = None,
         cells: Optional[Cells] = None,
         images: Optional[Images] = None,
         textboxes: Optional[Textboxes] = None,
@@ -608,8 +613,9 @@ class FastExcel:
                 ``3_arrows``, with optional ``thresholds``,
                 ``threshold_type``, ``reverse``, ``icons_only``),
                 ``blank``/``no_blanks``/``error``/``no_errors`` (``format``),
-                ``formula`` (``value`` relative to the first data cell, plus
-                ``format``) and ``date`` (``criteria`` such as
+                ``formula`` (``value``, a formula for the first data cell where
+                ``{row}`` or ``{first}`` is that row, as in ``"=$C{row}>3000"``,
+                plus ``format``) and ``date`` (``criteria`` such as
                 ``last_7_days`` or ``this_month``, plus ``format``). A
                 ``data_bar`` also takes ``border_color``, ``negative_color``,
                 ``negative_border_color``, ``axis_color``, ``axis_position``,
@@ -642,13 +648,17 @@ class FastExcel:
                 ``==``/``!=``/``>``/``>=``/``<``/``<=`` with ``value``, or
                 ``between``/``not_between`` with ``min`` and ``max``; a
                 fraction given to the two integer kinds raises rather than
-                being truncated), ``custom`` (``formula``), or ``any``.
+                being truncated), ``custom`` (``formula``, for the first data
+                cell with ``{row}`` or ``{first}`` for that row, as in
+                ``"=MOD(B{row},10)=0"``), or ``any``.
 
-                Any rule also accepts ``input_title``, ``input_message``,
-                ``error_title``, ``error_message``, ``error_style``
-                (``stop``, ``warning``, ``information``), ``ignore_blank`` and
-                ``show_dropdown``. Rules cover the data rows only, never the
-                header; an unknown column warns and is skipped.
+                Every type except ``any`` also takes ``input_title``,
+                ``input_message``, ``error_title``, ``error_message``,
+                ``error_style`` (``stop``, ``warning``, ``information``) and
+                ``ignore_blank``; ``show_dropdown`` is for ``list`` only, and
+                ``any`` takes just ``input_title`` and ``input_message``. Rules
+                cover the data rows only, never the header; an unknown column
+                warns and is skipped.
             outline: Collapsible row and column groups — the ``+``/``-``
                 brackets in Excel's margin — as one mapping. ``rows`` takes a
                 list of ``{"from": int, "to": int}`` by 0-based sheet row
@@ -849,7 +859,7 @@ class FastExcel:
             self._per_sheet.setdefault(option, {})[name] = value
         return self
 
-    def chartsheet(self, name: str, source: str, chart: Chart) -> "FastExcel":
+    def chartsheet(self, name: str, source: str, chart: ChartBase) -> "FastExcel":
         """Add a sheet that is only a chart, drawn from the data sheet ``source``.
 
         The tab goes where this call is, among the ``sheet()`` calls, so a
@@ -883,7 +893,7 @@ class FastExcel:
         if name in self._chartsheets:
             raise RuntimeError(f"chartsheet '{name}' is already added")
         if not isinstance(chart, dict):
-            raise ValueError(
+            raise TypeError(
                 f"chartsheet {name!r}: chart must be a dict, not {type(chart).__name__}"
             )
         position = len(self._sheets) + len(self._chartsheets)
@@ -987,6 +997,10 @@ class FastExcel:
                 (compared ignoring case).
             OSError: If there are filesystem errors while writing.
         """
+        self._save()
+
+    def _save(self) -> None:
+        # Called from save() and __exit__, so stacklevel=3 is the user's line.
         if not self._sheets:
             raise ValueError("No sheets added. Call .sheet() before .save().")
         if self._consumed:
@@ -997,8 +1011,8 @@ class FastExcel:
             )
         if self._wrote_buffer:
             raise RuntimeError(
-                "an earlier save() wrote to this buffer, and saving again would append a second "
-                "copy; build a new FastExcel, or save to a fresh buffer."
+                "an earlier save() may have written to this buffer, and saving again would append "
+                "a second copy; build a new FastExcel, or save to a fresh buffer."
             )
         self._save_called = True
         self._saved = False
@@ -1020,23 +1034,26 @@ class FastExcel:
                     f"{', '.join(ignored)}. "
                     f"The file will contain unformatted values; write to "
                     f"{target} target if you need them.",
-                    stacklevel=2,
+                    stacklevel=3,
                 )
-            # Before the write: one that fails part-way has used up some rows.
+            # Before the write: one that fails part-way has used up some rows,
+            # and has already handed some of them to a buffer.
             self._consumed = self._one_shot()
-            write_csv(
-                data,
-                self._target,
-                delimiter=delimiter,
-                sanitize_formulas=self._sanitize_formulas,
-                bom=self._bom,
-                columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
-                header=self._header,
-                na_rep=self._na_rep,
-                inf_value=self._inf_value,
+            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
+            self._write(
+                lambda: write_csv(
+                    data,
+                    self._target,
+                    delimiter=delimiter,
+                    sanitize_formulas=self._sanitize_formulas,
+                    bom=self._bom,
+                    columns=self._per_sheet.get("columns", {}).get(sheet_name, self._columns),
+                    header=self._header,
+                    na_rep=self._na_rep,
+                    inf_value=self._inf_value,
+                )
             )
             self._saved = True
-            self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
             return
 
         # One path for one sheet and for many: ``write_worksheets`` takes the
@@ -1045,7 +1062,7 @@ class FastExcel:
         # gets an explicit entry (None when unset): otherwise a sheet named
         # "general" would hand its options to all the others.
         names = [name for name, _ in self._sheets]
-        per_sheet = {
+        per_sheet: Dict[str, Any] = {
             option: {name: values.get(name) for name in names}
             for option, values in self._per_sheet.items()
             if values
@@ -1060,7 +1077,7 @@ class FastExcel:
             _warnings.warn(
                 f"FastExcel: freeze(sheet=...) names no sheet: {', '.join(map(repr, unknown))}; "
                 "it is ignored.",
-                stacklevel=2,
+                stacklevel=3,
             )
         freeze_panes = None
         if self._freeze_panes:
@@ -1075,16 +1092,13 @@ class FastExcel:
             _warnings.warn(
                 f"Excel output ignores CSV-only options: {', '.join(ignored)}. Write to a "
                 "'.csv' or '.tsv' target, or pass output_format, if you need them.",
-                stacklevel=2,
+                stacklevel=3,
             )
         self._consumed = self._one_shot()
         # ``output_format`` overruled a '.csv' or '.tsv' extension on purpose,
         # so the writer's warning about it would only repeat the request.
-        overruled = _detect_format(self._target) != "xlsx"
-        with _warnings.catch_warnings() if overruled else _nullcontext():
-            if overruled:
-                _warnings.filterwarnings("ignore", "write_worksheets: .* always writes an xlsx")
-            write_worksheets(
+        self._write(
+            lambda: write_worksheets(
                 self._sheets,
                 self._target,
                 password=self._password,
@@ -1103,9 +1117,30 @@ class FastExcel:
                 chartsheets=self._chartsheets or None,
                 vba_project=self._vba_project,
                 **per_sheet,
-            )
+            ),
+            quiet="write_worksheets: .* always writes an xlsx"
+            if _detect_format(self._target) != "xlsx"
+            else None,
+        )
         self._saved = True
         self._wrote_buffer = not isinstance(self._target, (str, _os.PathLike))
+
+    @staticmethod
+    def _write(write: Callable[[], None], quiet: Optional[str] = None) -> None:
+        """Run ``write``, re-raising its warnings at the caller of ``save()``.
+
+        The writers warn from inside this module, where the user's own filters
+        and the reported line are of no use. ``quiet`` is a message to drop.
+        """
+        try:
+            with _warnings.catch_warnings(record=True) as caught:
+                if quiet is not None:
+                    _warnings.filterwarnings("ignore", quiet)
+                write()
+        finally:
+            # _write <- _save <- save() or __exit__ <- the user's line.
+            for warning in caught:
+                _warnings.warn(warning.message, stacklevel=4)
 
 
 # ---------------------------------------------------------------------------
@@ -1126,6 +1161,7 @@ __all__ = [
     "validate_sheet_name",
     # Option shapes, for annotating the dicts you pass in
     "Chart",
+    "ChartBase",
     "ChartErrorBars",
     "ChartSeries",
     "ChartTrendline",
