@@ -172,7 +172,7 @@ def test_no_data_rows_writes_nothing(tmp_path):
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
-    with pytest.warns(UserWarning, match="ignore_errors: unknown column 'nope'"):
+    with pytest.warns(UserWarning, match="ignore_errors on sheet 'Sheet1': unknown column 'nope'"):
         path = _write(tmp_path, ignore_errors=["nope"])
     assert "ignoredError" not in _xml(path)
 

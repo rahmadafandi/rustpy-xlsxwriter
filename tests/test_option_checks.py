@@ -239,7 +239,7 @@ def _warnings(**kwargs):
     ],
 )
 def test_no_data_rows_still_checks_the_column(kwargs, prefix):
-    assert f"{prefix}: unknown column 'zz', skipped" in _warnings(**kwargs)
+    assert f"{prefix} on sheet 'Sheet1': unknown column 'zz', skipped" in _warnings(**kwargs)
 
 
 def test_no_data_rows_warns_for_a_chart():

@@ -179,12 +179,19 @@ impl Sparklines {
 
         for spark in &self.0 {
             let what = format!("sparklines['{}'] on sheet '{sheet}'", spark.column);
-            let find = |name: &str| column_index(headers, name, &what, py);
-            let (Some(target), Some(from), Some(to)) =
-                (find(&spark.column)?, find(&spark.from)?, find(&spark.to)?)
-            else {
+            // One warning per missing name, however many roles it plays.
+            let names = [&spark.column, &spark.from, &spark.to];
+            let mut known = true;
+            for (i, name) in names.iter().enumerate() {
+                if !names[..i].contains(name) {
+                    known &= column_index(headers, name, &what, py)?.is_some();
+                }
+            }
+            if !known {
                 continue;
-            };
+            }
+            let find = |name: &str| headers.iter().position(|h| h == name).unwrap_or(0);
+            let (target, from, to) = (find(&spark.column), find(&spark.from), find(&spark.to));
             if from > to {
                 return Err(value_err(format!(
                     "sparklines on sheet '{sheet}': '{}' comes after '{}' in the data",

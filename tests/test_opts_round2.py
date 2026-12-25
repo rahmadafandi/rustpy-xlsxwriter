@@ -171,3 +171,42 @@ def test_defined_name_scoped_to_a_quoted_sheet(tmp_path):
     p = tmp_path / "o.xlsx"
     write_worksheet(ROWS, str(p), sheet_name="It's", defined_names={"'It''s'!x": "=A1"})
     assert 'localSheetId="0">' in _xml(p, "xl/workbook.xml")
+
+
+# --- per-sheet warnings ------------------------------------------------------
+
+
+def _caught(fn, *args, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        fn(*args, **kwargs)
+    return [str(w.message) for w in caught]
+
+
+@pytest.mark.parametrize(
+    ("kw", "prefix"),
+    [
+        ({"data_validations": {"S": {"zz": {"type": "any"}}}}, "data_validations"),
+        ({"conditional_formats": {"S": {"zz": {"type": "blank"}}}}, "conditional_formats"),
+        ({"ignore_errors": {"S": ["zz"]}}, "ignore_errors"),
+        ({"autofilter": {"S": {"zz": [1]}}}, "autofilter"),
+        ({"totals_row": {"S": {"zz": "sum"}}}, "totals_row"),
+        (
+            {"outline": {"S": {"columns": [{"from": "zz", "to": "a"}]}}},
+            "outline",
+        ),
+    ],
+)
+def test_write_worksheets_unknown_column_names_the_sheet(tmp_path, kw, prefix):
+    msgs = _caught(write_worksheets, [("S", ROWS)], str(tmp_path / "o.xlsx"), **kw)
+    assert any(m.startswith(f"{prefix} on sheet 'S'") and "'zz'" in m for m in msgs), msgs
+
+
+def test_sparkline_missing_column_warns_once(tmp_path):
+    msgs = _caught(
+        write_worksheet,
+        ROWS,
+        str(tmp_path / "o.xlsx"),
+        sparklines={"zz": {"from": "zz", "to": "b"}},
+    )
+    assert len([m for m in msgs if "unknown column 'zz'" in m]) == 1, msgs

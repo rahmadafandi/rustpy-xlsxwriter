@@ -227,7 +227,8 @@ impl SheetLayout {
             shows_blanks,
         } in &self.filters
         {
-            let Some(col) = crate::options::column_index(headers, column, "autofilter", py)? else {
+            let what = format!("autofilter on sheet '{}'", worksheet.name());
+            let Some(col) = crate::options::column_index(headers, column, &what, py)? else {
                 continue;
             };
             let numbers = self.unfilterable.has_numbers(col);
@@ -436,8 +437,9 @@ drop one of them or move the aggregate to another column"
             .as_ref()
             .map(|f| crate::excel_write::with_row_format(f, self.row_format(row)));
 
+        let what = format!("totals_row on sheet '{}'", worksheet.name());
         for (name, function) in &self.totals {
-            let Some(col) = crate::options::column_index(headers, name, "totals_row", py)? else {
+            let Some(col) = crate::options::column_index(headers, name, &what, py)? else {
                 continue;
             };
             let formula = self.total_formula(function, col as u16, name, data_rows);

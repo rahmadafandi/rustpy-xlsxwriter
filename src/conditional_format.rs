@@ -731,8 +731,9 @@ impl ConditionalFormats {
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("conditional_formats on sheet '{}'", worksheet.name());
         for (column, rule) in &self.0 {
-            let Some(idx) = column_index(headers, column, "conditional_formats", py)? else {
+            let Some(idx) = column_index(headers, column, &what, py)? else {
                 continue;
             };
             // Checked above for an unknown column, but there is no range.

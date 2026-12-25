@@ -146,7 +146,9 @@ def test_unknown_error_style_raises(tmp_path):
 
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
-    with pytest.warns(UserWarning, match="data_validations: unknown column 'nope'"):
+    with pytest.warns(
+        UserWarning, match="data_validations on sheet 'Sheet1': unknown column 'nope'"
+    ):
         assert _validations(tmp_path, {"nope": {"type": "list", "values": ["a"]}}) == []
 
 

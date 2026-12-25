@@ -247,7 +247,8 @@ def test_autofit_fits_the_column_after_a_collapsed_group(tmp_path, buffered):
 
 def test_unknown_column_warns_and_is_skipped(tmp_path):
     with pytest.warns(
-        UserWarning, match="outline: group 'nope'..'q2': unknown column 'nope', skipped"
+        UserWarning,
+        match="outline on sheet 'Sheet1': group 'nope'..'q2': unknown column 'nope', skipped",
     ):
         path = _write(tmp_path, {"columns": [{"from": "nope", "to": "q2"}]})
     assert _cols(path) == []

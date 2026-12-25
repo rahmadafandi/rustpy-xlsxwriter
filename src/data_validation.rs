@@ -388,8 +388,9 @@ impl DataValidations {
         let first = header_row + 1;
         let last = header_row + data_rows;
 
+        let what = format!("data_validations on sheet '{}'", worksheet.name());
         for rule in &self.0 {
-            let Some(idx) = column_index(headers, &rule.column, "data_validations", py)? else {
+            let Some(idx) = column_index(headers, &rule.column, &what, py)? else {
                 continue;
             };
             // Checked above for an unknown column, but there is no range.
