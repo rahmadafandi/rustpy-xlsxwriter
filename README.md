@@ -16,7 +16,8 @@ faster than the `csv` module for records, and **~12x** faster than
 ```python
 from rustpy_xlsxwriter import FastExcel
 
-FastExcel("report.xlsx").sheet("Sheet1", records).save()
+rows = [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}]
+FastExcel("people.xlsx").sheet("People", rows).save()
 ```
 
 **[Documentation](https://rahmadafandi.github.io/rustpy-xlsxwriter/)** · [Getting started](https://rahmadafandi.github.io/rustpy-xlsxwriter/getting-started/) · [API reference](https://rahmadafandi.github.io/rustpy-xlsxwriter/api/) · [Examples](https://github.com/rahmadafandi/rustpy-xlsxwriter/tree/master/examples)
@@ -76,16 +77,15 @@ functions (`write_worksheet`, `write_worksheets`, `write_csv`), fully typed with
 ```python
 from rustpy_xlsxwriter import FastExcel
 
-# One line
-FastExcel("report.xlsx").sheet("Sheet1", records).save()
+users = [{"name": "Alice", "joined": "2024-01-05"}, {"name": "Bob", "joined": "2024-02-11"}]
+orders = [{"user": "Alice", "total": 1200.0}, {"user": "Bob", "total": 85.5}]
 
-# Or with options
 (
     FastExcel("report.xlsx")
-    .format(float_format="0.00", bold_headers=True)
+    .format(float_format="#,##0.00", bold_headers=True)
     .freeze(row=1)
     .sheet("Users", users)
-    .sheet("Orders", orders)
+    .sheet("Orders", orders, table=True, totals_row={"total": "sum"})
     .save()
 )
 ```
@@ -112,7 +112,7 @@ Contributions are welcome. [CONTRIBUTING.md](https://github.com/rahmadafandi/rus
 
 ## Support
 
-If this project saves you time, consider supporting its development via [Saweria](https://saweria.co/rahmadafandi) ☕ — or use the **Sponsor** button at the top of the repository.
+If this project saves you time, you can support it on [Saweria](https://saweria.co/rahmadafandi).
 
 ## License
 

@@ -46,6 +46,4 @@ python examples/01_basic.py
 | [07_password.py](07_password.py) | Sheets locked against edits with a password |
 | [08_full_featured.py](08_full_featured.py) | Several options combined |
 
-[quickstart.ipynb](quickstart.ipynb) walks through the basics in a notebook.
-
 Every option is covered in the [guide](https://rahmadafandi.github.io/rustpy-xlsxwriter/).

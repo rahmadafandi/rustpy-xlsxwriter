@@ -17,7 +17,8 @@ pip install -e ".[dev]"   # builds the extension, plus test, lint and docs tools
 ```
 
 After changing Rust code, rebuild the extension with `make develop` (debug,
-fast to compile) or `make release` (optimised, needed for timing anything).
+fast to compile) or `make develop-release` (optimised, needed for timing
+anything).
 
 ## Everyday commands
 

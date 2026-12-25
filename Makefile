@@ -1,9 +1,9 @@
-.PHONY: develop release test lint format docs bench bench-save bench-compare bench-xlsxwriter clean
+.PHONY: develop develop-release test lint format docs bench bench-save bench-compare bench-xlsxwriter clean
 
 develop:
 	maturin develop
 
-release:
+develop-release:
 	maturin develop --release
 
 test:
