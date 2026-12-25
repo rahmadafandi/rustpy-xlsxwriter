@@ -324,6 +324,7 @@ pub(crate) fn write_dataframe(
     df: &Py<PyAny>,
     final_headers: &mut Vec<String>,
     data_rows: &mut u32,
+    date_mask: &mut Vec<bool>,
     column_formats: Option<&Bound<'_, PyAny>>,
     float_fmt: Option<&Format>,
     datetime_fmt: &Format,
@@ -446,6 +447,7 @@ pub(crate) fn write_dataframe(
 
     // Auto datetime column formats first, then explicit column_formats
     // override (constant memory: BEFORE writing data rows).
+    let mut set_dates = vec![false; headers.len()];
     for (col_idx, (kind, (frame_idx, _))) in col_kinds.iter().zip(&picked).enumerate() {
         // By dtype, as the Arrow path does, so a 0-row frame is no exception.
         // Numbers are marked as they are written.
@@ -456,12 +458,25 @@ pub(crate) fn write_dataframe(
         // one would only show its header and empty cells as dates.
         // Bold for an `index_columns` column, so a totals cell keeps both.
         if *kind == ScalarKind::Temporal && dtypes_list[*frame_idx].to_string() != "Time" {
+            set_dates[col_idx] = true;
             worksheet
                 .set_column_format(col_idx as u16, &plain.for_col(col_idx).datetime)
                 .map_err(xlsx_err)?;
         }
     }
     crate::format::apply_column_formats(worksheet, &plain)?;
+    let own = |c: usize| plain.col(c).is_none();
+    // The header row is still open in constant-memory mode.
+    let early: Vec<bool> = (0..set_dates.len())
+        .map(|c| set_dates[c] && own(c))
+        .collect();
+    crate::worksheet::DateGuard::new(early, index_columns, final_headers).headers(
+        worksheet,
+        layout,
+        final_headers,
+        bold_headers,
+        header_format,
+    )?;
 
     let url_cols = crate::excel_write::resolve_url_columns(url_columns, final_headers, py)?;
 
@@ -526,6 +541,14 @@ pub(crate) fn write_dataframe(
             crate::notes::insert_text_py(worksheet, row, col, &text?, source)?;
         }
     }
+    // An object column takes its datetime format at its first datetime.
+    *date_mask = (0..set_dates.len())
+        .map(|c| {
+            own(c)
+                && (set_dates[c]
+                    || col_kinds[c] != ScalarKind::Temporal && date_cols[c] == DateCol::Dates)
+        })
+        .collect();
     Ok(())
 }
 

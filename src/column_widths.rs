@@ -17,7 +17,10 @@ fn is_valid_width(w: f64) -> bool {
 
 /// A width, or a `TypeError` naming where it was given.
 fn width_of(val: &Bound<'_, PyAny>, at: &str) -> PyResult<f64> {
-    val.extract().map_err(|_| {
+    let number = (!val.is_instance_of::<pyo3::types::PyBool>())
+        .then(|| val.extract().ok())
+        .flatten();
+    number.ok_or_else(|| {
         let name = val
             .get_type()
             .name()
@@ -64,7 +67,7 @@ pub fn apply_column_widths(
 
     if let Ok(dict) = spec.cast::<PyDict>() {
         for (key, val) in dict.iter() {
-            let name: String = key.extract()?;
+            let name = crate::options::key_str(&key, "column_widths")?;
             let width = width_of(&val, &format!("column_widths['{name}']"))?;
             match headers.iter().position(|h| h == &name) {
                 Some(idx) if is_valid_width(width) => {
@@ -84,7 +87,7 @@ pub fn apply_column_widths(
         }
     } else if let Ok(list) = spec.cast::<PyList>() {
         for (idx, item) in list.iter().enumerate() {
-            if idx as u16 >= ncols {
+            if idx >= headers.len() {
                 warn_py(
                     py,
                     &format!("column_widths: index {idx} out of range ({ncols} columns), skipped"),
