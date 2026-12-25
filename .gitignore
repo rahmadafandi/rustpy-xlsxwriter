@@ -1,90 +1,39 @@
+# Rust build
 /target
-/tmp/
 
-# Output files from examples/benchmarks
-output_*.xlsx
-output_*.csv
-output_*.tsv
-
-# Byte-compiled / optimized / DLL files
+# Python
 __pycache__/
-.pytest_cache/
 *.py[cod]
-
-# C extensions
 *.so
-
-# Distribution / packaging
-.Python
-.venv/
-env/
-bin/
-build/
-develop-eggs/
-dist/
-eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-include/
-man/
-venv/
 *.egg-info/
-.installed.cfg
-*.egg
+.venv/
+venv/
+build/
+dist/
 
-# Installer logs
-pip-log.txt
-pip-delete-this-directory.txt
-pip-selfcheck.json
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.benchmarks/
+.codspeed/
 
-# Unit test / coverage reports
-htmlcov/
-.tox/
+# Coverage
 .coverage
-.cache
-nosetests.xml
+htmlcov/
 coverage.xml
-
-# Translations
-*.mo
-
-# Mr Developer
-.mr.developer.cfg
-.project
-.pydevproject
-
-# Rope
-.ropeproject
-
-# Django stuff:
-*.log
-*.pot
-
-.DS_Store
-
-# Sphinx documentation
-docs/_build/
-
-# PyCharm
-.idea/
-
-# VSCode
-.vscode/
-
-# Pyenv
-.python-version
-
-# COD SPEED
-.codspeed
-
-# Brainstorming / design specs (local only)
-docs/superpowers/site/
-
-# Coverage instrumentation droppings
 *.profraw
 prof/
 cov.profdata
 lcov.info
+
+# Docs build
+/site/
+
+# Example output
+examples/output/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
