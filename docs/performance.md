@@ -28,7 +28,8 @@ Baselines: Excel against Python `xlsxwriter`; records CSV against Python's
 
 !!! note "† DataFrame to CSV"
 
-    Measured on a separate machine, so only the ratio is shown. The pandas
+    Measured on a separate machine, so only the ratio is shown;
+    `benchmarks/benchmark.py` does not reproduce it. The pandas
     path goes through the zero-copy Arrow C Data Interface.
 
 ## Concurrency

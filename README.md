@@ -9,9 +9,8 @@
 [![Donate](https://img.shields.io/badge/donate-Saweria-orange)](https://saweria.co/rahmadafandi)
 
 Fast Excel and CSV files from Python, written in Rust: about **7–9x faster**
-than [XlsxWriter](https://github.com/jmcnamara/XlsxWriter) for Excel, **~5x**
-faster than the `csv` module for records, and **~12x** faster than
-`pandas.to_csv`.
+than [XlsxWriter](https://github.com/jmcnamara/XlsxWriter) for Excel, and
+**~5x** faster than the `csv` module for records.
 
 ```python
 from rustpy_xlsxwriter import FastExcel
@@ -97,11 +96,13 @@ the **[documentation](https://rahmadafandi.github.io/rustpy-xlsxwriter/)**:
 |---|---|
 | [Getting started](https://rahmadafandi.github.io/rustpy-xlsxwriter/getting-started/) | install, the builder, the functions, CSV and buffers |
 | [Data sources](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/dataframes/) | DataFrames, generators, in-memory buffers |
-| [Formatting](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/formatting/) | fonts, widths, banding, conditional formats |
+| [Formatting](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/formatting/) | fonts, widths, banding, freeze panes |
+| [Tables and conditional formats](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/tables/) | Excel tables, conditional formats, data validation |
+| [Autofilter](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/autofilter/) | filter buttons and applied filters |
 | [Formulas and links](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/formulas/) | computed columns, totals rows, hyperlinks |
 | [Charts and visuals](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/visuals/) | charts, sparklines, notes, images |
-| [Sheet layout](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/layout/) | printing, outline groups, sheet view |
-| [Data integrity](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/data-integrity/) | validation, missing values, decimals, dates and timezones |
+| [Printing and sheet setup](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/layout/) | printing, outline groups, sheet view, protection |
+| [Data types and edge cases](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/data-integrity/) | missing values, decimals, dates and timezones |
 | [CSV and TSV](https://rahmadafandi.github.io/rustpy-xlsxwriter/guide/csv/) | delimiters, BOM, column selection |
 | [API reference](https://rahmadafandi.github.io/rustpy-xlsxwriter/api/) | every function and option |
 | [Examples](https://github.com/rahmadafandi/rustpy-xlsxwriter/tree/master/examples) | runnable scripts, one topic each |
