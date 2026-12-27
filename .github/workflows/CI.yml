@@ -381,7 +381,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: dtolnay/rust-toolchain@1.93
+      - uses: dtolnay/rust-toolchain@1.120
         # The toolchain in .tool-versions, so clippy and rustfmt match local runs.
         if: matrix.lint
         with:
@@ -451,7 +451,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@1.88
+      - uses: dtolnay/rust-toolchain@1.120
       - run: cargo check --all-targets
 
   coverage:
