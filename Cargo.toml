@@ -24,7 +24,7 @@ arrow-array = { version = "60.0.0", features = ["ffi"] }
 arrow-schema = { version = "60.0.0", features = ["ffi"] }
 indexmap = "2.14.0"
 pyo3 = { version = "0.30.1", features = ["indexmap"] }
-rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory", "zmij"] }
+rust_xlsxwriter = { version = "0.107.0", features = ["constant_memory", "zmij"] }
 ryu = "1.0"
 itoa = "1.0"
 
